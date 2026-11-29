@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use serde::Serialize;
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, Status, WebMeta};
@@ -25,6 +27,17 @@ use library::{Cache, Track};
 const DEFAULT_DIR: &str = "music";
 /// yt-dlp 的 --sub-langs(可以用正規表示式)
 const DEFAULT_SUB_LANGS: &str = "zh.*,ja,en";
+/// 播放紀錄(最近播放、最常聽), 只記在這台
+const PLAYS_FILE: &str = "music-plays.json";
+
+/// 一首歌的播放紀錄
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Play {
+    /// 播放次數(聽超過 30 秒或一半才算)
+    pub count: u32,
+    /// 最後一次播放(unix 秒)
+    pub last: i64,
+}
 
 /// 下載工作的狀態
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +83,8 @@ struct Inner {
     next_id: AtomicU64,
     /// 曲目或播放清單改變時加一, 網頁用來判斷要不要重新整理
     version: AtomicU64,
+    /// 檔名 → 播放紀錄
+    plays: Mutex<HashMap<String, Play>>,
 }
 
 /// 和網頁伺服器共用的狀態
@@ -83,7 +98,65 @@ impl Shared {
         *s.0.sub_langs.write().unwrap() = DEFAULT_SUB_LANGS.into();
         s.0.next_id.store(1, Ordering::Relaxed);
         s.0.version.store(1, Ordering::Relaxed);
+        if let Some(p) = std::fs::read(PLAYS_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            *s.0.plays.lock().unwrap() = p;
+        }
         s
+    }
+
+    /// 所有歌的播放紀錄
+    pub fn plays(&self) -> HashMap<String, Play> {
+        self.0.plays.lock().unwrap().clone()
+    }
+
+    /// 記一次播放(不改 version: 網頁自己更新, 不必每台都重畫列表)
+    pub fn record_play(&self, file: &str) -> Result<(), String> {
+        if !library::is_safe_name(file) || !library::is_audio(file) || !self.dir().join(file).is_file() {
+            return Err(format!("沒有音樂檔 '{file}'"));
+        }
+        self.edit_plays(|p| {
+            let e = p.entry(file.to_string()).or_default();
+            e.count += 1;
+            e.last = chrono::Utc::now().timestamp();
+        });
+        Ok(())
+    }
+
+    /// 歌曲改檔名(封面、歌詞、播放清單、播放紀錄一起更新), 回傳新的檔名
+    pub fn rename(&self, file: &str, new_name: &str) -> Result<String, String> {
+        let dir = self.dir();
+        if !library::is_safe_name(file) || !library::is_audio(file) || !dir.join(file).is_file() {
+            return Err(format!("沒有音樂檔 '{file}'"));
+        }
+        let to = library::rename_track(&dir, file, new_name)?;
+        if to != file {
+            self.edit_plays(|p| {
+                if let Some(v) = p.remove(file) {
+                    p.insert(to.clone(), v);
+                }
+            });
+            self.bump();
+        }
+        Ok(to)
+    }
+
+    /// 修改歌名/歌手/專輯標籤(寫入音樂檔), value 空字串表示清除
+    pub fn set_tag(&self, file: &str, field: &str, value: &str) -> Result<(), String> {
+        let dir = self.dir();
+        if !library::is_safe_name(file) || !library::is_audio(file) || !dir.join(file).is_file() {
+            return Err(format!("沒有音樂檔 '{file}'"));
+        }
+        library::set_tag(&dir.join(file), field, value).map_err(|e| format!("{file}: {e}"))?;
+        self.bump();
+        Ok(())
+    }
+
+    fn edit_plays(&self, f: impl FnOnce(&mut HashMap<String, Play>)) {
+        let mut p = self.0.plays.lock().unwrap();
+        f(&mut p);
+        if let Ok(b) = serde_json::to_vec(&*p) {
+            let _ = std::fs::write(PLAYS_FILE, b);
+        }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -492,6 +565,10 @@ impl Plugin for Music {
                 "刪除歌曲(含封面與歌詞, 也會從播放清單移除)",
             ),
             (
+                "rename <file> <新檔名>",
+                "歌曲改檔名(封面、歌詞一起改, 播放清單跟著更新)",
+            ),
+            (
                 "tag <file> <title|artist|album> [value]",
                 "修改歌名/歌手/專輯(寫入音樂檔), 不寫內容表示清除",
             ),
@@ -509,7 +586,8 @@ impl Plugin for Music {
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["delete" | "tag"] => self.track_names(),
+            ["delete" | "tag" | "rename"] => self.track_names(),
+            ["rename", _] => vec![("<新檔名>".into(), "副檔名可以省略".into())],
             ["tag", _] => library::TAG_FIELDS
                 .iter()
                 .map(|(f, d)| (f.to_string(), d.to_string()))
@@ -656,6 +734,9 @@ impl Plugin for Music {
                                 let _ = library::write_playlist(&dir, &name, &kept);
                             }
                         }
+                        self.shared.edit_plays(|p| {
+                            p.remove(*file);
+                        });
                         self.shared.bump();
                         ctx.info(format!("已刪除 {file}"));
                         if removed.len() > 1 {
@@ -665,19 +746,17 @@ impl Plugin for Music {
                     Err(e) => ctx.error(format!("無法刪除 {file}: {e}")),
                 }
             }
-            ["tag", file, field, value @ ..] => {
-                let dir = self.shared.dir();
-                if !library::is_safe_name(file)
-                    || !library::is_audio(file)
-                    || !dir.join(file).is_file()
-                {
-                    ctx.error(format!("沒有音樂檔 '{file}'"));
-                    return;
+            ["rename", file, new @ ..] if !new.is_empty() => {
+                match self.shared.rename(file, &new.join(" ")) {
+                    Ok(to) if to == *file => ctx.info("檔名沒有改變"),
+                    Ok(to) => ctx.info(format!("已改名: {file} → {to}")),
+                    Err(e) => ctx.error(e),
                 }
+            }
+            ["tag", file, field, value @ ..] => {
                 let value = value.join(" ");
-                match library::set_tag(&dir.join(file), field, &value) {
+                match self.shared.set_tag(file, field, &value) {
                     Ok(()) => {
-                        self.shared.bump();
                         let name = library::TAG_FIELDS
                             .iter()
                             .find(|(f, _)| f == field)
@@ -688,7 +767,7 @@ impl Plugin for Music {
                             ctx.info(format!("{file}: {name} = {}", value.trim()));
                         }
                     }
-                    Err(e) => ctx.error(format!("{file}: {e}")),
+                    Err(e) => ctx.error(e),
                 }
             }
             ["playlist", rest @ ..] => self.cmd_playlist(rest, ctx),

@@ -1,0 +1,251 @@
+/* cng6 全域搜尋(PC 與手機共用) */
+
+.gs-wrap {
+  --gs-bg: rgba(255, 255, 255, 0.97);
+  --gs-line: rgba(0, 0, 0, 0.08);
+  --gs-text: #1d1d1f;
+  --gs-text-2: #6e6e73;
+  --gs-sel: rgba(10, 132, 255, 0.14);
+
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .gs-wrap {
+    --gs-bg: rgba(36, 36, 38, 0.97);
+    --gs-line: rgba(255, 255, 255, 0.1);
+    --gs-text: #f5f5f7;
+    --gs-text-2: #a1a1a6;
+    --gs-sel: rgba(10, 132, 255, 0.3);
+  }
+}
+
+:root[data-theme="dark"] .gs-wrap {
+  --gs-bg: rgba(36, 36, 38, 0.97);
+  --gs-line: rgba(255, 255, 255, 0.1);
+  --gs-text: #f5f5f7;
+  --gs-text-2: #a1a1a6;
+  --gs-sel: rgba(10, 132, 255, 0.3);
+}
+
+.gs-box {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 32px));
+  max-height: 72vh;
+  overflow: hidden;
+  border: 1px solid var(--gs-line);
+  border-radius: 14px;
+  background: var(--gs-bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  color: var(--gs-text);
+  font-size: 14px;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.gs-input {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--gs-line);
+}
+
+.gs-input svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--gs-text-2);
+}
+
+.gs-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--gs-text);
+  font: inherit;
+  font-size: 17px;
+  outline: none;
+}
+
+.gs-input input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.gs-close {
+  display: none;
+  border: 0;
+  background: none;
+  color: #0a84ff;
+  font: inherit;
+  font-size: 16px;
+}
+
+.gs-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.gs-group + .gs-group {
+  margin-top: 6px;
+}
+
+.gs-group-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gs-text-2);
+}
+
+.gs-more {
+  border: 0;
+  background: none;
+  color: #0a84ff;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.gs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gs-row.on {
+  background: var(--gs-sel);
+}
+
+.gs-row:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.gs-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.gs-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.gs-text {
+  min-width: 0;
+}
+
+.gs-title,
+.gs-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gs-sub {
+  font-size: 12px;
+  color: var(--gs-text-2);
+}
+
+.gs-hint {
+  padding: 18px 10px;
+  font-size: 13px;
+  color: var(--gs-text-2);
+  text-align: center;
+}
+
+/* 選單列的放大鏡(PC) */
+.gs-menubtn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+}
+
+.gs-menubtn:hover {
+  background: rgba(127, 127, 127, 0.25);
+}
+
+.gs-menubtn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 手機: 上方的放大鏡; 搜尋畫面蓋滿整個螢幕 */
+.gs-mright {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gs-headbtn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+
+.gs-headbtn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gs-mobile {
+  padding: 0;
+  background: none;
+}
+
+.gs-mobile .gs-box {
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  padding-top: env(safe-area-inset-top);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.gs-mobile .gs-close {
+  display: block;
+}
+
+.gs-mobile .gs-row {
+  padding: 10px 8px;
+}

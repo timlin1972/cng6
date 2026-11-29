@@ -29,6 +29,9 @@ const Apps = (() => {
     ai: `<path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
     todo: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 14l1.5 1.5L12 13M14 8.5h3M14 14.5h3"/>`,
     invoice: `<path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/>`,
+    note: `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>`,
+    photo: `<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>`,
+    search: `<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>`,
     folder: `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
     chart: `<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>`,
     book: `<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/><path d="M9 7h7"/>`,
@@ -47,6 +50,7 @@ const Apps = (() => {
     pink: ["#ff6fae", "#e0457b"],
     indigo: ["#5e5ce6", "#3634a3"],
     gray: ["#a1a1a6", "#636366"],
+    yellow: ["#ffd60a", "#e0a100"],
     dark: ["#3a3a3c", "#1c1c1e"],
   };
 
@@ -369,6 +373,12 @@ const Apps = (() => {
   setInterval(poll, 2000);
 })();
 
+// ---- 打開某個 App(推播通知用) ----
+function openAppByName(app) {
+  if (window.DeskNav) window.DeskNav.openApp(app);
+  else if (window.MobileNav) window.MobileNav.openApp(app);
+}
+
 // ---- 打開某封信(通知、推播都用這個) ----
 function openMail(account, id) {
   window.MailOpenRequest = { account, id };
@@ -387,6 +397,7 @@ window.CNG6Push = (() => {
   if (swOk) {
     navigator.serviceWorker.addEventListener("message", (e) => {
       if (e.data && e.data.type === "cng6-open-mail") openMail(e.data.account, e.data.id);
+      if (e.data && e.data.type === "cng6-open-app") openAppByName(e.data.app);
     });
   }
   // 網頁原本沒開: 從網址帶進來
@@ -395,6 +406,10 @@ window.CNG6Push = (() => {
     const [a, id] = [q.get("mail"), q.get("id")];
     history.replaceState(null, "", location.pathname);
     window.addEventListener("load", () => setTimeout(() => openMail(a, id), 300));
+  } else if (q.get("app")) {
+    const app = q.get("app");
+    history.replaceState(null, "", location.pathname);
+    window.addEventListener("load", () => setTimeout(() => openAppByName(app), 300));
   }
 
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);

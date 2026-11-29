@@ -1,6 +1,7 @@
 // cng6 待辦清單(PC 視窗與手機共用; 整個 cluster 共用一份)
 //
-// - 上面輸入新的待辦: 內容、優先順序(高 / 中 / 低)、到期日(選填)
+// - 上面輸入新的待辦: 內容、優先順序(高 / 中 / 低)、到期日與時間(選填)
+// - 到期時推播提醒(有開推播通知的裝置): 有時間就在那個時間, 只有日期是當天早上 9 點
 // - 未完成依優先順序排, 點圓圈完成; 點內容展開編輯(內容、優先順序、到期日、備註、刪除)
 // - 已完成的收在最下面, 可以一次清掉
 // - 別台改的會同步過來: 定時重新讀取(編輯中不打斷)
@@ -21,13 +22,50 @@ const TodoApp = (() => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
+  // 到期日: "YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"
+  const splitDue = (due) => [(due || "").slice(0, 10), (due || "").slice(11, 16)];
+  /** 日期 + 時間(選填); 只填時間表示今天 */
+  function joinDue(date, time) {
+    if (!date && time) date = today();
+    return date ? (time ? `${date} ${time}` : date) : "";
+  }
+  function nowText() {
+    const d = new Date();
+    return `${today()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  const isOverdue = (due) => (due.length > 10 ? due < nowText() : due < today());
+
   function dueText(due) {
     if (!due) return "";
-    if (due === today()) return "今天";
-    if (due === today(1)) return "明天";
-    if (due === today(-1)) return "昨天";
-    const [y, m, d] = due.split("-").map(Number);
-    return y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
+    const [date, time] = splitDue(due);
+    let s;
+    if (date === today()) s = "今天";
+    else if (date === today(1)) s = "明天";
+    else if (date === today(-1)) s = "昨天";
+    else {
+      const [y, m, d] = date.split("-").map(Number);
+      s = y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
+    }
+    return time ? `${s} ${time}` : s;
+  }
+
+  /** 日期 + 時間兩個輸入框 */
+  function dueInputs(due, onChange) {
+    const [date, time] = splitDue(due);
+    const d = h("input", "td-due");
+    d.type = "date";
+    d.title = "到期日(選填)";
+    d.value = date;
+    const t = h("input", "td-due td-time");
+    t.type = "time";
+    t.title = "時間(選填, 到時推播提醒; 沒填時是當天早上 9 點)";
+    t.value = time;
+    const value = () => joinDue(d.value, t.value);
+    if (onChange) {
+      d.onchange = () => onChange(value());
+      t.onchange = () => onChange(value());
+    }
+    return { els: [d, t], value, clear: () => ((d.value = ""), (t.value = "")) };
   }
 
   function mount(el, { device = "pc" } = {}) {
@@ -44,7 +82,7 @@ const TodoApp = (() => {
         <input class="td-title" placeholder="新增待辦…" maxlength="500" enterkeyhint="done">
         <div class="td-add-row">
           <div class="td-pri" role="radiogroup" aria-label="優先順序"></div>
-          <input class="td-due" type="date" title="到期日(選填)">
+          <span class="td-due-slot"></span>
           <button class="td-add-btn" type="submit">新增</button>
         </div>
       </form>
@@ -54,7 +92,8 @@ const TodoApp = (() => {
     const $ = (s) => root.querySelector(s);
     const form = $(".td-add");
     const titleIn = $(".td-title");
-    const dueIn = $(".td-due");
+    const dueIn = dueInputs("");
+    $(".td-due-slot").replaceWith(...dueIn.els);
     const listEl = $(".td-list");
 
     async function req(url, opts) {
@@ -103,10 +142,10 @@ const TodoApp = (() => {
       const title = titleIn.value.trim();
       if (!title) return titleIn.focus();
       try {
-        const it = await send("POST", "/api/todo", { title, priority: newPri, due: dueIn.value || null });
+        const it = await send("POST", "/api/todo", { title, priority: newPri, due: dueIn.value() || null });
         items.push(it);
         titleIn.value = "";
-        dueIn.value = "";
+        dueIn.clear();
         render();
         titleIn.focus();
       } catch (err) {
@@ -188,8 +227,8 @@ const TodoApp = (() => {
       const meta = h("div", "td-meta");
       meta.append(h("span", `td-badge p${it.priority}`, PRI[it.priority]));
       if (it.due) {
-        const overdue = !it.done && it.due < today();
-        const d = h("span", `td-due-text${overdue ? " overdue" : it.due === today() ? " soon" : ""}`, `${overdue ? "已過期 · " : ""}${dueText(it.due)}`);
+        const overdue = !it.done && isOverdue(it.due);
+        const d = h("span", `td-due-text${overdue ? " overdue" : splitDue(it.due)[0] === today() ? " soon" : ""}`, `${overdue ? "已過期 · " : ""}${dueText(it.due)}`);
         meta.append(d);
       }
       if (it.notes) {
@@ -218,11 +257,8 @@ const TodoApp = (() => {
       const row1 = h("div", "td-edit-row");
       const pri = h("div", "td-pri");
       priButtons(pri, it.priority, (p) => patch(it, { priority: p }));
-      const due = h("input", "td-due");
-      due.type = "date";
-      due.value = it.due || "";
-      due.onchange = () => patch(it, { due: due.value || "" });
-      row1.append(pri, due);
+      const due = dueInputs(it.due, (v) => v !== (it.due || "") && patch(it, { due: v }));
+      row1.append(pri, ...due.els);
       const notes = h("textarea", "td-edit-notes");
       notes.placeholder = "備註";
       notes.rows = 3;

@@ -58,7 +58,7 @@ self.addEventListener("push", (e) => {
       tag: d.tag || undefined,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      data: { mail: d.mail || null },
+      data: { mail: d.mail || null, app: d.app || null },
     }),
   );
 });
@@ -67,6 +67,7 @@ self.addEventListener("push", (e) => {
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const mail = e.notification.data && e.notification.data.mail;
+  const app = e.notification.data && e.notification.data.app;
   e.waitUntil(
     (async () => {
       const list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -74,9 +75,10 @@ self.addEventListener("notificationclick", (e) => {
       if (c) {
         await c.focus().catch(() => {});
         if (mail) c.postMessage({ type: "cng6-open-mail", account: mail[0], id: mail[1] });
+        else if (app) c.postMessage({ type: "cng6-open-app", app });
         return;
       }
-      const q = mail ? `?mail=${encodeURIComponent(mail[0])}&id=${encodeURIComponent(mail[1])}` : "";
+      const q = mail ? `?mail=${encodeURIComponent(mail[0])}&id=${encodeURIComponent(mail[1])}` : app ? `?app=${encodeURIComponent(app)}` : "";
       await self.clients.openWindow("/" + q);
     })(),
   );

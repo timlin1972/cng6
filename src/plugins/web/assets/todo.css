@@ -126,6 +126,10 @@
   background: var(--td-bg);
 }
 
+.td-time {
+  width: 100px;
+}
+
 .td-add-btn {
   margin-left: auto;
   height: 32px;

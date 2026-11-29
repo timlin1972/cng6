@@ -92,6 +92,15 @@ const TERM_JS: &str = include_str!("assets/terminal.js");
 /// 待辦清單(PC 與手機共用)
 const TODO_CSS: &str = include_str!("assets/todo.css");
 const TODO_JS: &str = include_str!("assets/todo.js");
+/// 筆記(PC 與手機共用)
+const NOTES_CSS: &str = include_str!("assets/notes.css");
+const NOTES_JS: &str = include_str!("assets/notes.js");
+/// 相簿(PC 與手機共用)
+const PHOTOS_CSS: &str = include_str!("assets/photos.css");
+const PHOTOS_JS: &str = include_str!("assets/photos.js");
+/// 全域搜尋(PC 與手機共用)
+const SEARCH_CSS: &str = include_str!("assets/search.css");
+const SEARCH_JS: &str = include_str!("assets/search.js");
 /// 電子發票(PC 與手機共用)
 const INV_CSS: &str = include_str!("assets/invoice.css");
 const INV_JS: &str = include_str!("assets/invoice.js");
@@ -143,6 +152,12 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*TERMJS*/", TERM_JS, 1)
             .replacen("/*TODOCSS*/", TODO_CSS, 1)
             .replacen("/*TODOJS*/", TODO_JS, 1)
+            .replacen("/*NOTESCSS*/", NOTES_CSS, 1)
+            .replacen("/*NOTESJS*/", NOTES_JS, 1)
+            .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
+            .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
+            .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
+            .replacen("/*SEARCHJS*/", SEARCH_JS, 1)
             .replacen("/*INVCSS*/", INV_CSS, 1)
             .replacen("/*INVJS*/", INV_JS, 1)
             .replacen("/*AICSS*/", AI_CSS, 1)
@@ -174,6 +189,12 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*TERMJS*/", TERM_JS, 1)
             .replacen("/*TODOCSS*/", TODO_CSS, 1)
             .replacen("/*TODOJS*/", TODO_JS, 1)
+            .replacen("/*NOTESCSS*/", NOTES_CSS, 1)
+            .replacen("/*NOTESJS*/", NOTES_JS, 1)
+            .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
+            .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
+            .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
+            .replacen("/*SEARCHJS*/", SEARCH_JS, 1)
             .replacen("/*INVCSS*/", INV_CSS, 1)
             .replacen("/*INVJS*/", INV_JS, 1)
             .replacen("/*AICSS*/", AI_CSS, 1)

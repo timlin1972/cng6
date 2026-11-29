@@ -40,12 +40,15 @@ use super::term_api;
 use super::todo_api;
 use super::invoice_api;
 use super::music_api;
+use super::notes_api;
+use super::photos_api;
+use super::search_api;
 use super::page::{detect_device, render_page};
 use super::sysmon::{self, SysMon};
 use super::wallpaper_api::{self, WpState};
 use super::weather_api;
 use super::worldclock_api;
-use crate::plugins::{books, cluster, files, invoice, mail, music, terminal, todo, update, wallpaper, weather, worldclock};
+use crate::plugins::{books, cluster, files, invoice, mail, music, notes, photos, terminal, todo, update, wallpaper, weather, worldclock};
 use crate::remote;
 
 /// 啟動伺服器需要的設定
@@ -125,6 +128,8 @@ pub struct Services {
     pub mail: mail::Shared,
     pub terminal: terminal::Shared,
     pub todo: todo::Shared,
+    pub notes: notes::Shared,
+    pub photos: photos::Shared,
     pub invoice: invoice::Shared,
     pub push: super::push::Shared,
     pub ai: crate::plugins::ai::Shared,
@@ -291,6 +296,22 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/todo/clear", post(todo_api::clear))
         .route("/api/todo/{id}", put(todo_api::update).delete(todo_api::remove))
         .with_state(state.services.todo.clone());
+    let notes = Router::new()
+        .route("/api/notes", get(notes_api::list))
+        .route("/api/notes/file", get(notes_api::read).put(notes_api::write))
+        .route("/api/notes/new", post(notes_api::create))
+        .route("/api/notes/rename", post(notes_api::rename))
+        .route("/api/notes/delete", post(notes_api::delete))
+        .with_state(state.services.notes.clone());
+    let photos = Router::new()
+        .route("/api/photos", get(photos_api::list))
+        .route("/photos/thumb", get(photos_api::thumb))
+        .route("/photos/file", get(photos_api::file))
+        .with_state(state.services.photos.clone());
+    let search = Router::new()
+        .route("/api/search", get(search_api::all))
+        .route("/api/search/mail", get(search_api::mail))
+        .with_state(state.services.clone());
     let invoice = Router::new()
         .route("/api/invoice", get(invoice_api::info))
         .route("/api/invoice/scan", post(invoice_api::scan))
@@ -317,6 +338,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .with_state(state.services.weather.clone());
     let music = Router::new()
         .route("/api/music", get(music_api::info))
+        .route("/api/music/played", post(music_api::played))
         .route("/music/file/{name}", get(music_api::file))
         .route("/music/cover/{name}", get(music_api::cover))
         .route("/music/lyrics/{name}", get(music_api::lyrics))
@@ -342,6 +364,9 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(mail)
         .merge(term)
         .merge(todo)
+        .merge(notes)
+        .merge(photos)
+        .merge(search)
         .merge(invoice)
         .merge(push)
         .merge(super::ai_api::router(state.services.ai.clone()))

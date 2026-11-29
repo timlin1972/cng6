@@ -16,7 +16,7 @@ pub struct WebMeta {
     pub title: String,
     /// 圖示名稱, 前端 `apps.js` 的 ICONS 裡要有; 沒有的會用通用圖示
     pub icon: &'static str,
-    /// 圖示底色: blue / green / teal / purple / orange / red / gray / dark / indigo / pink
+    /// 圖示底色: blue / green / teal / purple / orange / red / gray / dark / indigo / pink / yellow
     pub color: &'static str,
 }
 

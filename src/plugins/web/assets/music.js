@@ -13,7 +13,7 @@ const MusicPlayer = (() => {
   const listeners = new Set();
   const emit = () => listeners.forEach((f) => f());
 
-  let lib = { tracks: [], playlists: [], downloads: [], version: 0 };
+  let lib = { tracks: [], playlists: [], downloads: [], plays: {}, version: 0 };
   const byFile = new Map();
   let queue = []; // 檔名
   let index = -1;
@@ -66,6 +66,7 @@ const MusicPlayer = (() => {
   function playAt(i) {
     if (i < 0 || i >= queue.length) return;
     index = i;
+    counted = false;
     const t = current();
     audio.src = fileUrl(t.file);
     audio.play().catch(() => {});
@@ -125,7 +126,65 @@ const MusicPlayer = (() => {
     else audio.pause();
   }
 
-  audio.addEventListener("ended", () => next(true));
+  // ---- 播放紀錄: 聽超過 30 秒(或短歌的一半)才算一次 ----
+  let counted = false;
+  audio.addEventListener("timeupdate", () => {
+    const t = current();
+    if (counted || !t || !audio.duration) return;
+    if (audio.currentTime < Math.min(30, audio.duration / 2)) return;
+    counted = true;
+    const p = (lib.plays[t.file] ||= { count: 0, last: 0 });
+    p.count += 1;
+    p.last = Math.floor(Date.now() / 1000);
+    emit();
+    fetch("/api/music/played", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file: t.file }),
+    }).catch(() => {});
+  });
+
+  // ---- 睡眠定時: 時間到(或這首播完)時慢慢調小聲再暫停 ----
+  let sleep = null; // null | { until: ms } | { track: true }
+  let sleepTimer = null;
+  let fading = false;
+  function setSleep(v) {
+    clearTimeout(sleepTimer);
+    sleep = null;
+    if (typeof v === "number") {
+      sleep = { until: Date.now() + v * 60000 };
+      sleepTimer = setTimeout(sleepNow, v * 60000);
+    } else if (v === "track") sleep = { track: true };
+    emit();
+  }
+  function sleepNow() {
+    sleep = null;
+    if (audio.paused || fading) return emit();
+    fading = true;
+    const vol = audio.volume;
+    let n = 0;
+    const step = setInterval(() => {
+      n += 1;
+      audio.volume = Math.max(0, vol * (1 - n / 20));
+      if (n >= 20) {
+        clearInterval(step);
+        audio.pause();
+        audio.volume = vol;
+        fading = false;
+        emit();
+      }
+    }, 400);
+    emit();
+  }
+
+  audio.addEventListener("ended", () => {
+    if (sleep && sleep.track) {
+      sleep = null;
+      emit();
+      return;
+    }
+    next(true);
+  });
   ["play", "pause", "loadedmetadata", "volumechange"].forEach((e) => audio.addEventListener(e, emit));
   // 鎖定畫面: 播放狀態與進度
   ["play", "pause"].forEach((e) =>
@@ -207,8 +266,29 @@ const MusicPlayer = (() => {
     return command(`/music delete ${quoteArg(file)}`);
   }
 
+  /** 改了檔名: 佇列裡的也換掉, 正在播的那首從原本的位置繼續 */
+  function renamed(from, to) {
+    queue = queue.map((f) => (f === from ? to : f));
+    if (queue[index] === to && audio.src) {
+      const pos = audio.currentTime;
+      const playing = !audio.paused;
+      audio.src = fileUrl(to);
+      audio.addEventListener("loadedmetadata", () => (audio.currentTime = pos), { once: true });
+      if (playing) audio.play().catch(() => {});
+    }
+    if (lib.plays[from]) {
+      lib.plays[to] = lib.plays[from];
+      delete lib.plays[from];
+    }
+  }
+
   return {
     audio,
+    renamed,
+    setSleep,
+    get sleep() {
+      return sleep;
+    },
     on: (f) => (listeners.add(f), () => listeners.delete(f)),
     get lib() {
       return lib;
@@ -419,6 +499,9 @@ const MusicApp = (() => {
     down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
     download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>`,
     edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`,
+    clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+    star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4l-5.6 2.9 1.1-6.2L3 9.7l6.2-.9z"/></svg>`,
+    moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>`,
     listAdd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h7M18 14v7M14.5 17.5h7"/></svg>`,
   };
 
@@ -443,6 +526,15 @@ const MusicApp = (() => {
     const sec = String(s % 60).padStart(2, "0");
     return h_ ? `${h_}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
   };
+
+  /** 多久以前(最近播放) */
+  function ago(ts) {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} 分鐘前`;
+    if (s < 86400) return `${Math.round(s / 3600)} 小時前`;
+    if (s < 86400 * 30) return `${Math.round(s / 86400)} 天前`;
+    return new Date(ts * 1000).toLocaleDateString();
+  }
 
   function coverEl(t, cls) {
     const c = h("span", cls);
@@ -559,6 +651,8 @@ const MusicApp = (() => {
       };
       const running = lib.downloads.filter((d) => d.state === "running").length;
       nav.append(item("所有歌曲", lib.tracks.length, { kind: "all" }, "note"));
+      nav.append(item("最近播放", null, { kind: "recent" }, "clock"));
+      nav.append(item("最常聽", null, { kind: "top" }, "star"));
       nav.append(item("下載", running || null, { kind: "downloads" }, "download"));
       const ph = h("div", "mu-nav-head");
       ph.append(h("span", null, "播放清單"));
@@ -586,8 +680,23 @@ const MusicApp = (() => {
     }
 
     // ---------------------------------------------------------- 列表
+    /** 有播放紀錄的歌: 最近播放(依時間)或最常聽(依次數), 各 50 首 */
+    function playedFiles(kind) {
+      const plays = MusicPlayer.lib.plays || {};
+      const key = kind === "top" ? (f) => [plays[f].count, plays[f].last] : (f) => [plays[f].last, 0];
+      return Object.keys(plays)
+        .filter((f) => MusicPlayer.track(f) && plays[f].count > 0)
+        .sort((a, b) => {
+          const [x1, x2] = key(a);
+          const [y1, y2] = key(b);
+          return y1 - x1 || y2 - x2;
+        })
+        .slice(0, 50);
+    }
+
     function filesOfView() {
       const lib = MusicPlayer.lib;
+      if (view.kind === "recent" || view.kind === "top") return playedFiles(view.kind);
       if (view.kind === "playlist") {
         const p = lib.playlists.find((p) => p.name === view.name);
         return p ? p.files.filter((f) => MusicPlayer.track(f)) : [];
@@ -621,7 +730,7 @@ const MusicApp = (() => {
         const t = MusicPlayer.track(f);
         return match(t.title, t.artist, f);
       });
-      const title = view.kind === "playlist" ? view.name : "所有歌曲";
+      const title = { playlist: view.name, recent: "最近播放", top: "最常聽" }[view.kind] || "所有歌曲";
 
       // 標題列
       const ht = h("div", "mu-head-text");
@@ -664,6 +773,10 @@ const MusicApp = (() => {
         const sub = h("div", "mu-row-sub");
         if (t.artist) sub.append(document.createTextNode(t.artist));
         if (t.lyrics.length) sub.append(h("span", "mu-tag", "歌詞"));
+        const pl = (MusicPlayer.lib.plays || {})[f];
+        if (pl && (view.kind === "recent" || view.kind === "top")) {
+          sub.append(h("span", "mu-tag", view.kind === "top" ? `${pl.count} 次` : ago(pl.last)));
+        }
         txt.append(sub);
         row.append(txt, h("span", "mu-row-dur", fmt(t.duration)));
         const more = btn("more", "更多");
@@ -690,7 +803,11 @@ const MusicApp = (() => {
           h(
             "div",
             "mu-empty",
-            q ? `找不到「${search.value}」` : view.kind === "playlist" ? "這個播放清單是空的, 在歌曲的 ⋯ 選單選「加入播放清單」" : "music 資料夾裡還沒有歌曲",
+            q
+              ? `找不到「${search.value}」`
+              : view.kind === "recent" || view.kind === "top"
+                ? "還沒有播放紀錄(一首歌聽超過 30 秒才會記錄)"
+                : view.kind === "playlist" ? "這個播放清單是空的, 在歌曲的 ⋯ 選單選「加入播放清單」" : "music 資料夾裡還沒有歌曲",
           ),
         );
       }
@@ -774,6 +891,8 @@ const MusicApp = (() => {
         ["artist", "歌手", t.artist],
         ["album", "專輯", t.album],
       ];
+      const ext = t.file.includes(".") ? t.file.slice(t.file.lastIndexOf(".")) : "";
+      fields.push(["file", "檔名", t.file.slice(0, t.file.length - ext.length)]);
       const inputs = {};
       for (const [key, label, value] of fields) {
         const row = h("label", "mu-edit-row");
@@ -783,10 +902,15 @@ const MusicApp = (() => {
         inp.dataset.orig = inp.value;
         inp.spellcheck = false;
         row.append(h("span", null, label), inp);
+        if (key === "file") {
+          inp.required = true;
+          row.append(h("span", "mu-edit-ext", ext));
+          form.append(h("div", "mu-edit-note", "歌名、歌手、專輯會寫入音樂檔本身, 其他播放器也看得到; 留空表示清除"));
+        }
         form.append(row);
         inputs[key] = inp;
       }
-      form.append(h("div", "mu-edit-note", "會寫入音樂檔本身, 其他播放器也看得到; 留空表示清除"));
+      form.append(h("div", "mu-edit-note", "改檔名時封面、歌詞檔一起改, 播放清單也會跟著更新"));
       const btns = h("div", "mu-edit-btns");
       const cancel = h("button", "mu-btn", "取消");
       cancel.type = "button";
@@ -802,10 +926,19 @@ const MusicApp = (() => {
         save.disabled = true;
         const q = MusicPlayer.quoteArg;
         let err = null;
-        for (const [key, inp] of changed) {
+        // 先改標籤(用原本的檔名), 最後才改檔名
+        for (const [key, inp] of changed.filter(([k]) => k !== "file")) {
           const v = inp.value.trim();
           const r = await MusicPlayer.command(`/music tag ${q(t.file)} ${key}${v ? ` ${q(v)}` : ""}`);
           if (!r.ok) err = r.text;
+        }
+        const fileInp = inputs.file;
+        if (!err && fileInp.value.trim() !== fileInp.dataset.orig.trim()) {
+          const to = fileInp.value.trim() + ext;
+          const r = await Apps.exec(`/music rename ${q(t.file)} ${q(to)}`);
+          if (r.ok) MusicPlayer.renamed(t.file, to);
+          else err = r.text;
+          await MusicPlayer.load().catch(() => {});
         }
         save.disabled = false;
         if (err) return toast(el, err, false);
@@ -901,7 +1034,7 @@ const MusicApp = (() => {
         ["downloads", "下載"],
       ];
       for (const [k, label] of kinds) {
-        const on = view.kind === k || (k === "playlists" && view.kind === "playlist");
+        const on = view.kind === k || (k === "playlists" && ["playlist", "recent", "top"].includes(view.kind));
         const b = h("button", on ? "on" : "", label);
         b.addEventListener("click", () => {
           view = { kind: k };
@@ -917,6 +1050,17 @@ const MusicApp = (() => {
       add.addEventListener("click", createPlaylist);
       head.append(add);
       const list = h("div", "mu-list");
+      for (const [kind, label] of [["recent", "最近播放"], ["top", "最常聽"]]) {
+        const row = h("button", "mu-row mu-pl-row");
+        const txt = h("div", "mu-row-text");
+        txt.append(h("div", "mu-row-title", label), h("div", "mu-row-sub", "依播放紀錄"));
+        row.append(txt, h("span", "mu-chev", "›"));
+        row.addEventListener("click", () => {
+          view = { kind };
+          render();
+        });
+        list.append(row);
+      }
       for (const p of MusicPlayer.lib.playlists) {
         const row = h("button", "mu-row mu-pl-row");
         const txt = h("div", "mu-row-text");
@@ -957,7 +1101,27 @@ const MusicApp = (() => {
     const bEdit = btn("edit", "編輯歌曲資訊");
     const bAdd = btn("listAdd", "加入播放清單");
     const bDelete = btn("trash", "刪除正在播放的歌", "mu-ib danger");
-    extra.append(bLyrics, bEdit, bAdd, bDelete);
+    const bSleep = btn("moon", "睡眠定時", "mu-ib toggle mu-sleep");
+    const sleepLeft = h("span", "mu-sleep-left");
+    bSleep.append(sleepLeft);
+    extra.append(bLyrics, bSleep, bEdit, bAdd, bDelete);
+    bSleep.addEventListener("click", () => {
+      const items = [{ header: "睡眠定時: 時間到慢慢調小聲後暫停" }];
+      for (const m of [15, 30, 45, 60, 90]) items.push({ label: `${m} 分鐘`, action: () => MusicPlayer.setSleep(m) });
+      items.push({ label: "這首播完", action: () => MusicPlayer.setSleep("track") });
+      if (MusicPlayer.sleep) items.push("-", { label: "取消定時", action: () => MusicPlayer.setSleep(null) });
+      popMenu(el, bSleep, items, mobile);
+    });
+    function paintSleep() {
+      const sl = MusicPlayer.sleep;
+      bSleep.classList.toggle("on", !!sl);
+      let txt = "";
+      if (sl && sl.track) txt = "本首";
+      else if (sl) txt = fmt(Math.max(0, Math.round((sl.until - Date.now()) / 1000)));
+      sleepLeft.textContent = txt;
+      bSleep.title = sl ? `睡眠定時: ${sl.track ? "這首播完後暫停" : `剩 ${txt}`}` : "睡眠定時";
+    }
+    const sleepTick = setInterval(paintSleep, 1000);
     bEdit.addEventListener("click", () => {
       const t = MusicPlayer.current();
       if (t) editTrack(t);
@@ -1043,6 +1207,7 @@ const MusicApp = (() => {
       bAdd.disabled = !t;
       bEdit.disabled = !t;
       bLyrics.classList.toggle("has", !!(t && t.lyrics.length));
+      paintSleep();
       el.classList.toggle("mu-has-track", !!t);
       onTime();
     }
@@ -1097,7 +1262,8 @@ const MusicApp = (() => {
     const off = MusicPlayer.on(() => {
       // 曲目或清單有變才重畫列表, 播放狀態只更新播放列與標示
       const lib = MusicPlayer.lib;
-      const key = JSON.stringify([lib.version, lib.playlists, lib.downloads.map((d) => [d.id, d.state, Math.round(d.percent || 0)])]);
+      const plays = view.kind === "recent" || view.kind === "top" ? lib.plays : null;
+      const key = JSON.stringify([lib.version, lib.playlists, lib.downloads.map((d) => [d.id, d.state, Math.round(d.percent || 0)]), plays]);
       if (key !== lastKey) {
         lastKey = key;
         render();
@@ -1142,6 +1308,7 @@ const MusicApp = (() => {
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearInterval(sleepTick);
       off();
       ly.stop();
       MusicPlayer.audio.removeEventListener("timeupdate", onTime);

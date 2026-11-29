@@ -43,12 +43,18 @@ web_key.pem
 
 # 音樂檔(使用者自己的檔案)
 /music/
+# 音樂播放紀錄(執行時產生)
+/music-plays.json
 
 # 電子書(使用者自己的檔案)
 /books/
 
 # 照片(使用者自己的檔案)
 /photos/
+# 相簿的縮圖快取(執行時產生)
+/photo-thumbs/
+# 待辦已提醒過的項目(執行時產生)
+/todo-reminded.json
 
 # cluster 同步的狀態(執行時產生)
 /cluster-sync.json

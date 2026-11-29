@@ -294,6 +294,71 @@ pub fn delete_track(dir: &Path, file: &str) -> std::io::Result<Vec<String>> {
     Ok(removed)
 }
 
+/// 歌曲改檔名(副檔名不變, 只給名稱時自動加上), 封面與歌詞一起改名, 播放清單裡的也換掉。
+/// 回傳新的檔名
+pub fn rename_track(dir: &Path, file: &str, new_name: &str) -> Result<String, String> {
+    let new_name = new_name.trim();
+    let ext = ext_of(file).unwrap_or_default();
+    let new_file = if ext_of(new_name).is_some_and(|e| e == ext) {
+        new_name.to_string()
+    } else {
+        format!("{new_name}.{ext}")
+    };
+    if !is_safe_name(&new_file) || stem(&new_file).trim().is_empty() {
+        return Err("檔名不能是空的, 也不能有 / \\ 或以 . 開頭".into());
+    }
+    if new_file == file {
+        return Ok(new_file);
+    }
+    // 只差大小寫時(在不分大小寫的檔案系統上)也算同一個檔案
+    if dir.join(&new_file).exists() && !new_file.eq_ignore_ascii_case(file) {
+        return Err(format!("已經有 {new_file}"));
+    }
+    let (old_base, new_base) = (stem(file), stem(&new_file));
+    // 同名的其他音樂檔(不同格式)共用封面、歌詞時, 只改音樂檔
+    let shared = AUDIO_EXT
+        .iter()
+        .any(|a| *a != ext && dir.join(format!("{old_base}.{a}")).exists());
+    let mut sides = Vec::new();
+    if !shared && let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            let Some(e_ext) = ext_of(&name) else { continue };
+            let s = stem(&name);
+            let rest = if COVER_EXT.contains(&e_ext.as_str()) || LYRICS_EXT.contains(&e_ext.as_str()) {
+                if s == old_base {
+                    Some(String::new())
+                } else {
+                    s.rsplit_once('.')
+                        .filter(|(k, l)| *k == old_base && is_lang(l) && LYRICS_EXT.contains(&e_ext.as_str()))
+                        .map(|(_, l)| format!(".{l}"))
+                }
+            } else {
+                None
+            };
+            if let Some(rest) = rest {
+                let ext_part = &name[name.len() - e_ext.len()..];
+                let to = format!("{new_base}{rest}.{ext_part}");
+                if dir.join(&to).exists() {
+                    return Err(format!("已經有 {to}"));
+                }
+                sides.push((name, to));
+            }
+        }
+    }
+    std::fs::rename(dir.join(file), dir.join(&new_file)).map_err(|e| format!("無法改名: {e}"))?;
+    for (from, to) in sides {
+        let _ = std::fs::rename(dir.join(from), dir.join(to));
+    }
+    for (name, files) in playlists(dir) {
+        if files.iter().any(|f| f == file) {
+            let v: Vec<String> = files.into_iter().map(|f| if f == file { new_file.clone() } else { f }).collect();
+            let _ = write_playlist(dir, &name, &v);
+        }
+    }
+    Ok(new_file)
+}
+
 // ---------------------------------------------------------------- 播放清單
 
 /// 播放清單名稱是否合法(會成為檔名)
@@ -388,6 +453,20 @@ mod tests {
         assert!(dir.join("notes.txt").exists());
 
         write_playlist(&dir, "最愛", &["B.flac".into()]).unwrap();
+        // 改檔名: 歌詞、封面一起改, 播放清單跟著換
+        std::fs::write(dir.join("B.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("B.en.srt"), b"x").unwrap();
+        assert_eq!(rename_track(&dir, "B.flac", "新的 名字").unwrap(), "新的 名字.flac");
+        for f in ["新的 名字.flac", "新的 名字.jpg", "新的 名字.lrc", "新的 名字.en.srt"] {
+            assert!(dir.join(f).exists(), "{f}");
+        }
+        assert!(!dir.join("B.jpg").exists());
+        assert_eq!(playlists(&dir)["最愛"], ["新的 名字.flac"]);
+        std::fs::write(dir.join("C.flac"), b"x").unwrap();
+        assert!(rename_track(&dir, "C.flac", "新的 名字").is_err());
+        assert!(rename_track(&dir, "C.flac", "a/b").is_err());
+        assert_eq!(rename_track(&dir, "新的 名字.flac", "B.flac").unwrap(), "B.flac");
+        assert_eq!(playlists(&dir)["最愛"], ["B.flac"]);
         // 不是真的音樂檔: 寫標籤要回報錯誤, 不能 panic
         assert!(set_tag(&dir.join("B.flac"), "artist", "X").is_err());
         assert_eq!(playlists(&dir)["最愛"], ["B.flac"]);

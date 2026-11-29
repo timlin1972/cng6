@@ -81,6 +81,14 @@ const BooksApp = (() => {
     return c;
   }
 
+  /** 打開某本書(全域搜尋用): 視窗開著就直接開, 還沒開就等 mount */
+  const openers = new Set();
+  let pendingFile = null;
+  function openFile(file) {
+    if (openers.size) openers.forEach((f) => f(file));
+    else pendingFile = file;
+  }
+
   // ======================================================================
   function mount(el, { device = "pc" } = {}) {
     const mobile = device === "mobile";
@@ -629,8 +637,19 @@ const BooksApp = (() => {
     }
 
     showLibrary();
+    const opener = (file) => {
+      if (stopReader) stopReader();
+      stopReader = null;
+      openBook({ file });
+    };
+    openers.add(opener);
+    if (pendingFile) {
+      opener(pendingFile);
+      pendingFile = null;
+    }
     return () => {
       closed = true;
+      openers.delete(opener);
       if (stopReader) stopReader();
     };
   }
@@ -1233,7 +1252,7 @@ const BooksApp = (() => {
     };
   }
 
-  return { mount };
+  return { mount, openFile };
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("books", BooksApp);

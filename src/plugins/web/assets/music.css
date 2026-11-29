@@ -1380,3 +1380,33 @@
   user-select: text;
   -webkit-touch-callout: default;
 }
+
+/* 睡眠定時: 設定後在月亮旁邊顯示剩下的時間 */
+.mu-ib.mu-sleep.on {
+  display: flex;
+  align-items: center;
+  width: auto;
+  padding: 0 8px;
+  border-radius: 16px;
+  gap: 4px;
+}
+
+.mu-sleep-left {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-sleep-left:empty {
+  display: none;
+}
+
+/* 編輯資訊: 檔名後面的副檔名 */
+.mu-edit-row:has(.mu-edit-ext) {
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+}
+
+.mu-edit-ext {
+  font-size: 13px;
+  color: var(--mu-text-2);
+}

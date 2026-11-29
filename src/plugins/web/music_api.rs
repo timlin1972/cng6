@@ -4,6 +4,7 @@
 //! - `GET /music/file/{name}`       → 音樂檔(支援 Range, 可以拖曳進度)
 //! - `GET /music/cover/{name}`      → 曲目的封面(封面檔或內嵌封面)
 //! - `GET /music/lyrics/{name}`     → 歌詞檔(srt / lrc / vtt)
+//! - `POST /api/music/played`       → 記一次播放(最近播放、最常聽)
 //!
 //! 下載、刪除與播放清單的修改透過 `/api/cli` 執行 `music ...` 指令, 和 CLI 走同一條路。
 
@@ -32,6 +33,8 @@ struct Info {
     tracks: Vec<Track>,
     playlists: Vec<Playlist>,
     downloads: Vec<JobView>,
+    /// 檔名 → 播放次數與最後播放時間
+    plays: std::collections::HashMap<String, crate::plugins::music::Play>,
 }
 
 pub async fn info(State(shared): State<Shared>) -> Response {
@@ -47,11 +50,26 @@ pub async fn info(State(shared): State<Shared>) -> Response {
                 .map(|(name, files)| Playlist { name, files })
                 .collect(),
             downloads: shared.jobs(),
+            plays: shared.plays(),
         }
     })
     .await;
     match res {
         Ok(info) => ([(header::CACHE_CONTROL, "no-store")], Json(info)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct PlayedReq {
+    file: String,
+}
+
+/// 聽完一首(超過 30 秒或一半): 記到播放紀錄
+pub async fn played(State(shared): State<Shared>, Json(r): Json<PlayedReq>) -> Response {
+    match tokio::task::spawn_blocking(move || shared.record_play(&r.file)).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

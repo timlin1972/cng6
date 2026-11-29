@@ -196,6 +196,12 @@ impl App {
         // 待辦清單: 整個 cluster 共用一份(由 cluster 同步)
         let todo = todo::Shared::new();
         app.register(Box::new(Todo::new(todo.clone())));
+        // 筆記: notebook/ 資料夾的 .md / .txt
+        let notes = crate::plugins::notes::Shared::new();
+        app.register(Box::new(crate::plugins::notes::Notes::new(notes.clone())));
+        // 相簿: photos/ 資料夾的照片
+        let photos = crate::plugins::photos::Shared::new();
+        app.register(Box::new(crate::plugins::photos::Photos::new(photos.clone())));
         // Cluster: plugin 在背景連 MQTT, web 顯示群組裡每台機器的狀態
         let cluster = cluster::Shared::new();
         app.register(Box::new(Cluster::new(
@@ -219,6 +225,9 @@ impl App {
             invoice: invoice.clone(),
             weather: weather.clone(),
             cluster: cluster.clone(),
+            music: music.clone(),
+            notes: notes.clone(),
+            books: books.clone(),
         });
         app.register(Box::new(crate::plugins::ai::Ai::new(ai.clone())));
         // 終端機: 網頁上的 shell(cluster 也能開別台的)
@@ -239,8 +248,33 @@ impl App {
                     body: if invoice { n.subject.clone() } else { format!("{}\n{}", n.subject, n.account) },
                     tag: format!("mail-{}", n.id),
                     mail: (!n.msg.is_empty()).then(|| (n.account.clone(), n.msg.clone())),
+                    app: None,
                 });
             }));
+        }
+        // 待辦到期提醒: 每 30 秒檢查一次(每台都檢查, 送給訂閱這台的裝置; 同一項的 tag 一樣, 不會重複顯示)
+        {
+            let (todo, push) = (todo.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    for it in todo.take_due(chrono::Local::now().naive_local()) {
+                        let due = it.due.clone().unwrap_or_default();
+                        let mut body = format!("到期 {due} · 優先順序{}", crate::plugins::todo::priority_name(it.priority));
+                        if let Some(n) = it.notes.lines().find(|l| !l.trim().is_empty()) {
+                            body.push('\n');
+                            body.push_str(n.trim());
+                        }
+                        push.notify(crate::plugins::web::push::Message {
+                            title: format!("待辦: {}", it.title),
+                            body,
+                            tag: format!("todo-{}", it.id),
+                            mail: None,
+                            app: Some("todo".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+            });
         }
         app.register(Box::new(Web::new(
             remote_tx,
@@ -256,6 +290,8 @@ impl App {
                 mail,
                 terminal,
                 todo,
+                notes,
+                photos,
                 invoice,
                 push,
                 ai,

@@ -59,6 +59,9 @@ pub struct Message {
     /// 點通知要開的信 (帳號, 信件 id), 沒有就只打開網頁
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mail: Option<(String, String)>,
+    /// 點通知要打開的 App(例如 "todo")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 struct Inner {
@@ -421,6 +424,7 @@ pub async fn test(State(p): State<Shared>, Json(r): Json<EndpointReq>) -> Respon
         body: "推播通知可以用了".into(),
         tag: "cng6-test".into(),
         mail: None,
+        app: None,
     };
     let payload = serde_json::to_vec(&msg).unwrap_or_default();
     let res = tokio::task::spawn_blocking(move || p.deliver(&sub, &payload)).await;
