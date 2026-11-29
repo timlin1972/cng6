@@ -614,14 +614,12 @@ const MusicApp = (() => {
       const files = filesOfView();
       // 繁簡不分、大小寫不分(ZhFold 把繁體字轉成簡體再比對, 顯示不變);
       // 空白分開的每個詞都要出現(在歌名、歌手或檔名裡), 例如「周杰倫 晴天」
-      const fold = window.ZhFold ? ZhFold.fold : (s) => s.toLowerCase();
       const q = search.value.trim();
-      const words = fold(q).split(/\s+/).filter(Boolean);
+      const match = ZhFold.matcher(q);
       const shown = files.filter((f) => {
-        if (!words.length) return true;
+        if (!match) return true;
         const t = MusicPlayer.track(f);
-        const hay = `${fold(t.title)}\n${fold(t.artist)}\n${fold(f)}`;
-        return words.every((w) => hay.includes(w));
+        return match(t.title, t.artist, f);
       });
       const title = view.kind === "playlist" ? view.name : "所有歌曲";
 

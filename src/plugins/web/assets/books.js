@@ -172,8 +172,10 @@ const BooksApp = (() => {
       }
 
       function render() {
-        const q = search.value.trim().toLowerCase();
-        const shown = books.filter((b) => !q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q) || b.file.toLowerCase().includes(q));
+        // 繁簡不分、大小寫不分; 空白分開的每個詞都要出現
+        const q = search.value.trim();
+        const match = ZhFold.matcher(q);
+        const shown = books.filter((b) => !match || match(b.title, b.author, b.file));
         body.replaceChildren();
         const recent = shown.filter((b) => b.last_read > 0).sort((a, b) => b.last_read - a.last_read).slice(0, mobile ? 3 : 6);
         if (recent.length && !q) {
@@ -248,8 +250,10 @@ const BooksApp = (() => {
 
       function render() {
         if (!haodooIndex) return;
-        const q = search.value.trim().toLowerCase();
-        const shown = haodooIndex.books.filter((b) => (!cat || b.category === cat) && (!q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q)));
+        // 繁簡不分、大小寫不分; 空白分開的每個詞都要出現
+        const q = search.value.trim();
+        const match = ZhFold.matcher(q);
+        const shown = haodooIndex.books.filter((b) => (!cat || b.category === cat) && (!match || match(b.title, b.author)));
         body.replaceChildren();
         const list = h("div", "bk-hd-list");
         shown.slice(0, LIMIT).forEach((b) => list.append(item(b)));

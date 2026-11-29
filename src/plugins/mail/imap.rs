@@ -298,6 +298,8 @@ pub fn quote(s: &str) -> String {
 /// 先送長度 `{n}`, 等伺服器回「+」, 再送內容。
 async fn gm_search(s: &mut Sess, before: &str, q: &str) -> Result<Vec<u32>, String> {
     use async_imap::imap_proto::{MailboxDatum, Response, Status};
+    // Gmail 搜尋不分繁簡: 中文詞展開成幾種寫法
+    let q = &crate::zhfold::gmail_query(q);
     if q.is_ascii() {
         let crit = format!("{before}X-GM-RAW {}", quote(q));
         let r = s.uid_search(&crit).await.map_err(e2s)?;
