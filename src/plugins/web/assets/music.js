@@ -628,9 +628,10 @@ const MusicApp = (() => {
       ht.append(h("h2", null, title), h("span", "mu-head-sub", `${files.length} 首${q ? ` · 找到 ${shown.length} 首` : ""}`));
       head.append(ht);
       const actions = h("div", "mu-head-actions");
-      const playAll = h("button", "mu-btn primary", "播放");
+      // 搜尋時只播找到的歌(點單首歌則是整個清單)
+      const playAll = h("button", "mu-btn primary", q ? `播放找到的 ${shown.length} 首` : "播放");
       playAll.disabled = !shown.length;
-      playAll.addEventListener("click", () => MusicPlayer.playList(shown, null, title));
+      playAll.addEventListener("click", () => MusicPlayer.playList(shown, null, q ? `${title} · 搜尋「${q}」` : title));
       actions.append(playAll);
       if (view.kind === "playlist") {
         const more = btn("more", "播放清單選項");
@@ -672,12 +673,16 @@ const MusicApp = (() => {
         });
         row.append(more);
         const play = () => {
-          MusicPlayer.playList(shown, f, title);
+          // 佇列是整個清單(所有歌曲或這個播放清單), 從點的這首開始;
+          // 搜尋只是用來找歌, 不限制接下來播什麼(要只播找到的歌用上面的「播放」)
+          MusicPlayer.playList(files, f, title);
           // 手機: 直接進入單曲播放頁
           if (mobile) el.classList.add("mu-full");
         };
         row.addEventListener("click", play);
-        row.addEventListener("keydown", (e) => e.key === "Enter" && play());
+        row.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") play();
+        });
         list.appendChild(row);
       });
       if (!shown.length) {
