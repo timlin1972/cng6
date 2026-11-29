@@ -3,8 +3,12 @@
 //! - 依拍攝時間排列(JPEG 的 EXIF DateTimeOriginal, 沒有時用檔案修改時間)
 //! - 縮圖(小: 列表, 大: 檢視)用 ffmpeg 產生(會依 EXIF 轉正), 存在 `photo-thumbs/`;
 //!   檔名含原檔的路徑、大小、修改時間, 原檔改了會重新產生
-//! - HEIC(iPhone): 先用 heif-convert(libheif-examples)轉成 JPEG 再縮圖; 瀏覽器不支援 HEIC, 檢視都用 JPEG
-//! - 刪除是丟到資源回收桶(和檔案管理員同一個), 可以在檔案管理員還原
+//! - HEIC(iPhone): 瀏覽器不支援, 一律轉成 JPEG。優先用 pillow-heif(`utils/heic2jpg.py`, 內建新版 libheif;
+//!   Debian 12 的 libheif 1.15 讀不了新款 iPhone 的照片), 沒有時改用 heif-convert(libheif-examples)
+//! - 影片(.mov .mp4 .m4v): 拍攝時間與長度用 ffprobe 讀; 播放用轉成網頁通用的 MP4(H.264 + AAC),
+//!   H.264 的只換聲音格式(很快), 其他(例如 HEVC)要整段轉檔, 在背景做, 網頁顯示進度
+//! - iPhone 原況照片: 同名的照片和 .mov 合成一張, 檢視時可以播放動態
+//! - 刪除是丟到資源回收桶(和檔案管理員同一個), 可以在檔案管理員還原; 原況照片的影片一起刪
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +25,15 @@ use crate::webui::{Card, WebMeta};
 const DEFAULT_DIR: &str = "photos";
 pub const THUMB_DIR: &str = "photo-thumbs";
 const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"];
+const VIDEO_EXTS: &[&str] = &["mov", "mp4", "m4v"];
+
+fn ext_lower(name: &str) -> String {
+    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+}
+
+pub fn is_video(name: &str) -> bool {
+    VIDEO_EXTS.contains(&ext_lower(name).as_str())
+}
 
 fn is_heif(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "heic" | "heif"))
@@ -39,6 +52,35 @@ pub struct Photo {
     pub size: u64,
     /// 修改時間(unix 秒), 網址帶著它, 檔案改了瀏覽器就會重新抓
     pub mtime: i64,
+    /// 影片
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
+    /// 影片長度(秒)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    /// 原況照片: 動態的影片路徑
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
+}
+
+/// 一個檔案讀到的資訊(依修改時間、大小快取)
+#[derive(Clone)]
+struct Meta {
+    mtime: i64,
+    size: u64,
+    taken: i64,
+    exif: bool,
+    duration: Option<f64>,
+}
+
+/// 網頁播放用的影片
+pub enum WebVideo {
+    Ready(PathBuf),
+    /// 轉檔中(百分比)
+    Working(f64),
+    /// 等別的影片轉完
+    Queued,
+    Failed(String),
 }
 
 /// 縮圖大小
@@ -59,8 +101,9 @@ impl Size {
 
 struct Inner {
     dir: RwLock<PathBuf>,
-    /// 路徑 → (修改時間, 大小, 拍攝時間, 是否 EXIF)
-    cache: Mutex<HashMap<PathBuf, (i64, u64, i64, bool)>>,
+    cache: Mutex<HashMap<PathBuf, Meta>>,
+    /// 轉檔中的影片: 輸出檔 → 進度(0~1)或錯誤
+    jobs: Arc<Mutex<HashMap<PathBuf, Result<f64, String>>>>,
 }
 
 #[derive(Clone)]
@@ -73,8 +116,44 @@ impl Default for Shared {
 }
 
 fn is_photo(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(s, e)| !s.is_empty() && EXTS.contains(&e.to_ascii_lowercase().as_str()))
+    name.rsplit_once('.').is_some_and(|(s, _)| !s.is_empty()) && {
+        let e = ext_lower(name);
+        EXTS.contains(&e.as_str()) || VIDEO_EXTS.contains(&e.as_str())
+    }
+}
+
+/// 影片的拍攝時間(unix 秒)、長度、影像編碼(ffprobe)
+fn probe(path: &Path) -> Option<(Option<i64>, Option<f64>, String)> {
+    let o = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-print_format", "json", "-show_entries"])
+        .arg("format=duration:format_tags=creation_time,com.apple.quicktime.creationdate:stream=codec_type,codec_name")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
+    let tags = &v["format"]["tags"];
+    // Apple 的有時區(拍攝地的本地時間), creation_time 是 UTC
+    let taken = tags["com.apple.quicktime.creationdate"]
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%z").ok())
+        .map(|t| t.timestamp())
+        .or_else(|| {
+            tags["creation_time"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.timestamp())
+                .filter(|&t| t > 0)
+        });
+    let duration = v["format"]["duration"].as_str().and_then(|d| d.parse().ok());
+    let codec = v["streams"]
+        .as_array()
+        .and_then(|a| a.iter().find(|s| s["codec_type"] == "video"))
+        .and_then(|s| s["codec_name"].as_str())
+        .unwrap_or("")
+        .to_string();
+    Some((taken, duration, codec))
 }
 
 /// 相對路徑: 不能有 ..、絕對路徑、隱藏檔
@@ -286,6 +365,7 @@ impl Shared {
         Self(Arc::new(Inner {
             dir: RwLock::new(DEFAULT_DIR.into()),
             cache: Mutex::new(HashMap::new()),
+            jobs: Arc::new(Mutex::new(HashMap::new())),
         }))
     }
 
@@ -322,17 +402,26 @@ impl Shared {
             .map(|(rel, full, meta)| {
                 let mtime = secs(meta.modified());
                 let size = meta.len();
-                let (taken, exif) = match cache.get(&full) {
-                    Some(&(m, s, t, x)) if m == mtime && s == size => (t, x),
+                let video = is_video(&rel);
+                let m = match cache.get(&full) {
+                    Some(m) if m.mtime == mtime && m.size == size => m.clone(),
                     _ => {
-                        let v = exif_time(&full).and_then(|s| parse_exif_time(&s)).map_or((mtime, false), |t| (t, true));
-                        cache.insert(full.clone(), (mtime, size, v.0, v.1));
-                        v
+                        let m = if video {
+                            let (t, d, _) = probe(&full).unwrap_or((None, None, String::new()));
+                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: d }
+                        } else {
+                            let t = exif_time(&full).and_then(|s| parse_exif_time(&s));
+                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: None }
+                        };
+                        cache.insert(full.clone(), m.clone());
+                        m
                     }
                 };
-                Photo { path: rel, taken, exif, size, mtime }
+                Photo { path: rel, taken: m.taken, exif: m.exif, size, mtime, video, duration: m.duration, live: None }
             })
             .collect();
+        drop(cache);
+        pair_live(&mut out);
         out.sort_by(|a, b| b.taken.cmp(&a.taken).then_with(|| b.path.cmp(&a.path)));
         out
     }
@@ -351,10 +440,20 @@ impl Shared {
                 err.get_or_insert(format!("找不到 {rel}"));
                 continue;
             }
-            let thumbs: Vec<PathBuf> = [Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(rel, *s).ok()).collect();
+            let mut thumbs: Vec<PathBuf> = [Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(rel, *s).ok()).collect();
+            thumbs.extend(self.web_video_path(rel).ok());
+            // 原況照片的動態影片一起刪
+            let companions: Vec<String> = if is_video(rel) { Vec::new() } else { live_companions(&self.dir(), rel) };
             match crate::plugins::files::trash::trash(&full) {
                 Ok(()) => {
                     ok += 1;
+                    for c in companions {
+                        thumbs.extend(self.web_video_path(&c).ok());
+                        thumbs.extend([Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(&c, *s).ok()));
+                        if let Some(cp) = check(&c) {
+                            let _ = crate::plugins::files::trash::trash(&self.dir().join(cp));
+                        }
+                    }
                     for t in thumbs {
                         let _ = std::fs::remove_file(t);
                     }
@@ -366,6 +465,113 @@ impl Shared {
             }
         }
         (ok, err)
+    }
+
+    /// 網頁播放用的 MP4 放在哪裡(不一定已經產生)
+    fn web_video_path(&self, rel: &str) -> Result<PathBuf, String> {
+        let src = self.dir().join(check(rel).filter(|_| is_video(rel)).ok_or("不是影片")?);
+        let meta = std::fs::metadata(&src).map_err(|_| "找不到影片".to_string())?;
+        let key = format!("{}|{}|{}|web", src.display(), meta.len(), secs(meta.modified()));
+        let hash = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+        let name: String = hash.as_ref()[..12].iter().map(|b| format!("{b:02x}")).collect();
+        Ok(PathBuf::from(THUMB_DIR).join(format!("{name}.mp4")))
+    }
+
+    /// 網頁播放用的影片: 有就回傳; H.264 的馬上換成 AAC 聲音(很快);
+    /// 其他編碼在背景轉檔(一次一個), 回傳進度。要在 blocking thread 呼叫
+    pub fn web_video(&self, rel: &str) -> WebVideo {
+        let out = match self.web_video_path(rel) {
+            Ok(p) => p,
+            Err(e) => return WebVideo::Failed(e),
+        };
+        if out.is_file() {
+            return WebVideo::Ready(out);
+        }
+        let mut jobs = self.0.jobs.lock().unwrap();
+        match jobs.get(&out) {
+            Some(Ok(p)) => return WebVideo::Working(*p),
+            Some(Err(e)) => return WebVideo::Failed(e.clone()),
+            None => {}
+        }
+        let Some(src) = check(rel).map(|p| self.dir().join(p)) else { return WebVideo::Failed("不能用這個路徑".into()) };
+        let codec = probe(&src).map(|p| p.2).unwrap_or_default();
+        let _ = std::fs::create_dir_all(THUMB_DIR);
+        let tmp = out.with_extension("part.mp4");
+        if codec == "h264" {
+            drop(jobs);
+            // 影像不動(保留旋轉資訊), 聲音轉成 AAC(Chrome 不支援 MOV 裡的 PCM)
+            let st = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-i"])
+                .arg(&src)
+                .args(["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k"])
+                .args(["-movflags", "+faststart", "-y"])
+                .arg(&tmp)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output();
+            return match st {
+                Ok(o) if o.status.success() && std::fs::rename(&tmp, &out).is_ok() => WebVideo::Ready(out),
+                Ok(o) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    WebVideo::Failed(format!("無法轉換影片: {}", String::from_utf8_lossy(&o.stderr).trim()))
+                }
+                Err(e) => WebVideo::Failed(format!("無法執行 ffmpeg: {e}")),
+            };
+        }
+        // 要整段轉檔: 一次只轉一個(Pi 上很吃 CPU)
+        if jobs.values().any(|j| j.is_ok()) {
+            return WebVideo::Queued;
+        }
+        jobs.insert(out.clone(), Ok(0.0));
+        drop(jobs);
+        let duration = probe(&src).and_then(|p| p.1).unwrap_or(0.0);
+        let jobs = self.0.jobs.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let set = |v: Result<f64, String>| {
+                jobs.lock().unwrap().insert(out.clone(), v);
+            };
+            // 長邊不超過 1280, 依旋轉資訊轉正(ffmpeg 預設)
+            let child = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-i"])
+                .arg(&src)
+                .args(["-map", "0:v:0", "-map", "0:a:0?"])
+                .args(["-vf", "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'"])
+                .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+                .args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"])
+                .args(["-progress", "pipe:1", "-nostats", "-y"])
+                .arg(&tmp)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn();
+            let mut child = match child {
+                Ok(c) => c,
+                Err(e) => return set(Err(format!("無法執行 ffmpeg: {e}"))),
+            };
+            if let Some(out) = child.stdout.take() {
+                for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok())
+                        && duration > 0.0
+                    {
+                        set(Ok((us / 1e6 / duration).clamp(0.0, 0.99)));
+                    }
+                }
+            }
+            let ok = child.wait().is_ok_and(|s| s.success());
+            if ok && std::fs::rename(&tmp, &out).is_ok() {
+                jobs.lock().unwrap().remove(&out);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+                let mut err = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    let _ = std::io::Read::read_to_string(&mut e, &mut err);
+                }
+                set(Err(format!("無法轉換影片: {}", err.trim().lines().last().unwrap_or("失敗"))));
+            }
+        });
+        WebVideo::Working(0.0)
     }
 
     /// 縮圖檔的位置(不一定已經產生)
@@ -396,9 +602,24 @@ impl Shared {
             Size::Small => format!("scale={px}:{px}:force_original_aspect_ratio=increase"),
             Size::Large => format!("scale='min({px},iw)':'min({px},ih)':force_original_aspect_ratio=decrease"),
         };
+        let heif = src.to_str().is_some_and(is_heif);
+        // HEIC: 先試 pillow-heif, 直接產生縮圖
+        let mut pillow_err = String::new();
+        if heif {
+            match heic_pillow(&src, &tmp, px, matches!(size, Size::Small)) {
+                Ok(()) => {
+                    std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+                    return Ok(out);
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    pillow_err = e;
+                }
+            }
+        }
         // HEIC: ffmpeg 讀不了, 先轉成 JPEG(heif-convert 會依 HEIF 的設定轉正)
         let heic_tmp = dir.join(format!(".{name}.{}.heic.jpg", std::process::id()));
-        let input = if src.to_str().is_some_and(is_heif) {
+        let input = if heif {
             let r = std::process::Command::new("heif-convert")
                 .args(["-q", "92"])
                 .arg(&src)
@@ -409,7 +630,7 @@ impl Shared {
                 .output();
             match r {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err("HEIC 需要 heif-convert(sudo apt install libheif-examples)".into());
+                    return Err(format!("無法轉換 HEIC: {pillow_err}; 也沒有 heif-convert"));
                 }
                 Err(e) => return Err(format!("無法執行 heif-convert: {e}")),
                 Ok(o) if !heic_tmp.is_file() => {
@@ -418,7 +639,11 @@ impl Shared {
                     if alt.is_file() {
                         let _ = std::fs::rename(&alt, &heic_tmp);
                     } else {
-                        return Err(format!("無法轉換 HEIC: {}", String::from_utf8_lossy(&o.stderr).trim()));
+                        return Err(format!(
+                            "無法轉換 HEIC: {}{}",
+                            String::from_utf8_lossy(&o.stderr).trim(),
+                            if pillow_err.is_empty() { String::new() } else { format!("; pillow-heif: {pillow_err}") }
+                        ));
                     }
                 }
                 Ok(_) => {}
@@ -450,6 +675,78 @@ impl Shared {
         }
         std::fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
         Ok(out)
+    }
+}
+
+/// 原況照片: 同一個資料夾、同名(不分大小寫)的照片和影片合成一個(影片放到照片的 live, 不另外列出)
+fn pair_live(items: &mut Vec<Photo>) {
+    let key = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_lowercase();
+    let videos: HashMap<String, String> = items.iter().filter(|p| p.video).map(|p| (key(&p.path), p.path.clone())).collect();
+    let mut paired = std::collections::HashSet::new();
+    for p in items.iter_mut().filter(|p| !p.video) {
+        if let Some(v) = videos.get(&key(&p.path)) {
+            p.live = Some(v.clone());
+            paired.insert(v.clone());
+        }
+    }
+    items.retain(|p| !paired.contains(&p.path));
+}
+
+/// 和這張照片同名的影片(原況照片的動態)
+fn live_companions(dir: &Path, rel: &str) -> Vec<String> {
+    let stem = rel.rsplit_once('.').map_or(rel, |(s, _)| s);
+    let (parent, name) = match stem.rsplit_once('/') {
+        Some((d, n)) => (dir.join(d), n.to_lowercase()),
+        None => (dir.to_path_buf(), stem.to_lowercase()),
+    };
+    let prefix = stem.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+    let Ok(rd) = std::fs::read_dir(parent) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_video(n) && n.rsplit_once('.').is_some_and(|(s, _)| s.to_lowercase() == name))
+        .map(|n| format!("{prefix}{n}"))
+        .collect()
+}
+
+/// pillow-heif 的 Python(venv), 見 utils/heic2jpg.py
+fn heif_python() -> PathBuf {
+    std::env::var_os("CNG6_HEIF_PYTHON").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/cng6/heif/bin/python")
+    })
+}
+
+/// 用 pillow-heif 把 HEIC 轉成 JPEG 縮圖(cover: 短邊縮到 px; 否則長邊不超過 px)
+fn heic_pillow(src: &Path, out: &Path, px: u32, cover: bool) -> Result<(), String> {
+    let py = heif_python();
+    if !py.is_file() {
+        return Err(format!("沒有 {}(請安裝 pillow-heif, 見 utils/heic2jpg.py)", py.display()));
+    }
+    // 程式碼編進執行檔, 執行時寫到縮圖資料夾(不管目前目錄在哪裡都找得到)
+    let script = PathBuf::from(THUMB_DIR).join(".heic2jpg.py");
+    const CODE: &str = include_str!("../../utils/heic2jpg.py");
+    if std::fs::read_to_string(&script).ok().as_deref() != Some(CODE) {
+        // 寫到暫存檔再改名: 同時產生好幾張縮圖時, 不會讀到寫一半的檔案
+        let tmp = out.with_extension("py.tmp");
+        std::fs::write(&tmp, CODE).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &script).map_err(|e| e.to_string())?;
+    }
+    let o = std::process::Command::new(&py)
+        .arg("-I")
+        .arg(&script)
+        .arg(src)
+        .arg(out)
+        .arg(px.to_string())
+        .arg(if cover { "cover" } else { "fit" })
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| format!("無法執行 {}: {e}", py.display()))?;
+    if o.status.success() && out.is_file() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&o.stderr);
+        Err(err.trim().lines().last().unwrap_or("失敗").to_string())
     }
 }
 

@@ -3,7 +3,9 @@
 // - 依拍攝時間(EXIF)排列, 每個月一段; 縮圖由伺服器用 ffmpeg 產生並快取
 // - 點照片全螢幕檢視: ← → 鍵或左右滑動換張, 空白鍵或 ▶ 幻燈片, Esc 關閉
 // - 刪除: 檢視時按垃圾桶(或 Delete 鍵), 或按「選取」一次選好幾張; 丟到資源回收桶, 可以在檔案管理員還原
-// - HEIC(iPhone)也可以看: 伺服器轉成 JPEG(需要 heif-convert)
+// - HEIC(iPhone)也可以看: 伺服器轉成 JPEG
+// - 影片(.mov .mp4): 格子上有播放符號與長度; 播放時伺服器先轉成網頁通用的 MP4(HEVC 要等轉檔)
+// - iPhone 原況照片(同名的照片 + .mov): 一張, 標 LIVE, 檢視時按 LIVE 播放動態
 "use strict";
 
 const PhotosApp = (() => {
@@ -16,6 +18,11 @@ const PhotosApp = (() => {
   const enc = encodeURIComponent;
   const thumbUrl = (p, size) => `/photos/thumb?path=${enc(p.path)}&size=${size}&v=${p.mtime}`;
   const fileUrl = (p) => `/photos/file?path=${enc(p.path)}`;
+  const videoUrl = (path, mtime) => `/photos/video?path=${enc(path)}&v=${mtime}`;
+  const fmtDur = (s) => {
+    s = Math.round(s || 0);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
   const SLIDE_MS = 4000;
 
   const ICON = {
@@ -59,6 +66,9 @@ const PhotosApp = (() => {
       <div class="ph-toast" role="status"></div>
       <div class="ph-viewer" hidden>
         <img class="ph-img" alt="">
+        <video class="ph-video" controls playsinline preload="auto" hidden></video>
+        <div class="ph-vstate" hidden></div>
+        <button class="ph-live" hidden title="播放原況照片的動態">LIVE</button>
         <div class="ph-bar">
           <button class="ph-ib ph-close" data-edge-back aria-label="關閉">${ICON.close}</button>
           <div class="ph-info"><b class="ph-date"></b><span class="ph-name"></span></div>
@@ -74,6 +84,9 @@ const PhotosApp = (() => {
     const body = $(".ph-body");
     const viewer = $(".ph-viewer");
     const img = $(".ph-img");
+    const video = $(".ph-video");
+    const vstate = $(".ph-vstate");
+    const liveBtn = $(".ph-live");
 
     let items = [];
     let index = -1;
@@ -118,7 +131,7 @@ const PhotosApp = (() => {
       $(".ph-slides").disabled = !items.length;
       body.replaceChildren();
       if (!items.length) {
-        body.append(h("div", "ph-empty", `${root.dataset.dir || "photos"} 資料夾裡還沒有照片(支援 JPG、PNG、WebP、GIF)`));
+        body.append(h("div", "ph-empty", `${root.dataset.dir || "photos"} 資料夾裡還沒有照片(支援 JPG、PNG、WebP、GIF、HEIC 與 MOV、MP4 影片)`));
         return;
       }
       let month = null;
@@ -141,6 +154,8 @@ const PhotosApp = (() => {
         t.src = thumbUrl(p, "s");
         t.onerror = () => b.classList.add("broken");
         b.append(t);
+        if (p.video) b.append(h("span", "ph-badge", `▶ ${fmtDur(p.duration)}`));
+        else if (p.live) b.append(h("span", "ph-badge live", "LIVE"));
         b.onclick = () => {
           if (!selecting) return show(i);
           if (selected.has(p.path)) selected.delete(p.path);
@@ -177,7 +192,8 @@ const PhotosApp = (() => {
         paths.length === 1
           ? `刪除「${paths[0].split("/").pop()}」?`
           : `刪除這 ${paths.length} 張照片?`;
-      if (!confirm(`${msg}\n\n會丟到資源回收桶, 可以在「檔案」的資源回收桶還原。`)) return false;
+      const live = paths.some((x) => items.find((p) => p.path === x)?.live);
+      if (!confirm(`${msg}${live ? "\n原況照片的動態影片會一起刪除。" : ""}\n\n會丟到資源回收桶, 可以在「檔案」的資源回收桶還原。`)) return false;
       try {
         const r = await fetch("/api/photos/delete", {
           method: "POST",
@@ -220,6 +236,58 @@ const PhotosApp = (() => {
       else show(Math.min(i, items.length - 1));
     }
 
+    // ---- 影片 ----
+    let videoSeq = 0;
+    function stopVideo() {
+      videoSeq++;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      video.hidden = true;
+      vstate.hidden = true;
+      viewer.classList.remove("ph-live-playing");
+    }
+    /** 準備好網頁播放用的影片(轉檔時顯示進度)再播放 */
+    async function playVideo(path, mtime, { live = false } = {}) {
+      const my = ++videoSeq;
+      vstate.hidden = false;
+      vstate.textContent = "準備影片…";
+      for (;;) {
+        let d;
+        try {
+          d = await (await fetch(`/api/photos/video?path=${enc(path)}`, { cache: "no-store" })).json();
+        } catch (e) {
+          d = { state: "error", error: e.message };
+        }
+        if (my !== videoSeq || closed) return;
+        if (d.state === "ready") break;
+        if (d.state === "error") {
+          vstate.textContent = `無法播放: ${d.error}`;
+          if (slide) setTimeout(() => my === videoSeq && slide && step(1), SLIDE_MS);
+          return;
+        }
+        vstate.textContent = d.state === "queued" ? "等其他影片轉檔完成…" : `轉檔中 ${d.percent || 0}%(第一次播放要等一下)`;
+        await new Promise((r) => setTimeout(r, 1500));
+        if (my !== videoSeq) return;
+      }
+      vstate.hidden = true;
+      video.hidden = false;
+      video.loop = false;
+      video.controls = !live;
+      video.src = videoUrl(path, mtime);
+      if (live) viewer.classList.add("ph-live-playing");
+      video.play().catch(() => {});
+    }
+    video.addEventListener("ended", () => {
+      // 原況照片: 播完回到照片; 幻燈片: 播完換下一張
+      if (viewer.classList.contains("ph-live-playing")) stopVideo();
+      if (slide) step(1);
+    });
+    liveBtn.onclick = () => {
+      const p = items[index];
+      if (p && p.live) playVideo(p.live, p.mtime, { live: true });
+    };
+
     // ---- 檢視 ----
     function show(i) {
       if (!items.length) return;
@@ -227,9 +295,12 @@ const PhotosApp = (() => {
       const p = items[index];
       viewer.hidden = false;
       root.classList.add("ph-viewing");
+      stopVideo();
+      liveBtn.hidden = !p.live;
       img.classList.add("loading");
       img.onload = () => img.classList.remove("loading");
       img.src = thumbUrl(p, "l");
+      if (p.video) playVideo(p.path, p.mtime);
       $(".ph-date").textContent = `${dateText(p.taken)}${p.exif ? "" : "(檔案時間)"}`;
       $(".ph-name").textContent = `${p.path} · ${index + 1}/${items.length}`;
       const dl = $(".ph-dl");
@@ -238,11 +309,16 @@ const PhotosApp = (() => {
       // 先載入下一張
       const n = items[(index + 1) % items.length];
       if (n) new Image().src = thumbUrl(n, "l");
-      if (slide) restartSlide();
+      // 幻燈片: 影片播完才換下一張
+      if (slide) {
+        clearInterval(slide);
+        slide = p.video ? -1 : setInterval(() => step(1), SLIDE_MS);
+      }
       viewer.focus();
     }
     function hide() {
       stopSlide();
+      stopVideo();
       viewer.hidden = true;
       root.classList.remove("ph-viewing");
       img.removeAttribute("src");
@@ -253,7 +329,7 @@ const PhotosApp = (() => {
 
     function restartSlide() {
       clearInterval(slide);
-      slide = setInterval(() => step(1), SLIDE_MS);
+      slide = items[index] && items[index].video ? -1 : setInterval(() => step(1), SLIDE_MS);
     }
     function startSlide() {
       restartSlide();
@@ -284,6 +360,7 @@ const PhotosApp = (() => {
     viewer.addEventListener("keydown", (e) => {
       if (e.key === "ArrowLeft") step(-1);
       else if (e.key === "ArrowRight") step(1);
+      else if (e.key === " " && items[index] && items[index].video) video.paused ? video.play() : video.pause();
       else if (e.key === " ") toggleSlide();
       else if (e.key === "Escape") hide();
       else if (e.key === "Delete") deleteCurrent();
@@ -335,6 +412,7 @@ const PhotosApp = (() => {
     return () => {
       closed = true;
       stopSlide();
+      stopVideo();
       clearInterval(timer);
       openers.delete(opener);
       document.removeEventListener("fullscreenchange", onFs);

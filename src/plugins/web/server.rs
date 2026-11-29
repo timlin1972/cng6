@@ -308,6 +308,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/photos/thumb", get(photos_api::thumb))
         .route("/photos/file", get(photos_api::file))
         .route("/api/photos/delete", post(photos_api::delete))
+        .route("/api/photos/video", get(photos_api::video_state))
+        .route("/photos/video", get(photos_api::video))
         .with_state(state.services.photos.clone());
     let search = Router::new()
         .route("/api/search", get(search_api::all))

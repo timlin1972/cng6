@@ -356,3 +356,72 @@
   z-index: 1001;
   bottom: calc(80px + env(safe-area-inset-bottom));
 }
+
+/* ---- 影片、原況照片 ---- */
+.ph-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.ph-badge.live {
+  top: 6px;
+  right: auto;
+  bottom: auto;
+  left: 6px;
+  letter-spacing: 0.5px;
+}
+
+.ph-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  object-fit: contain;
+}
+
+/* 原況照片的動態: 不顯示控制列, 像照片在動 */
+.ph-live-playing .ph-video {
+  pointer-events: none;
+}
+
+.ph-vstate {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+
+.ph-live {
+  position: absolute;
+  bottom: 20px;
+  left: 16px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff !important;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.ph-live-playing .ph-live {
+  border-color: #ffd60a;
+  color: #ffd60a !important;
+}
