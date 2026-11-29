@@ -107,6 +107,12 @@ const SHELL_JS: &str = include_str!("assets/shell.js");
 const SETTINGS_CSS: &str = include_str!("assets/settings.css");
 const SETTINGS_JS: &str = include_str!("assets/settings.js");
 
+/// apps.js 前面加上 ZhFold(繁簡不分的搜尋), 各 App 都可以用
+fn apps_js() -> &'static str {
+    static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JS.get_or_init(|| format!("{}\n{APPS_JS}", crate::zhfold::js()))
+}
+
 /// 依裝置產生頁面
 pub fn render_page(device: Device, name: &str) -> String {
     let name = html_escape(name);
@@ -114,7 +120,7 @@ pub fn render_page(device: Device, name: &str) -> String {
         Device::Pc => DESKTOP_HTML
             .replacen("/*CSS*/", DESKTOP_CSS, 1)
             .replacen("/*APPSCSS*/", APPS_CSS, 1)
-            .replacen("/*APPSJS*/", APPS_JS, 1)
+            .replacen("/*APPSJS*/", apps_js(), 1)
             .replacen("/*SYSCSS*/", SYSTEM_CSS, 1)
             .replacen("/*SYSJS*/", SYSTEM_JS, 1)
             .replacen("/*SHELLCSS*/", SHELL_CSS, 1)
@@ -149,7 +155,7 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*APPSCSS*/", APPS_CSS, 1)
             .replacen("/*SYSCSS*/", SYSTEM_CSS, 1)
             .replacen("/*MOBILECSS*/", MOBILE_CSS, 1)
-            .replacen("/*APPSJS*/", APPS_JS, 1)
+            .replacen("/*APPSJS*/", apps_js(), 1)
             .replacen("/*SYSJS*/", SYSTEM_JS, 1)
             .replacen("/*SHELLJS*/", SHELL_JS, 1)
             .replacen("/*MUSICCSS*/", MUSIC_CSS, 1)

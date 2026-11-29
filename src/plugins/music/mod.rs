@@ -568,16 +568,16 @@ impl Plugin for Music {
     fn handle_command(&mut self, args: &[&str], ctx: &mut Ctx) {
         match args {
             ["list", rest @ ..] => {
-                let kw = rest.join(" ").to_lowercase();
+                // 繁簡不分、大小寫不分; 空白分開的每個詞都要出現(在歌名、歌手或檔名裡)
+                let fold = crate::zhfold::fold;
+                let words: Vec<String> = fold(&rest.join(" ")).split_whitespace().map(String::from).collect();
                 let tracks: Vec<Track> = self
                     .shared
                     .tracks()
                     .into_iter()
                     .filter(|t| {
-                        kw.is_empty()
-                            || t.file.to_lowercase().contains(&kw)
-                            || t.title.to_lowercase().contains(&kw)
-                            || t.artist.to_lowercase().contains(&kw)
+                        let hay = format!("{}\n{}\n{}", fold(&t.title), fold(&t.artist), fold(&t.file));
+                        words.iter().all(|w| hay.contains(w.as_str()))
                     })
                     .collect();
                 for t in &tracks {

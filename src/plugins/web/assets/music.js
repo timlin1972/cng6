@@ -612,11 +612,16 @@ const MusicApp = (() => {
       if (view.kind === "playlist" && !lib.playlists.some((p) => p.name === view.name)) view = { kind: "all" };
 
       const files = filesOfView();
-      const q = search.value.trim().toLowerCase();
+      // 繁簡不分、大小寫不分(ZhFold 把繁體字轉成簡體再比對, 顯示不變);
+      // 空白分開的每個詞都要出現(在歌名、歌手或檔名裡), 例如「周杰倫 晴天」
+      const fold = window.ZhFold ? ZhFold.fold : (s) => s.toLowerCase();
+      const q = search.value.trim();
+      const words = fold(q).split(/\s+/).filter(Boolean);
       const shown = files.filter((f) => {
-        if (!q) return true;
+        if (!words.length) return true;
         const t = MusicPlayer.track(f);
-        return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q) || f.toLowerCase().includes(q);
+        const hay = `${fold(t.title)}\n${fold(t.artist)}\n${fold(f)}`;
+        return words.every((w) => hay.includes(w));
       });
       const title = view.kind === "playlist" ? view.name : "所有歌曲";
 

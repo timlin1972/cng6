@@ -7,6 +7,7 @@ mod plugins;
 mod remote;
 mod settings;
 mod webui;
+mod zhfold;
 
 use std::io;
 use std::path::Path;
