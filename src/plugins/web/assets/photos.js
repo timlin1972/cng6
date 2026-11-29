@@ -2,7 +2,8 @@
 //
 // - 依拍攝時間(EXIF)排列, 每個月一段; 縮圖由伺服器用 ffmpeg 產生並快取
 // - 點照片全螢幕檢視: ← → 鍵或左右滑動換張, 空白鍵或 ▶ 幻燈片, Esc 關閉
-// - 只讀: 刪除、搬移用檔案管理員
+// - 刪除: 檢視時按垃圾桶(或 Delete 鍵), 或按「選取」一次選好幾張; 丟到資源回收桶, 可以在檔案管理員還原
+// - HEIC(iPhone)也可以看: 伺服器轉成 JPEG(需要 heif-convert)
 "use strict";
 
 const PhotosApp = (() => {
@@ -23,6 +24,7 @@ const PhotosApp = (() => {
     close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
     play: `<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>`,
     pause: `<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>`,
+    trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>`,
     download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>`,
   };
 
@@ -45,8 +47,16 @@ const PhotosApp = (() => {
     const root = h("div", `ph-root ${mobile ? "ph-mobile" : "ph-pc"}`);
     root.innerHTML = `
       <header class="ph-head"><div class="ph-head-text"><h2>相簿</h2><span class="ph-count"></span></div>
-        <button class="ph-btn ph-slides">幻燈片</button></header>
+        <div class="ph-actions">
+          <button class="ph-btn ghost ph-select">選取</button>
+          <button class="ph-btn ph-slides">幻燈片</button>
+        </div>
+        <div class="ph-actions ph-sel-actions" hidden>
+          <button class="ph-btn danger ph-del-sel" disabled>刪除</button>
+          <button class="ph-btn ghost ph-sel-cancel">取消</button>
+        </div></header>
       <div class="ph-body"></div>
+      <div class="ph-toast" role="status"></div>
       <div class="ph-viewer" hidden>
         <img class="ph-img" alt="">
         <div class="ph-bar">
@@ -54,6 +64,7 @@ const PhotosApp = (() => {
           <div class="ph-info"><b class="ph-date"></b><span class="ph-name"></span></div>
           <button class="ph-ib ph-play" aria-label="幻燈片">${ICON.play}</button>
           <a class="ph-ib ph-dl" aria-label="下載原始檔" title="下載原始檔" download>${ICON.download}</a>
+          <button class="ph-ib ph-del" aria-label="刪除" title="刪除(丟到資源回收桶)">${ICON.trash}</button>
         </div>
         <button class="ph-ib ph-nav prev" aria-label="上一張">${ICON.prev}</button>
         <button class="ph-ib ph-nav next" aria-label="下一張">${ICON.next}</button>
@@ -69,6 +80,18 @@ const PhotosApp = (() => {
     let slide = null;
     let closed = false;
     let lastKey = "";
+    let selecting = false;
+    const selected = new Set();
+
+    let toastTimer = null;
+    function toast(msg, ok = true) {
+      const t = $(".ph-toast");
+      t.textContent = msg;
+      t.dataset.ok = ok;
+      t.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+    }
 
     async function load() {
       try {
@@ -90,7 +113,8 @@ const PhotosApp = (() => {
     }
 
     function render() {
-      $(".ph-count").textContent = items.length ? `${items.length} 張` : "";
+      $(".ph-count").textContent = selecting ? `已選 ${selected.size} 張` : items.length ? `${items.length} 張` : "";
+      $(".ph-select").disabled = !items.length;
       $(".ph-slides").disabled = !items.length;
       body.replaceChildren();
       if (!items.length) {
@@ -108,7 +132,7 @@ const PhotosApp = (() => {
           grid = h("div", "ph-grid");
           body.append(grid);
         }
-        const b = h("button", "ph-cell");
+        const b = h("button", `ph-cell ${selected.has(p.path) ? "sel" : ""}`);
         b.title = `${p.path}\n${dateText(p.taken)}`;
         const t = h("img");
         t.loading = "lazy";
@@ -117,9 +141,83 @@ const PhotosApp = (() => {
         t.src = thumbUrl(p, "s");
         t.onerror = () => b.classList.add("broken");
         b.append(t);
-        b.onclick = () => show(i);
+        b.onclick = () => {
+          if (!selecting) return show(i);
+          if (selected.has(p.path)) selected.delete(p.path);
+          else selected.add(p.path);
+          b.classList.toggle("sel", selected.has(p.path));
+          paintSelect();
+        };
         grid.append(b);
       });
+    }
+
+    // ---- 選取、刪除 ----
+    function paintSelect() {
+      root.classList.toggle("ph-selecting", selecting);
+      $(".ph-actions").hidden = selecting;
+      $(".ph-sel-actions").hidden = !selecting;
+      const del = $(".ph-del-sel");
+      del.disabled = !selected.size;
+      del.textContent = selected.size ? `刪除 ${selected.size} 張` : "刪除";
+      $(".ph-count").textContent = selecting ? `已選 ${selected.size} 張` : items.length ? `${items.length} 張` : "";
+    }
+    function setSelecting(on) {
+      selecting = on;
+      selected.clear();
+      body.querySelectorAll(".ph-cell.sel").forEach((c) => c.classList.remove("sel"));
+      paintSelect();
+    }
+    $(".ph-select").onclick = () => setSelecting(true);
+    $(".ph-sel-cancel").onclick = () => setSelecting(false);
+
+    /** 丟到資源回收桶; 回傳成功的路徑 */
+    async function remove(paths) {
+      const msg =
+        paths.length === 1
+          ? `刪除「${paths[0].split("/").pop()}」?`
+          : `刪除這 ${paths.length} 張照片?`;
+      if (!confirm(`${msg}\n\n會丟到資源回收桶, 可以在「檔案」的資源回收桶還原。`)) return false;
+      try {
+        const r = await fetch("/api/photos/delete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ paths }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (d.deleted) {
+          // 成功的從清單拿掉(失敗的下次讀取時還會在)
+          const r2 = await fetch("/api/photos", { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+          const still = new Set(r2 ? r2.items.map((p) => p.path) : []);
+          items = r2 ? r2.items : items.filter((p) => !paths.includes(p.path));
+          lastKey = JSON.stringify(items.map((p) => [p.path, p.mtime]));
+          for (const p of paths) if (!still.has(p)) selected.delete(p);
+        }
+        if (d.error) toast(d.deleted ? `已刪除 ${d.deleted} 張; ${d.error}` : d.error, false);
+        else toast(`已刪除 ${d.deleted} 張, 可以在「檔案」的資源回收桶還原`);
+        return d.deleted > 0;
+      } catch (e) {
+        toast(`無法刪除: ${e.message}`, false);
+        return false;
+      }
+    }
+    $(".ph-del-sel").onclick = async () => {
+      if (!selected.size) return;
+      if (await remove([...selected])) {
+        selecting = false;
+        selected.clear();
+        render();
+        paintSelect();
+      }
+    };
+    async function deleteCurrent() {
+      const p = items[index];
+      if (!p) return;
+      const i = index;
+      if (!(await remove([p.path]))) return;
+      render();
+      if (!items.length) hide();
+      else show(Math.min(i, items.length - 1));
     }
 
     // ---- 檢視 ----
@@ -177,6 +275,7 @@ const PhotosApp = (() => {
     $(".ph-nav.prev").onclick = () => step(-1);
     $(".ph-nav.next").onclick = () => step(1);
     $(".ph-play").onclick = toggleSlide;
+    $(".ph-del").onclick = deleteCurrent;
     $(".ph-slides").onclick = () => {
       show(index >= 0 ? index : 0);
       startSlide();
@@ -187,6 +286,7 @@ const PhotosApp = (() => {
       else if (e.key === "ArrowRight") step(1);
       else if (e.key === " ") toggleSlide();
       else if (e.key === "Escape") hide();
+      else if (e.key === "Delete") deleteCurrent();
       else return;
       e.preventDefault();
       e.stopPropagation();

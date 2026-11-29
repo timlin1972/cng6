@@ -3,7 +3,8 @@
 //! - 依拍攝時間排列(JPEG 的 EXIF DateTimeOriginal, 沒有時用檔案修改時間)
 //! - 縮圖(小: 列表, 大: 檢視)用 ffmpeg 產生(會依 EXIF 轉正), 存在 `photo-thumbs/`;
 //!   檔名含原檔的路徑、大小、修改時間, 原檔改了會重新產生
-//! - 只讀不改: 刪除、搬移請用檔案管理員
+//! - HEIC(iPhone): 先用 heif-convert(libheif-examples)轉成 JPEG 再縮圖; 瀏覽器不支援 HEIC, 檢視都用 JPEG
+//! - 刪除是丟到資源回收桶(和檔案管理員同一個), 可以在檔案管理員還原
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -19,7 +20,11 @@ use crate::webui::{Card, WebMeta};
 
 const DEFAULT_DIR: &str = "photos";
 pub const THUMB_DIR: &str = "photo-thumbs";
-const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif"];
+const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"];
+
+fn is_heif(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "heic" | "heif"))
+}
 const MAX_DEPTH: usize = 6;
 const MAX_FILES: usize = 50_000;
 
@@ -89,8 +94,11 @@ pub fn check(path: &str) -> Option<PathBuf> {
 
 // ---------------------------------------------------------------- EXIF
 
-/// JPEG 的拍攝時間 "YYYY:MM:DD HH:MM:SS"(DateTimeOriginal, 沒有時用 DateTime)
+/// 拍攝時間 "YYYY:MM:DD HH:MM:SS"(DateTimeOriginal, 沒有時用 DateTime)
 fn exif_time(path: &Path) -> Option<String> {
+    if path.to_str().is_some_and(is_heif) {
+        return heif_exif(path).and_then(|t| tiff_time(&t));
+    }
     use std::io::Read;
     let mut buf = vec![0u8; 256 * 1024];
     let n = std::fs::File::open(path).ok()?.read(&mut buf).ok()?;
@@ -113,6 +121,98 @@ fn exif_time(path: &Path) -> Option<String> {
             return None;
         }
         i += 2 + len;
+    }
+    None
+}
+
+/// HEIF(ISO BMFF): meta → iinf 找 Exif 項目, iloc 找它在檔案裡的位置, 回傳 TIFF 資料
+fn heif_exif(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; 512 * 1024];
+    let n = f.read(&mut head).ok()?;
+    let b = &head[..n];
+    let be16 = |o: usize| b.get(o..o + 2).map(|x| u16::from_be_bytes([x[0], x[1]]) as u64);
+    let be32 = |o: usize| b.get(o..o + 4).map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]) as u64);
+    let be = |o: usize, size: usize| -> Option<u64> {
+        match size {
+            0 => Some(0),
+            2 => be16(o),
+            4 => be32(o),
+            8 => Some((be32(o)? << 32) | be32(o + 4)?),
+            _ => None,
+        }
+    };
+    // 一層 box: (type, 內容開始, 結束)
+    let boxes = |start: usize, end: usize| -> Vec<(&[u8], usize, usize)> {
+        let mut out = Vec::new();
+        let mut o = start;
+        while o + 8 <= end {
+            let Some(size) = be32(o) else { break };
+            let (hdr, size) = if size == 1 { (16, be(o + 8, 8).unwrap_or(0) as usize) } else { (8, size as usize) };
+            let size = if size == 0 { end - o } else { size };
+            if size < hdr || o + size > end {
+                break;
+            }
+            out.push((&b[o + 4..o + 8], o + hdr, o + size));
+            o += size;
+        }
+        out
+    };
+    let (_, ms, me) = boxes(0, b.len()).into_iter().find(|x| x.0 == b"meta")?;
+    let children = boxes(ms + 4, me);
+    // iinf: 找 item_type 是 Exif 的 item_ID
+    let (_, is, ie) = *children.iter().find(|x| x.0 == b"iinf")?;
+    let v = b[is];
+    let first = is + 4 + if v == 0 { 2 } else { 4 };
+    let exif_id = boxes(first, ie).into_iter().filter(|x| x.0 == b"infe").find_map(|(_, s, _)| {
+        let v = b[s];
+        let (id, o) = match v {
+            2 => (be16(s + 4)?, s + 6),
+            3 => (be32(s + 4)?, s + 8),
+            _ => return None,
+        };
+        (b.get(o + 2..o + 6)? == b"Exif").then_some(id)
+    })?;
+    // iloc: 那個項目的位置
+    let (_, ls, _) = *children.iter().find(|x| x.0 == b"iloc")?;
+    let v = b[ls];
+    let mut o = ls + 4;
+    let (off_size, len_size) = ((b[o] >> 4) as usize, (b[o] & 15) as usize);
+    let (base_size, idx_size) = ((b[o + 1] >> 4) as usize, if v >= 1 { (b[o + 1] & 15) as usize } else { 0 });
+    o += 2;
+    let count = if v < 2 { let c = be16(o)?; o += 2; c } else { let c = be32(o)?; o += 4; c };
+    for _ in 0..count.min(10_000) {
+        let id = if v < 2 { let x = be16(o)?; o += 2; x } else { let x = be32(o)?; o += 4; x };
+        if v >= 1 {
+            o += 2;
+        }
+        o += 2; // data_reference_index
+        let base = be(o, base_size)?;
+        o += base_size;
+        let extents = be16(o)?;
+        o += 2;
+        let mut first = None;
+        for _ in 0..extents {
+            o += idx_size;
+            let eo = be(o, off_size)?;
+            o += off_size;
+            let el = be(o, len_size)?;
+            o += len_size;
+            first.get_or_insert((eo, el));
+        }
+        if id == exif_id {
+            let (eo, el) = first?;
+            if !(8..=4 * 1024 * 1024).contains(&el) {
+                return None;
+            }
+            let mut data = vec![0u8; el as usize];
+            f.seek(SeekFrom::Start(base + eo)).ok()?;
+            f.read_exact(&mut data).ok()?;
+            // 前 4 bytes 是到 TIFF 開頭的距離(通常跳過 "Exif\0\0")
+            let skip = u32::from_be_bytes(data[..4].try_into().ok()?) as usize;
+            return data.get(4 + skip..).map(<[u8]>::to_vec);
+        }
     }
     None
 }
@@ -237,6 +337,37 @@ impl Shared {
         out
     }
 
+    /// 丟到資源回收桶(可以在檔案管理員還原), 一併刪掉縮圖。回傳成功的數量與第一個錯誤
+    pub fn delete(&self, paths: &[String]) -> (usize, Option<String>) {
+        let mut ok = 0;
+        let mut err = None;
+        for rel in paths {
+            let Some(p) = check(rel) else {
+                err.get_or_insert(format!("不能用這個路徑: {rel}"));
+                continue;
+            };
+            let full = self.dir().join(p);
+            if !full.is_file() {
+                err.get_or_insert(format!("找不到 {rel}"));
+                continue;
+            }
+            let thumbs: Vec<PathBuf> = [Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(rel, *s).ok()).collect();
+            match crate::plugins::files::trash::trash(&full) {
+                Ok(()) => {
+                    ok += 1;
+                    for t in thumbs {
+                        let _ = std::fs::remove_file(t);
+                    }
+                    self.0.cache.lock().unwrap().remove(&full);
+                }
+                Err(e) => {
+                    err.get_or_insert(format!("{rel}: {e}"));
+                }
+            }
+        }
+        (ok, err)
+    }
+
     /// 縮圖檔的位置(不一定已經產生)
     pub fn thumb_path(&self, rel: &str, size: Size) -> Result<PathBuf, String> {
         let src = self.dir().join(check(rel).ok_or("不能用這個路徑")?);
@@ -265,16 +396,54 @@ impl Shared {
             Size::Small => format!("scale={px}:{px}:force_original_aspect_ratio=increase"),
             Size::Large => format!("scale='min({px},iw)':'min({px},ih)':force_original_aspect_ratio=decrease"),
         };
-        let st = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-nostdin", "-i"])
-            .arg(&src)
+        // HEIC: ffmpeg 讀不了, 先轉成 JPEG(heif-convert 會依 HEIF 的設定轉正)
+        let heic_tmp = dir.join(format!(".{name}.{}.heic.jpg", std::process::id()));
+        let input = if src.to_str().is_some_and(is_heif) {
+            let r = std::process::Command::new("heif-convert")
+                .args(["-q", "92"])
+                .arg(&src)
+                .arg(&heic_tmp)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output();
+            match r {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err("HEIC 需要 heif-convert(sudo apt install libheif-examples)".into());
+                }
+                Err(e) => return Err(format!("無法執行 heif-convert: {e}")),
+                Ok(o) if !heic_tmp.is_file() => {
+                    // 有好幾張圖時會寫成 <名稱>-1.jpg
+                    let alt = dir.join(format!(".{name}.{}.heic-1.jpg", std::process::id()));
+                    if alt.is_file() {
+                        let _ = std::fs::rename(&alt, &heic_tmp);
+                    } else {
+                        return Err(format!("無法轉換 HEIC: {}", String::from_utf8_lossy(&o.stderr).trim()));
+                    }
+                }
+                Ok(_) => {}
+            }
+            heic_tmp.clone()
+        } else {
+            src.clone()
+        };
+        // HEIC 轉出來的已經轉正, 但 EXIF 的方向標記還在: 不要再轉一次
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args(["-v", "error", "-nostdin"]);
+        if input == heic_tmp {
+            cmd.arg("-noautorotate");
+        }
+        let st = cmd
+            .arg("-i")
+            .arg(&input)
             .args(["-vf", &vf, "-frames:v", "1", "-q:v", if matches!(size, Size::Small) { "5" } else { "3" }, "-y"])
             .arg(&tmp)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|e| format!("無法執行 ffmpeg: {e}"))?;
+            .output();
+        let _ = std::fs::remove_file(&heic_tmp);
+        let st = st.map_err(|e| format!("無法執行 ffmpeg: {e}"))?;
         if !st.status.success() || !tmp.is_file() {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!("無法產生縮圖: {}", String::from_utf8_lossy(&st.stderr).trim()));
@@ -407,10 +576,18 @@ mod tests {
     }
 
     #[test]
+    fn reads_heic_exif_time() {
+        // heif-enc 從 IMG_8288.jpeg 產生的 HEIC(有的話才測; 測試資料不放進 Git)
+        let Some(p) = std::env::var_os("CNG6_TEST_HEIC") else { return };
+        assert_eq!(exif_time(Path::new(&p)).as_deref(), Some("2025:06:08 16:02:11"));
+    }
+
+    #[test]
     fn paths_are_checked() {
         assert!(check("2025/a.jpg").is_some());
         assert!(check("../a.jpg").is_none());
         assert!(check(".h/a.jpg").is_none());
         assert!(check("a.txt").is_none());
+        assert!(check("IMG_1.HEIC").is_some());
     }
 }

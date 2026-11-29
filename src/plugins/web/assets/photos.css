@@ -149,14 +149,17 @@
   z-index: 10;
   display: grid;
   place-items: center;
+  overflow: hidden;
   background: #000;
   outline: none;
   user-select: none;
 }
 
 .ph-img {
-  max-width: 100%;
-  max-height: 100%;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   touch-action: pan-y pinch-zoom;
   transition: opacity 0.15s;
@@ -271,4 +274,85 @@
   position: fixed;
   z-index: 1000;
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+
+/* ---- 選取、刪除 ---- */
+.ph-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ph-btn.ghost {
+  background: var(--ph-cell);
+  color: var(--ph-text) !important;
+}
+
+.ph-btn.danger {
+  background: #d03b3b;
+}
+
+.ph-cell {
+  position: relative;
+}
+
+.ph-selecting .ph-cell::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.ph-selecting .ph-cell.sel::after {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  background: #0a84ff;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ph-selecting .ph-cell.sel img {
+  opacity: 0.75;
+  transform: scale(0.92);
+}
+
+.ph-toast {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 20;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(30, 30, 32, 0.92);
+  color: #fff;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+.ph-toast[data-ok="false"] {
+  background: rgba(208, 59, 59, 0.95);
+}
+
+.ph-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.ph-mobile .ph-toast {
+  position: fixed;
+  z-index: 1001;
+  bottom: calc(80px + env(safe-area-inset-bottom));
 }

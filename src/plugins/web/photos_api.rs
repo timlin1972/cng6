@@ -3,6 +3,7 @@
 //! - GET /api/photos                          {dir, items: [{path, taken, exif, size, mtime}]}(新的在前)
 //! - GET /photos/thumb?path=&size=s|l&v=      縮圖(s: 列表用, l: 檢視用); 網址帶修改時間, 可以長時間快取
 //! - GET /photos/file?path=                   原始檔案(下載)
+//! - POST /api/photos/delete {paths}          丟到資源回收桶 → {deleted, error?}
 
 use std::sync::OnceLock;
 
@@ -80,4 +81,19 @@ pub async fn file(State(s): State<Shared>, Query(q): Query<FileQ>, req: Request)
         return StatusCode::NOT_FOUND.into_response();
     };
     serve(s.dir().join(rel), req, false).await
+}
+
+#[derive(Deserialize)]
+pub struct DeleteReq {
+    paths: Vec<String>,
+}
+
+pub async fn delete(State(s): State<Shared>, Json(r): Json<DeleteReq>) -> Response {
+    match tokio::task::spawn_blocking(move || s.delete(&r.paths)).await {
+        Ok((n, err)) => {
+            let code = if n == 0 && err.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+            (code, Json(serde_json::json!({ "deleted": n, "error": err }))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
