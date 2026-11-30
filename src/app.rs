@@ -196,6 +196,13 @@ impl App {
         // 待辦清單: 整個 cluster 共用一份(由 cluster 同步)
         let todo = todo::Shared::new();
         app.register(Box::new(Todo::new(todo.clone())));
+        // 行事曆: 整個 cluster 共用一份(由 cluster 同步), 可以訂閱 .ics
+        let calendar = crate::plugins::calendar::Shared::new();
+        calendar.start_refresh();
+        app.register(Box::new(crate::plugins::calendar::Calendar::new(calendar.clone())));
+        // 互傳: 手機和電腦之間傳文字與檔案
+        let drop = crate::plugins::drop::Shared::new();
+        app.register(Box::new(crate::plugins::drop::Drop::new(drop.clone())));
         // 筆記: notebook/ 資料夾的 .md / .txt
         let notes = crate::plugins::notes::Shared::new();
         app.register(Box::new(crate::plugins::notes::Notes::new(notes.clone())));
@@ -211,6 +218,7 @@ impl App {
             music.clone(),
             wallpaper.clone(),
             todo.clone(),
+            calendar.clone(),
         )));
         // 郵件: plugin 在背景連 Gmail(IMAP), web 提供信箱畫面
         let mail = mail::Shared::new();
@@ -222,12 +230,14 @@ impl App {
         let ai = crate::plugins::ai::Shared::new(crate::plugins::ai::tools::Deps {
             mail: mail.clone(),
             todo: todo.clone(),
+            calendar: calendar.clone(),
             invoice: invoice.clone(),
             weather: weather.clone(),
             cluster: cluster.clone(),
             music: music.clone(),
             notes: notes.clone(),
             books: books.clone(),
+            photos: photos.clone(),
         });
         app.register(Box::new(crate::plugins::ai::Ai::new(ai.clone())));
         // 終端機: 網頁上的 shell(cluster 也能開別台的)
@@ -276,6 +286,60 @@ impl App {
                 }
             });
         }
+        // 行事曆提醒: 每 30 秒檢查一次(同一次行程的 tag 一樣, 不會重複顯示)
+        {
+            let (calendar, push) = (calendar.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    for o in calendar.take_reminders(chrono::Local::now().naive_local()) {
+                        let mut body = crate::plugins::calendar::when_text(&o);
+                        if !o.location.is_empty() {
+                            body.push_str(&format!(" · {}", o.location));
+                        }
+                        push.notify(crate::plugins::web::push::Message {
+                            title: format!("行程: {}", o.title),
+                            body,
+                            tag: format!("event-{}-{}", o.id, o.start),
+                            mail: None,
+                            app: Some("calendar".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+            });
+        }
+        // AI 定時任務、自動描述新照片(推播用來通知定時任務的結果)
+        ai.set_push(push.clone());
+        ai.start_scheduler();
+        // 那年今日: 每天早上推播一次(有往年今天的照片才送)
+        {
+            let (photos, push) = (photos.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let now = chrono::Local::now().naive_local();
+                    let list = photos.take_memories(now);
+                    if !list.is_empty() {
+                        use chrono::Datelike;
+                        let mut years: Vec<i32> = list
+                            .iter()
+                            .filter_map(|p| chrono::DateTime::from_timestamp(p.taken, 0))
+                            .map(|t| now.year() - t.with_timezone(&chrono::Local).year())
+                            .collect();
+                        years.sort();
+                        years.dedup();
+                        let ago: Vec<String> = years.iter().map(|y| format!("{y} 年前")).collect();
+                        push.notify(crate::plugins::web::push::Message {
+                            title: "那年今日".into(),
+                            body: format!("{}的今天, {} 張照片", ago.join("、"), list.len()),
+                            tag: "photos-memories".into(),
+                            mail: None,
+                            app: Some("photos".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                }
+            });
+        }
         app.register(Box::new(Web::new(
             remote_tx,
             crate::plugins::web::server::Services {
@@ -290,6 +354,8 @@ impl App {
                 mail,
                 terminal,
                 todo,
+                calendar,
+                drop,
                 notes,
                 photos,
                 invoice,

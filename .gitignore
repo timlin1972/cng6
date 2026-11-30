@@ -45,6 +45,7 @@ web_key.pem
 /music/
 # 音樂播放紀錄(執行時產生)
 /music-plays.json
+/music-lyrics-miss.json
 
 # 電子書(使用者自己的檔案)
 /books/
@@ -53,6 +54,8 @@ web_key.pem
 /photos/
 # 相簿的縮圖快取(執行時產生)
 /photo-thumbs/
+/photo-albums.json
+/photo-memories.txt
 # 待辦已提醒過的項目(執行時產生)
 /todo-reminded.json
 
@@ -80,3 +83,10 @@ web_key.pem
 web-push.json
 ai-key
 ai-chats.json
+/calendar.json
+/calendar-subs.json
+/calendar-cache/
+/calendar-reminded.json
+/drop/
+/ai-tasks.json
+/photo-ai.json

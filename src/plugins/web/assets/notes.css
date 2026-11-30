@@ -444,3 +444,209 @@
 .nt-mobile .nt-text {
   font-size: 16px !important;
 }
+
+/* ---- 圖示按鈕(插入圖片、釘選) ---- */
+.nt-main {
+  position: relative;
+}
+
+.nt-ib {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--nt-text-2) !important;
+  cursor: pointer;
+}
+
+.nt-ib:hover {
+  background: var(--nt-code);
+  color: var(--nt-text) !important;
+}
+
+.nt-ib svg {
+  width: 18px;
+  height: 18px;
+}
+
+.nt-pin.on {
+  color: var(--nt-accent) !important;
+}
+
+.nt-pin.on svg {
+  fill: currentColor;
+}
+
+/* 清單裡釘選的筆記 */
+.nt-pinmark {
+  display: inline-grid;
+  width: 13px;
+  height: 13px;
+  margin-right: 4px;
+  color: var(--nt-accent);
+  vertical-align: -1px;
+}
+
+.nt-pinmark svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.nt-item.pinned + .nt-item:not(.pinned) {
+  margin-top: 6px;
+  box-shadow: 0 -6px 0 -5px var(--nt-line);
+}
+
+/* ---- 預覽: 圖片、[[連結]]、反向連結 ---- */
+.nt-view .nt-pic {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0.4em 0;
+  border-radius: 8px;
+}
+
+.nt-view .nt-pic.broken {
+  min-width: 120px;
+  min-height: 40px;
+  border: 1px dashed var(--nt-line);
+}
+
+.nt-view a.nt-wiki {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--nt-sel);
+  color: inherit;
+  text-decoration: none;
+}
+
+.nt-view a.nt-wiki:hover {
+  text-decoration: underline;
+}
+
+.nt-view a.nt-wiki.missing {
+  background: none;
+  color: var(--nt-text-2);
+  text-decoration: underline dashed;
+}
+
+.nt-backlinks {
+  margin-top: 32px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nt-line);
+}
+
+.nt-backlinks-head {
+  margin-bottom: 6px;
+  color: var(--nt-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nt-backlink {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nt-backlink:hover {
+  background: var(--nt-code);
+}
+
+.nt-backlink span {
+  overflow: hidden;
+  color: var(--nt-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- 打 [[ 時的筆記選單 ---- */
+.nt-suggest {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--nt-line);
+  border-radius: 10px;
+  background: var(--nt-bg);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+}
+
+.nt-suggest::before {
+  content: "連到筆記 ↑↓ 選擇, Enter 確定";
+  padding: 4px 8px;
+  color: var(--nt-text-2);
+  font-size: 11px;
+}
+
+.nt-sug {
+  overflow: hidden;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.nt-sug.on,
+.nt-sug:hover {
+  background: var(--nt-sel);
+}
+
+/* 手機: 標題列放不下副檔名 */
+.nt-mobile .nt-ext {
+  display: none;
+}
+
+.nt-mobile .nt-head {
+  gap: 2px;
+  padding: 6px 8px;
+}
+
+/* 手機: 下面會被螢幕鍵盤擋住, 改成標題列下面的一排選項(把文字往下推, 不蓋住正在打的字) */
+.nt-mobile .nt-suggest {
+  position: static;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  max-width: none;
+  overflow-x: auto;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.nt-mobile .nt-suggest::before {
+  content: "連到";
+  flex: none;
+  padding: 0 4px;
+}
+
+.nt-mobile .nt-sug {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--nt-code);
+}

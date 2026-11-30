@@ -22,7 +22,7 @@ use crate::plugins::books;
 use crate::plugins::books::library::Progress;
 use crate::plugins::music;
 use crate::plugins::music::library as mlib;
-use crate::plugins::todo;
+use crate::plugins::{calendar, todo};
 use crate::plugins::wallpaper;
 use crate::remote;
 
@@ -46,6 +46,7 @@ pub struct Deps {
     pub music: music::Shared,
     pub wallpaper: wallpaper::Shared,
     pub todo: todo::Shared,
+    pub calendar: calendar::Shared,
     pub remote: remote::Sender,
     /// 目前的設定值與是否為預設值(由 plugin 從 SettingsChanged 更新)
     pub settings: Arc<RwLock<BTreeMap<String, (String, bool)>>>,
@@ -161,6 +162,10 @@ impl Sync {
         for (id, v, ts) in self.deps.todo.sync_items() {
             out.insert(format!("todo:{id}"), (v, ts));
         }
+        // 行事曆: 每個行程一筆
+        for (id, v, ts) in self.deps.calendar.sync_items() {
+            out.insert(format!("event:{id}"), (v, ts));
+        }
         let settings = self.deps.settings.read().unwrap();
         for k in SETTING_KEYS {
             if let Some((v, is_default)) = settings.get(*k) {
@@ -188,7 +193,7 @@ impl Sync {
                 Some(k) if k.hash != h => Known {
                     hash: h.clone(),
                     // 閱讀進度、待辦有自己的修改時間, 比較準
-                    ts: if (key.starts_with("book:") || key.starts_with("todo:")) && *natural > k.ts {
+                    ts: if (key.starts_with("book:") || key.starts_with("todo:") || key.starts_with("event:")) && *natural > k.ts {
                         *natural
                     } else {
                         now.max(k.ts + 1)
@@ -212,7 +217,7 @@ impl Sync {
             .known
             .iter()
             .filter(|(k, v)| {
-                (k.starts_with("playlist:") || k.starts_with("todo:")) && v.hash != DELETED && !items.contains_key(*k)
+                (k.starts_with("playlist:") || k.starts_with("todo:") || k.starts_with("event:")) && v.hash != DELETED && !items.contains_key(*k)
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -333,6 +338,10 @@ impl Sync {
             "todo" => self
                 .deps
                 .todo
+                .apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
+            "event" => self
+                .deps
+                .calendar
                 .apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
             "setting" => {
                 if !SETTING_KEYS.contains(&name) {

@@ -31,6 +31,12 @@ pub fn router(ai: Shared) -> Router {
         .route("/api/ai/chats/{id}/stop", post(stop))
         .route("/api/ai/chats/{id}/retry", post(retry))
         .route("/api/ai/chats/{id}/img/{c}/{p}", get(image))
+        .route("/api/ai/tasks", get(task_list).post(task_add))
+        .route("/api/ai/tasks/{id}", axum::routing::put(task_update).delete(task_delete))
+        .route("/api/ai/tasks/{id}/run", post(task_run))
+        .route("/api/ai/photos", get(photo_status))
+        .route("/api/ai/photos/start", post(photo_start))
+        .route("/api/ai/photos/stop", post(photo_stop))
         .route_layer(axum::middleware::from_fn_with_state(ai.clone(), dispatch))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(ai)
@@ -221,4 +227,77 @@ async fn image(State(ai): State<Shared>, Path((id, c, p)): Path<(String, usize, 
         bytes,
     )
         .into_response()
+}
+
+// ---------------------------------------------------------------- 定時任務
+
+/// 定時任務的清單(加上給人看的排程)
+fn task_json(ai: &Shared) -> serde_json::Value {
+    let list: Vec<_> = ai
+        .tasks()
+        .into_iter()
+        .map(|t| {
+            let mut v = serde_json::to_value(&t).unwrap_or_default();
+            v["schedule"] = json!(ai::tasks::schedule_text(&t));
+            v
+        })
+        .collect();
+    json!({ "tasks": list })
+}
+
+async fn task_list(State(ai): State<Shared>) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(task_json(&ai))).into_response()
+}
+
+async fn task_add(State(ai): State<Shared>, Json(i): Json<ai::tasks::Input>) -> Response {
+    match ai.add_task(i) {
+        Ok(_) => Json(task_json(&ai)).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn task_update(State(ai): State<Shared>, Path(id): Path<String>, Json(i): Json<ai::tasks::Input>) -> Response {
+    match ai.update_task(&id, i) {
+        Ok(_) => Json(task_json(&ai)).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn task_delete(State(ai): State<Shared>, Path(id): Path<String>) -> Response {
+    match ai.delete_task(&id) {
+        Ok(_) => Json(task_json(&ai)).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+/// 馬上執行一次 → {chat}(結果所在的對話)
+async fn task_run(State(ai): State<Shared>, Path(id): Path<String>) -> Response {
+    match tokio::task::spawn_blocking(move || ai.run_task(&id)).await {
+        Ok(Ok(chat)) => Json(json!({ "chat": chat })).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------- 讀照片
+
+async fn photo_status(State(ai): State<Shared>) -> Response {
+    let r = tokio::task::spawn_blocking(move || {
+        let (photos, missing) = ai.photo_counts();
+        json!({ "photos": photos, "described": photos - missing, "auto": ai.photo_auto(), "job": ai.photo_job(), "configured": ai.configured() })
+    })
+    .await;
+    match r {
+        Ok(v) => ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn photo_start(State(ai): State<Shared>) -> Response {
+    done(ai.start_photo_job())
+}
+
+async fn photo_stop(State(ai): State<Shared>) -> Response {
+    ai.stop_photo_job();
+    done(Ok(()))
 }

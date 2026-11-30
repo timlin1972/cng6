@@ -156,7 +156,13 @@ impl Shared {
 
     /// 送給所有訂閱的裝置 (背景執行, 不會卡住呼叫的人)
     pub fn notify(&self, msg: Message) {
-        let subs = self.0.store.lock().unwrap().subs.clone();
+        self.notify_except(msg, "");
+    }
+
+    /// 送給 except 以外所有訂閱的裝置(例如互傳: 不必通知送出的那台)
+    pub fn notify_except(&self, msg: Message, except: &str) {
+        let mut subs = self.0.store.lock().unwrap().subs.clone();
+        subs.retain(|s| except.is_empty() || s.endpoint != except);
         if subs.is_empty() {
             return;
         }

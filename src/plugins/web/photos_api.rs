@@ -6,15 +6,22 @@
 //! - POST /api/photos/delete {paths}          丟到資源回收桶 → {deleted, error?}
 //! - GET /api/photos/video?path=              準備網頁播放用的影片 → {state: ready|working|queued|error, percent?, error?}
 //! - GET /photos/video?path=&v=               播放(準備好之後; 支援 Range)
+//! - PUT /api/photos/upload?name=&mtime=      上傳(串流寫入, 不限大小; mtime 毫秒) → {path, dup?};
+//!   放到 上傳/YYYY-MM/, 已經有同名同大小的就不存, 回傳 dup
+//! - GET /api/photos/albums                   自己建的相簿 → {albums: [{id, name, paths, created}]}
+//! - POST /api/photos/albums {op, id?, name?, paths?}  op: create | add | remove | rename | delete
+//! - GET /photos/leaflet/{file}               地圖用的 Leaflet
 
 use std::sync::OnceLock;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use serde::Deserialize;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -121,4 +128,136 @@ pub async fn video(State(s): State<Shared>, Query(q): Query<FileQ>, req: Request
         Ok(_) => (StatusCode::NOT_FOUND, "影片還沒準備好").into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+// ---------------------------------------------------------------- 上傳
+
+#[derive(Deserialize)]
+pub struct UploadQ {
+    name: String,
+    /// 原檔的修改時間(毫秒), 沒有 EXIF 時用它排序
+    #[serde(default)]
+    mtime: Option<i64>,
+}
+
+fn bad(code: StatusCode, msg: impl Into<String>) -> Response {
+    (code, msg.into()).into_response()
+}
+
+pub async fn upload(State(s): State<Shared>, Query(q): Query<UploadQ>, body: Body) -> Response {
+    let today = chrono::Local::now().date_naive();
+    let s2 = s.clone();
+    let name = q.name.clone();
+    let (dir, final_name) = match tokio::task::spawn_blocking(move || s2.upload_target(&name, today)).await {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return bad(StatusCode::BAD_REQUEST, e),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let tmp = dir.join(format!(".{final_name}.uploading"));
+    let mut file = match tokio::fs::File::create(&tmp).await {
+        Ok(f) => f,
+        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, format!("無法寫入: {e}")),
+    };
+    let mut stream = body.into_data_stream();
+    let mut total = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let r = match chunk {
+            Ok(b) => {
+                total += b.len() as u64;
+                file.write_all(&b).await.map_err(|e| format!("無法寫入: {e}"))
+            }
+            Err(e) => Err(format!("上傳中斷: {e}")),
+        };
+        if let Err(e) = r {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return bad(StatusCode::BAD_REQUEST, e);
+        }
+    }
+    if let Err(e) = file.flush().await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    let file = file.into_std().await;
+    if total == 0 {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return bad(StatusCode::BAD_REQUEST, "檔案是空的");
+    }
+    let name = q.name.trim().to_string();
+    let r = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        // 已經有一樣的(同名同大小): 不重複存
+        if let Some(p) = s.find_same(&name, total) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(serde_json::json!({ "path": p, "dup": true }));
+        }
+        if let Some(ms) = q.mtime.filter(|&m| m > 0) {
+            let _ = file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64));
+        }
+        drop(file);
+        let dest = dir.join(&final_name);
+        std::fs::rename(&tmp, &dest).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        let rel = dest.strip_prefix(s.dir()).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or(final_name);
+        Ok(serde_json::json!({ "path": rel }))
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+// ---------------------------------------------------------------- 相簿
+
+pub async fn albums(State(s): State<Shared>) -> Response {
+    match tokio::task::spawn_blocking(move || s.albums()).await {
+        Ok(a) => ([(header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "albums": a }))).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AlbumOp {
+    op: String,
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+pub async fn album_op(State(s): State<Shared>, Json(r): Json<AlbumOp>) -> Response {
+    let now = chrono::Local::now().timestamp();
+    let res = tokio::task::spawn_blocking(move || {
+        s.edit_albums(|a| match r.op.as_str() {
+            "create" => a.create(&r.name, &r.paths, now).map(|al| serde_json::json!({ "album": al })),
+            "add" => a.add(r.id, &r.paths).map(|n| serde_json::json!({ "count": n })),
+            "remove" => a.remove(r.id, &r.paths).map(|n| serde_json::json!({ "count": n })),
+            "rename" => a.rename(r.id, &r.name).map(|_| serde_json::json!({})),
+            "delete" => a.delete(r.id).map(|_| serde_json::json!({})),
+            op => Err(format!("不支援的動作 '{op}'")),
+        })
+    })
+    .await;
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => bad(StatusCode::BAD_REQUEST, e),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+// ---------------------------------------------------------------- 地圖
+
+pub async fn leaflet(Path(name): Path<String>) -> Response {
+    let (ctype, body): (&str, &[u8]) = match name.as_str() {
+        "leaflet.js" => ("text/javascript; charset=utf-8", include_bytes!("assets/leaflet/leaflet.js")),
+        "leaflet.css" => ("text/css; charset=utf-8", include_bytes!("assets/leaflet/leaflet.css")),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "public, max-age=604800")], body).into_response()
 }

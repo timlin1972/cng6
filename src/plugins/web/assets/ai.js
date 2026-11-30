@@ -25,6 +25,7 @@ const AiApp = (() => {
     trash: `<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`,
     copy: `<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>`,
     x: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+    clock: `<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2.5h6"/></svg>`,
   };
 
   async function req(url, opts = {}) {
@@ -48,6 +49,8 @@ const AiApp = (() => {
       return `\u0000${codes.length - 1}\u0000`;
     });
     s = esc(s)
+      // 相簿的照片(找照片的工具給的 ![說明](/photos/thumb?…)): 顯示縮圖, 點了打開照片
+      .replace(/!\[([^\]\n]*)\]\((\/photos\/thumb\?[^\s)]+)\)/g, (_, alt, u) => `<img class="ai-photo" src="${u}" alt="${alt}" title="${alt}" loading="lazy">`)
       .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`)
       .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)
       .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
@@ -132,6 +135,15 @@ const AiApp = (() => {
 
   function renderMarkdown(el, text) {
     el.innerHTML = markdown(text);
+    el.querySelectorAll(".ai-photo").forEach((img) => {
+      img.onclick = () => {
+        const path = new URL(img.src, location.href).searchParams.get("path");
+        if (!path) return;
+        if (typeof PhotosApp !== "undefined") PhotosApp.openPhoto(path);
+        if (typeof openAppByName === "function") openAppByName("photos");
+      };
+      img.onerror = () => img.classList.add("broken");
+    });
     el.querySelectorAll(".ai-copy").forEach((b) => {
       b.onclick = async () => {
         try {
@@ -246,6 +258,7 @@ const AiApp = (() => {
       <aside class="ai-side">
         <div class="ai-side-head">
           <button class="ai-new" type="button">${ICON.plus}<span>新對話</span></button>
+          <button class="ai-icon ai-tasks-btn" type="button" title="定時任務" aria-label="定時任務">${ICON.clock}</button>
           <button class="ai-icon ai-gear" type="button" title="設定" aria-label="設定">${ICON.gear}</button>
         </div>
         <div class="ai-list"></div>
@@ -700,6 +713,167 @@ const AiApp = (() => {
       setTimeout(() => form.querySelector("input").focus(), 50);
     }
     $(".ai-gear").onclick = () => openSettings(false);
+    $(".ai-tasks-btn").onclick = () => openTasks();
+
+    // ---- 定時任務 ----
+    const TEMPLATES = [
+      { name: "早安摘要", time: "07:30", days: "", prompt: "整理今天的重點給我: 今天的行程、今天到期或過期的待辦、今天的天氣(要不要帶傘)、最近一天重要的未讀郵件。用條列, 簡短。" },
+      { name: "下班前提醒", time: "17:30", days: "1,2,3,4,5", prompt: "看一下明天的行程和明天到期的待辦, 提醒我今天下班前要準備什麼。" },
+      { name: "每週回顧", time: "20:00", days: "7", prompt: "回顧這週: 完成了哪些待辦、還有哪些沒完成的待辦, 下週有哪些行程。最後給我下週的三個重點建議。" },
+    ];
+    const DAY_OPTS = [
+      ["", "每天"],
+      ["1,2,3,4,5", "平日(一到五)"],
+      ["6,7", "週末"],
+      ["custom", "自訂…"],
+    ];
+    async function openTasks() {
+      overlay.hidden = false;
+      overlay.replaceChildren();
+      const box = h("div", "ai-dialog ai-tasks");
+      overlay.append(box);
+      overlay.onclick = (e) => {
+        if (e.target === overlay) overlay.hidden = true;
+      };
+      const paintList = async () => {
+        box.replaceChildren(h("h3", "", "定時任務"));
+        box.append(h("div", "ai-help", "每天固定時間讓 AI 做一件事(例如整理今天的待辦、行程和天氣), 結果放在一個對話裡, 並推播通知你。"));
+        let tasks = [];
+        try {
+          tasks = (await req("/api/ai/tasks")).tasks;
+        } catch (e) {
+          box.append(h("div", "ai-form-err", e.message));
+        }
+        const list = h("div", "ai-task-list");
+        if (!tasks.length) list.append(h("div", "ai-empty-list", "還沒有定時任務"));
+        for (const t of tasks) {
+          const row = h("div", `ai-task ${t.enabled ? "" : "off"}`);
+          const txt = h("div", "ai-task-text");
+          txt.append(h("b", null, t.name), h("span", null, `${t.schedule}${t.enabled ? "" : " · 已暫停"}`));
+          if (t.last_run) {
+            txt.append(h("span", t.last_error ? "err" : "", t.last_error ? `上次 ${when(t.last_run)} 失敗: ${t.last_error}` : `上次執行 ${when(t.last_run)}`));
+          }
+          const acts = h("div", "ai-task-acts");
+          const add = (label, fn, cls = "") => {
+            const b = h("button", `ai-link ${cls}`, label);
+            b.type = "button";
+            b.onclick = fn;
+            acts.append(b);
+          };
+          if (t.chat) add("看結果", () => {
+            overlay.hidden = true;
+            openChat(t.chat);
+          });
+          add("立即執行", async () => {
+            try {
+              const d = await req(`/api/ai/tasks/${t.id}/run`, { method: "POST" });
+              overlay.hidden = true;
+              toast(`開始執行「${t.name}」`);
+              await loadInfo();
+              openChat(d.chat);
+            } catch (e) {
+              toast(e.message, false);
+            }
+          });
+          add(t.enabled ? "暫停" : "啟用", async () => {
+            try {
+              await req(`/api/ai/tasks/${t.id}`, { method: "PUT", json: { enabled: !t.enabled } });
+              paintList();
+            } catch (e) {
+              toast(e.message, false);
+            }
+          });
+          add("編輯", () => paintForm(t));
+          add("刪除", async () => {
+            if (!confirm(`刪除定時任務「${t.name}」?`)) return;
+            try {
+              await req(`/api/ai/tasks/${t.id}`, { method: "DELETE" });
+              paintList();
+            } catch (e) {
+              toast(e.message, false);
+            }
+          }, "danger");
+          row.append(txt, acts);
+          list.append(row);
+        }
+        box.append(list);
+        const btns = h("div", "ai-form-btns");
+        const close = h("button", "ai-cancel", "關閉");
+        close.type = "button";
+        close.onclick = () => (overlay.hidden = true);
+        const add = h("button", "ai-primary", "新增定時任務");
+        add.type = "button";
+        add.onclick = () => paintForm(null);
+        btns.append(h("span", "ai-spacer"), close, add);
+        box.append(btns);
+      };
+      const paintForm = (t) => {
+        box.replaceChildren(h("h3", "", t ? "編輯定時任務" : "新增定時任務"));
+        const form = h("form", "ai-form");
+        form.innerHTML = `
+          ${t ? "" : `<label>範本<select class="ai-t-tpl"><option value="">(自己寫)</option>${TEMPLATES.map((x, i) => `<option value="${i}">${x.name}</option>`).join("")}</select></label>`}
+          <label>名稱<input class="ai-t-name" maxlength="60" required placeholder="例如: 早安摘要"></label>
+          <div class="ai-t-row">
+            <label>時間<input class="ai-t-time" type="time" required></label>
+            <label>哪幾天<select class="ai-t-days">${DAY_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+          </div>
+          <div class="ai-t-week" hidden>${["一", "二", "三", "四", "五", "六", "日"].map((w, i) => `<label><input type="checkbox" value="${i + 1}">${w}</label>`).join("")}</div>
+          <label>要 AI 做什麼<textarea class="ai-t-prompt" rows="5" maxlength="4000" required placeholder="例如: 整理今天的行程、待辦和天氣, 用條列簡短告訴我"></textarea></label>
+          <label class="ai-t-check"><input type="checkbox" class="ai-t-push"> 完成後推播通知</label>
+          <div class="ai-form-err" hidden></div>
+          <div class="ai-form-btns"><span class="ai-spacer"></span><button type="button" class="ai-cancel">取消</button><button type="submit" class="ai-primary">儲存</button></div>`;
+        const q = (x) => form.querySelector(x);
+        const week = q(".ai-t-week");
+        const setDays = (days) => {
+          const key = days.join(",");
+          const preset = DAY_OPTS.find(([v]) => v === key && v !== "custom");
+          q(".ai-t-days").value = preset ? key : "custom";
+          week.hidden = !!preset;
+          week.querySelectorAll("input").forEach((c) => (c.checked = days.includes(Number(c.value))));
+        };
+        const fill = (x) => {
+          q(".ai-t-name").value = x.name || "";
+          q(".ai-t-time").value = x.time || "08:00";
+          q(".ai-t-prompt").value = x.prompt || "";
+          setDays(Array.isArray(x.days) ? x.days : x.days ? String(x.days).split(",").map(Number) : []);
+        };
+        fill(t || { time: "08:00", days: [] });
+        q(".ai-t-push").checked = t ? t.push : true;
+        q(".ai-t-days").onchange = () => {
+          const v = q(".ai-t-days").value;
+          week.hidden = v !== "custom";
+          if (v !== "custom") setDays(v ? v.split(",").map(Number) : []);
+        };
+        if (!t) q(".ai-t-tpl").onchange = () => {
+          const x = TEMPLATES[q(".ai-t-tpl").value];
+          if (x) fill(x);
+        };
+        q(".ai-cancel").onclick = paintList;
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const v = q(".ai-t-days").value;
+          const days = v === "custom" ? [...week.querySelectorAll("input:checked")].map((c) => Number(c.value)) : v ? v.split(",").map(Number) : [];
+          if (v === "custom" && !days.length) {
+            q(".ai-form-err").hidden = false;
+            q(".ai-form-err").textContent = "請至少選一天";
+            return;
+          }
+          const body = { name: q(".ai-t-name").value, time: q(".ai-t-time").value, days, prompt: q(".ai-t-prompt").value, push: q(".ai-t-push").checked };
+          try {
+            if (t) await req(`/api/ai/tasks/${t.id}`, { method: "PUT", json: body });
+            else await req("/api/ai/tasks", { json: body });
+            toast("已儲存");
+            paintList();
+          } catch (err) {
+            q(".ai-form-err").hidden = false;
+            q(".ai-form-err").textContent = err.message;
+          }
+        };
+        box.append(form);
+        setTimeout(() => q(".ai-t-name").focus(), 30);
+      };
+      paintList();
+    }
 
     function check() {
       root.classList.toggle("no-key", !info.configured);

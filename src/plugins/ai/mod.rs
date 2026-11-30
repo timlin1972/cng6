@@ -6,8 +6,11 @@
 //!   其他機器的網頁與指令都經由 cluster 轉給那台
 //! - 對話存在 ai-chats.json(權限 600), 手機和電腦看到同一份
 //! - 回答在背景產生, 網頁用 long-poll 一邊收一邊顯示
+//! - 定時任務(tasks.rs): 每天固定時間讓 AI 執行指示, 結果放在一個對話裡並推播
+//! - 讀照片: 在背景請 AI 看相簿的每張照片(縮圖), 寫一句描述與關鍵字, 之後可以用文字找照片
 
 pub mod gemini;
+pub mod tasks;
 pub mod tools;
 
 use std::collections::{BTreeMap, HashMap};
@@ -111,6 +114,26 @@ struct Inner {
     cmds: Mutex<Vec<String>>,
     /// TUI 目前的對話
     cli_chat: Mutex<Option<String>>,
+    tasks_file: PathBuf,
+    tasks: Mutex<Vec<tasks::Task>>,
+    /// 推播(定時任務完成時通知; app 建好推播後才設定)
+    push: Mutex<Option<crate::plugins::web::push::Shared>>,
+    /// 照片描述的進度
+    photo_job: Mutex<PhotoJob>,
+}
+
+/// 照片描述的背景工作
+#[derive(Default, Clone, Serialize)]
+pub struct PhotoJob {
+    pub running: bool,
+    /// 這次描述了幾張、還剩幾張
+    pub done: usize,
+    pub left: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip)]
+    stop: bool,
 }
 
 /// 和網頁伺服器共用的狀態
@@ -197,7 +220,13 @@ impl Shared {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let key = std::fs::read_to_string(&key_file).unwrap_or_default().trim().to_string();
+        let tasks_file = dir.join(tasks::FILE);
+        let task_list = std::fs::read(&tasks_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self(Arc::new(Inner {
+            tasks_file,
+            tasks: Mutex::new(task_list),
+            push: Mutex::new(None),
+            photo_job: Mutex::new(PhotoJob::default()),
             chats_file,
             key_file,
             chats: Mutex::new(chats),
@@ -562,11 +591,11 @@ impl Shared {
         let accounts: Vec<String> = self.0.deps.mail.accounts().into_iter().map(|a| a.name).collect();
         format!(
             "你是 cng6 裡的 AI 助理。cng6(Controller Next Generation Six)是使用者自己架設的系統, \
-由幾台機器組成 cluster, 有郵件、待辦清單、電子發票、天氣、音樂、電子書、筆記、相簿等功能。\n\
+由幾台機器組成 cluster, 有郵件、待辦清單、行事曆、電子發票、天氣、音樂、電子書、筆記、相簿等功能。\n\
 - 用繁體中文(台灣用語)回答, 除非使用者用別的語言\n\
 - 可以用 Markdown(標題、清單、表格、程式碼區塊)\n\
 - 需要使用者的資料時用工具查, 不要猜; 查不到就直說\n\
-- 新增或修改待辦前, 如果使用者的意思不清楚先確認\n\
+- 新增或修改待辦、行程前, 如果使用者的意思不清楚先確認; 刪除行程前一定要先確認\n\
 - 改檔名、改歌曲資訊這類修改使用者檔案的動作, 一定要先列出要怎麼改, 使用者同意後才做\n\
 - 回答簡潔, 先講重點\n\n\
 現在時間: {} (星期{wd})\n這台機器: {}\nGmail 帳號: {}",
@@ -638,7 +667,10 @@ impl Shared {
                 let f = &c["functionCall"];
                 let name = f["name"].as_str().unwrap_or("");
                 self.with_run(id, |r| r.status = format!("{}…", tools::label(name)));
-                let out = rt.block_on(tools::run(&self.0.deps, name, &f["args"]));
+                let out = match self.local_tool(name, &f["args"]) {
+                    Some(v) => v,
+                    None => rt.block_on(tools::run(&self.0.deps, name, &f["args"])),
+                };
                 let mut fr = json!({ "name": name, "response": { "result": out } });
                 if let Some(cid) = f.get("id") {
                     fr["id"] = cid.clone();
@@ -682,6 +714,396 @@ impl Shared {
             .collect();
         Ok((id, answer.join("\n\n")))
     }
+}
+
+// ---------------------------------------------------------------- 定時任務、讀照片
+
+impl Shared {
+    /// 設定推播(app 建好推播之後)
+    pub fn set_push(&self, push: crate::plugins::web::push::Shared) {
+        *self.0.push.lock().unwrap() = Some(push);
+    }
+
+    pub fn tasks(&self) -> Vec<tasks::Task> {
+        self.0.tasks.lock().unwrap().clone()
+    }
+
+    fn save_tasks(&self, list: &[tasks::Task]) -> Result<(), String> {
+        write_private(&self.0.tasks_file, &serde_json::to_vec_pretty(list).unwrap_or_default())
+    }
+
+    fn apply_task(t: &mut tasks::Task, i: tasks::Input) -> Result<(), String> {
+        if let Some(n) = i.name {
+            let n = n.trim();
+            if n.is_empty() || n.chars().count() > 60 {
+                return Err("名稱不能是空的(60 字以內)".into());
+            }
+            t.name = n.to_string();
+        }
+        if let Some(p) = i.prompt {
+            let p = p.trim();
+            if p.is_empty() || p.chars().count() > 4000 {
+                return Err("要 AI 做什麼不能是空的(4000 字以內)".into());
+            }
+            t.prompt = p.to_string();
+        }
+        if let Some(x) = i.time {
+            t.time = tasks::parse_time(&x)?;
+        }
+        if let Some(d) = i.days {
+            t.days = tasks::parse_days(&d)?;
+        }
+        if let Some(e) = i.enabled {
+            t.enabled = e;
+        }
+        if let Some(p) = i.push {
+            t.push = p;
+        }
+        Ok(())
+    }
+
+    pub fn add_task(&self, i: tasks::Input) -> Result<tasks::Task, String> {
+        let mut t = tasks::Task {
+            id: new_id(),
+            name: String::new(),
+            prompt: String::new(),
+            time: String::new(),
+            days: Vec::new(),
+            enabled: true,
+            push: true,
+            chat: None,
+            last_run: None,
+            last_error: None,
+            created: now(),
+        };
+        if i.name.is_none() || i.prompt.is_none() || i.time.is_none() {
+            return Err("要有名稱、指示和時間".into());
+        }
+        Self::apply_task(&mut t, i)?;
+        let mut list = self.0.tasks.lock().unwrap();
+        if list.len() >= 50 {
+            return Err("定時任務太多了(最多 50 個)".into());
+        }
+        list.push(t.clone());
+        self.save_tasks(&list)?;
+        drop(list);
+        self.bump();
+        Ok(t)
+    }
+
+    pub fn update_task(&self, id: &str, i: tasks::Input) -> Result<tasks::Task, String> {
+        let mut list = self.0.tasks.lock().unwrap();
+        let t = list.iter_mut().find(|t| t.id == id).ok_or("找不到這個定時任務")?;
+        let mut new = t.clone();
+        Self::apply_task(&mut new, i)?;
+        *t = new.clone();
+        self.save_tasks(&list)?;
+        drop(list);
+        self.bump();
+        Ok(new)
+    }
+
+    pub fn delete_task(&self, id: &str) -> Result<tasks::Task, String> {
+        let mut list = self.0.tasks.lock().unwrap();
+        let i = list.iter().position(|t| t.id == id).ok_or("找不到這個定時任務")?;
+        let t = list.remove(i);
+        self.save_tasks(&list)?;
+        drop(list);
+        self.bump();
+        Ok(t)
+    }
+
+    fn set_task_state(&self, id: &str, f: impl FnOnce(&mut tasks::Task)) {
+        let mut list = self.0.tasks.lock().unwrap();
+        if let Some(t) = list.iter_mut().find(|t| t.id == id) {
+            f(t);
+            let _ = self.save_tasks(&list);
+        }
+        drop(list);
+        self.bump();
+    }
+
+    /// 執行一個定時任務(背景): 在它的對話裡送出指示, 等 AI 回答完, 推播結果。回傳對話 id
+    pub fn run_task(&self, id: &str) -> Result<String, String> {
+        if !self.configured() {
+            return Err("還沒有設定 Gemini API key".into());
+        }
+        let t = self.tasks().into_iter().find(|t| t.id == id).ok_or("找不到這個定時任務")?;
+        let chat = match t.chat.clone().filter(|c| self.exists(c)) {
+            Some(c) => c,
+            None => {
+                let c = self.create();
+                let _ = self.rename(&c, &format!("定時 · {}", t.name));
+                c
+            }
+        };
+        if self.0.runs.lock().unwrap().get(&chat).is_some_and(|r| r.running) {
+            return Err("上一次還在執行".into());
+        }
+        let started = now();
+        self.set_task_state(id, |x| {
+            x.chat = Some(chat.clone());
+            x.last_run = Some(started);
+            x.last_error = None;
+        });
+        let before = self.0.chats.lock().unwrap().iter().find(|c| c.id == chat).map_or(0, |c| c.contents.len());
+        let when = chrono::Local::now().format("%m/%d %H:%M");
+        let prompt = format!(
+            "(這是定時任務「{}」在 {when} 自動執行, 使用者現在不在線上: 不要反問, 需要資料就用工具查, 直接完成。\
+             回答的第一行寫一句重點摘要(會當成推播通知的內容), 後面再寫細節。)\n\n{}",
+            t.name, t.prompt
+        );
+        self.send(&chat, &prompt, Vec::new(), Some(format!("定時 · {}({})\n{}", t.name, when, t.prompt)))?;
+        let me = self.clone();
+        let (tid, cid) = (id.to_string(), chat.clone());
+        std::thread::spawn(move || {
+            // 等回答完
+            for _ in 0..600 {
+                std::thread::sleep(Duration::from_secs(1));
+                if !me.0.runs.lock().unwrap().get(&cid).is_some_and(|r| r.running) {
+                    break;
+                }
+            }
+            let err = me.0.runs.lock().unwrap().get(&cid).and_then(|r| r.error.clone());
+            let answer: String = {
+                let chats = me.0.chats.lock().unwrap();
+                chats
+                    .iter()
+                    .find(|c| c.id == cid)
+                    .map(|c| c.contents.iter().skip(before).filter(|x| x["role"] == "model").map(model_text).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default()
+            };
+            me.set_task_state(&tid, |x| x.last_error = err.clone());
+            let Some(task) = me.tasks().into_iter().find(|x| x.id == tid) else { return };
+            if !task.push {
+                return;
+            }
+            let body = match &err {
+                Some(e) => format!("執行失敗: {e}"),
+                None => {
+                    // 第一行是摘要(去掉 Markdown 符號)
+                    let first = answer.lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', '>', ' '])).find(|l| !l.is_empty()).unwrap_or("");
+                    short(&first.replace("**", ""), 160)
+                }
+            };
+            if let Some(p) = me.0.push.lock().unwrap().clone() {
+                p.notify(crate::plugins::web::push::Message {
+                    title: format!("定時 · {}", task.name),
+                    body,
+                    tag: format!("ai-task-{tid}"),
+                    mail: None,
+                    app: Some("ai".into()),
+                });
+            }
+        });
+        Ok(chat)
+    }
+
+    /// 背景: 每 30 秒看有沒有該執行的定時任務; 有開自動描述時描述新照片(只在放 API key 的這台)
+    pub fn start_scheduler(&self) {
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("ai-tasks".into())
+            .spawn(move || {
+                let mut last_photo_check = std::time::Instant::now() - Duration::from_secs(3600);
+                loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    if !me.configured() || me.remote().is_some() {
+                        continue;
+                    }
+                    let now = chrono::Local::now().naive_local();
+                    for t in me.tasks() {
+                        if tasks::due(&t, now)
+                            && let Err(e) = me.run_task(&t.id)
+                        {
+                            me.set_task_state(&t.id, |x| {
+                                x.last_run = Some(crate::plugins::ai::now());
+                                x.last_error = Some(e.clone());
+                            });
+                            me.log(true, format!("定時任務「{}」: {e}", t.name));
+                        }
+                    }
+                    // 新照片: 10 分鐘看一次
+                    if last_photo_check.elapsed() >= Duration::from_secs(600) {
+                        last_photo_check = std::time::Instant::now();
+                        if me.0.deps.photos.ai_auto() && !me.photo_job().running && !me.0.deps.photos.ai_missing().is_empty() {
+                            let _ = me.start_photo_job();
+                        }
+                    }
+                }
+            })
+            .ok();
+    }
+
+    // ------------------------------------------------------------ 讀照片
+
+    /// (照片總數, 還沒描述的)
+    pub fn photo_counts(&self) -> (usize, usize) {
+        let photos = &self.0.deps.photos;
+        (photos.list().len(), photos.ai_missing().len())
+    }
+
+    /// 有沒有開自動描述新照片
+    pub fn photo_auto(&self) -> bool {
+        self.0.deps.photos.ai_auto()
+    }
+
+    pub fn photo_job(&self) -> PhotoJob {
+        self.0.photo_job.lock().unwrap().clone()
+    }
+
+    /// 開始描述還沒描述的照片(背景, 一次一張); 之後新照片也會自動描述
+    pub fn start_photo_job(&self) -> Result<(), String> {
+        if !self.configured() {
+            return Err("還沒有設定 Gemini API key".into());
+        }
+        {
+            let mut j = self.0.photo_job.lock().unwrap();
+            if j.running {
+                return Ok(());
+            }
+            *j = PhotoJob { running: true, ..Default::default() };
+        }
+        self.0.deps.photos.set_ai_auto(true);
+        self.bump();
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("ai-photos".into())
+            .spawn(move || {
+                let photos = me.0.deps.photos.clone();
+                let key = me.0.key.read().unwrap().clone();
+                let model = me.model();
+                let todo = photos.ai_missing();
+                me.0.photo_job.lock().unwrap().left = todo.len();
+                me.bump();
+                let mut stop_err = None;
+                for p in todo {
+                    if me.0.photo_job.lock().unwrap().stop {
+                        break;
+                    }
+                    let r = describe_photo(&photos, &key, &model, &p);
+                    {
+                        let mut j = me.0.photo_job.lock().unwrap();
+                        j.left = j.left.saturating_sub(1);
+                        match &r {
+                            Ok(()) => j.done += 1,
+                            Err(e) => {
+                                j.failed += 1;
+                                j.error = Some(format!("{}: {e}", p.path));
+                            }
+                        }
+                    }
+                    me.bump();
+                    // API key 錯誤、用量超過: 先停下來
+                    if let Err(e) = r
+                        && (e.contains("API key") || e.contains("用量"))
+                    {
+                        stop_err = Some(e);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(800));
+                }
+                let mut j = me.0.photo_job.lock().unwrap();
+                j.running = false;
+                if let Some(e) = stop_err {
+                    j.error = Some(e);
+                }
+                drop(j);
+                me.bump();
+            })
+            .ok();
+        Ok(())
+    }
+
+    /// 停止(之後也不自動描述新照片)
+    pub fn stop_photo_job(&self) {
+        self.0.photo_job.lock().unwrap().stop = true;
+        self.0.deps.photos.set_ai_auto(false);
+        self.bump();
+    }
+
+    /// 定時任務、讀照片的工具(需要用到 AI 自己); 其他的回傳 None
+    fn local_tool(&self, name: &str, args: &Value) -> Option<Value> {
+        let s = |k: &str| args[k].as_str().map(str::to_string);
+        let r: Result<Value, String> = match name {
+            "list_scheduled_tasks" => Ok(json!({ "tasks": self.tasks().iter().map(|t| json!({
+                "id": t.id, "name": t.name, "prompt": t.prompt, "schedule": tasks::schedule_text(t), "enabled": t.enabled,
+                "last_run": t.last_run.map(local_time), "last_error": t.last_error,
+            })).collect::<Vec<_>>() })),
+            "add_scheduled_task" => self
+                .add_task(tasks::Input { name: s("name"), prompt: s("prompt"), time: s("time"), days: args.get("days").cloned(), enabled: Some(true), push: Some(true) })
+                .map(|t| json!({ "added": { "id": t.id, "name": t.name, "schedule": tasks::schedule_text(&t) } })),
+            "delete_scheduled_task" => self.delete_task(&s("id").unwrap_or_default()).map(|t| json!({ "deleted": t.name })),
+            "photo_index_status" => {
+                let total = self.0.deps.photos.list().len();
+                let missing = self.0.deps.photos.ai_missing().len();
+                Ok(json!({ "photos": total, "described": total - missing, "not_described": missing, "job": self.photo_job() }))
+            }
+            "start_photo_index" => self.start_photo_job().map(|()| json!({ "started": true, "not_described": self.0.deps.photos.ai_missing().len() })),
+            _ => return None,
+        };
+        Some(r.unwrap_or_else(|e| json!({ "error": e })))
+    }
+}
+
+/// 標準的 base64(有補 =)
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+fn local_time(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(ts, 0).single().map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+/// 請 Gemini 看一張照片(縮圖), 寫描述與關鍵字
+fn describe_photo(photos: &crate::plugins::photos::Shared, key: &str, model: &str, p: &crate::plugins::photos::Photo) -> Result<(), String> {
+    let thumb = photos.thumb(&p.path, crate::plugins::photos::Size::Small)?;
+    let data = std::fs::read(&thumb).map_err(|e| e.to_string())?;
+    let when = {
+        use chrono::TimeZone;
+        chrono::Local.timestamp_opt(p.taken, 0).single().map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default()
+    };
+    let hint = format!(
+        "這是使用者相簿裡的一張{}(拍攝日期 {when}{})。用繁體中文(台灣用語)回傳 JSON: \
+         {{\"caption\": 一句話描述畫面(30 字以內, 寫出場景、主要的人事物、在做什麼), \
+         \"tags\": 5~12 個關鍵字(場景、地點類型、物品、動物、活動、天氣、白天或晚上、人數等, 每個 2~6 字)}}。\
+         不要猜人的名字。",
+        if p.video { "影片(這是第一個畫面)" } else { "照片" },
+        p.place.map(|x| format!(", 地點在{x}附近")).unwrap_or_default(),
+    );
+    let parts = vec![
+        json!({ "inlineData": { "mimeType": "image/jpeg", "data": b64(&data) } }),
+        json!({ "text": hint }),
+    ];
+    let mut tries = 0;
+    let v = loop {
+        match gemini::generate_json(key, model, parts.clone()) {
+            Ok(v) => break v,
+            // 太忙、用量: 等一下再試
+            Err(e) if tries < 2 && (e.contains("太忙") || e.contains("用量") || e.contains("沒有回應")) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(20));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let caption = v["caption"].as_str().unwrap_or("").trim().to_string();
+    if caption.is_empty() {
+        return Err("AI 沒有給描述".into());
+    }
+    let tags: Vec<String> = v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(15).collect();
+    photos.set_ai_desc(&p.path, p.mtime, &caption, tags);
+    Ok(())
 }
 
 /// 檢查模型名稱(可以帶 models/ 前綴)
@@ -911,6 +1333,15 @@ impl Plugin for Ai {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_encodes() {
+        assert_eq!(b64(b""), "");
+        assert_eq!(b64(b"f"), "Zg==");
+        assert_eq!(b64(b"fo"), "Zm8=");
+        assert_eq!(b64(b"foo"), "Zm9v");
+        assert_eq!(b64(&[0xff, 0xee, 0xdd, 0xcc]), "/+7dzA==");
+    }
 
     #[test]
     fn repair_drops_unfinished_tool_calls() {

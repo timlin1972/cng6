@@ -1,6 +1,8 @@
 pub mod ai;
 pub mod books;
+pub mod calendar;
 pub mod cluster;
+pub mod drop;
 pub mod files;
 pub mod invoice;
 pub mod mail;

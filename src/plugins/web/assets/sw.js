@@ -11,8 +11,40 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k !== PAGE_CACHE) await caches.delete(k);
+      for (const k of await caches.keys()) if (k !== PAGE_CACHE && k !== SHARE_CACHE) await caches.delete(k);
       await self.clients.claim();
+    })(),
+  );
+});
+
+// 分享進來的東西(manifest 的 share_target): 先存起來, 打開「互傳」再由網頁上傳(上傳有進度、可以重試);
+// 檔案存成 /share/<時間>-<n>, 文字(標題、內容、網址)存成 /share/text
+const SHARE_CACHE = "cng6-share";
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "POST" || new URL(req.url).pathname !== "/share-target") return;
+  e.respondWith(
+    (async () => {
+      try {
+        const form = await req.formData();
+        const cache = await caches.open(SHARE_CACHE);
+        const text = ["title", "text", "url"].map((k) => (form.get(k) || "").toString().trim()).filter(Boolean);
+        // 標題常常就是內容的開頭, 重複的不要
+        const uniq = text.filter((t, i) => !text.some((o, j) => j !== i && o.includes(t) && o !== t));
+        if (uniq.length) await cache.put("/share/text", new Response(JSON.stringify([...new Set(uniq)].join("\n")), { headers: { "content-type": "application/json" } }));
+        let n = 0;
+        for (const f of form.getAll("files")) {
+          if (!(f instanceof File)) continue;
+          const key = `/share/${Date.now()}-${n++}`;
+          await cache.put(
+            key,
+            new Response(f, {
+              headers: { "content-type": f.type || "application/octet-stream", "x-name": encodeURIComponent(f.name), "x-mtime": String(f.lastModified || 0) },
+            }),
+          );
+        }
+      } catch {}
+      return Response.redirect("/?app=drop&share=1", 303);
     })(),
   );
 });

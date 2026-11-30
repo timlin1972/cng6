@@ -609,6 +609,7 @@ const FilesApp = (() => {
         selbar.append(b);
       };
       add("下載", () => download(sel));
+      add("移動到…", () => moveTo("move"));
       add("複製", () => setClipboard("copy"));
       add("剪下", () => setClipboard("cut"));
       if (sel.length === 1) add("改名", () => rename(sel[0]));
@@ -789,6 +790,136 @@ const FilesApp = (() => {
       render();
     }
 
+    /** 選目的地資料夾的視窗(移動到…、複製到…); 回傳 {root, path} 或 null */
+    function pickFolder({ title, okText, names }) {
+      return new Promise((resolve) => {
+        let pr = root;
+        let pp = path;
+        const wrap = h("div", "fm-modal");
+        const box = h("div", "fm-dialog fm-picker");
+        const head = h("h3", null, title);
+        const where = h("div", "fm-pick-where");
+        const rootSel = h("select", "fm-pick-root");
+        roots.forEach((r, i) => {
+          const o = h("option", null, r.name);
+          o.value = i;
+          o.disabled = !r.ok;
+          rootSel.append(o);
+        });
+        const up = h("button", "fm-ib fm-pick-up");
+        up.innerHTML = ICON.up;
+        up.title = "上一層";
+        const crumb = h("div", "fm-pick-path");
+        where.append(rootSel, up, crumb);
+        const listEl = h("div", "fm-pick-list");
+        const note = h("div", "fm-pick-note");
+        const btns = h("div", "fm-dialog-btns");
+        const mk = h("button", "fm-btn fm-pick-mkdir", "新增資料夾");
+        const cancel = h("button", "fm-btn", "取消");
+        const ok = h("button", "fm-btn primary", okText);
+        btns.append(mk, cancel, ok);
+        box.append(head, where, listEl, note, btns);
+        wrap.append(box);
+        el.append(wrap);
+        // 搬移的項目裡的資料夾: 不能放到自己裡面
+        const movingDirs = names.filter((n) => entries.some((e) => e.name === n && e.dir)).map((n) => join(path, n));
+        const blocked = (r, p) => r === root && movingDirs.some((d) => p === d || p.startsWith(`${d}/`));
+        let seq = 0;
+        async function show() {
+          const my = ++seq;
+          rootSel.value = pr;
+          up.disabled = !pp;
+          crumb.textContent = `/${pp}`;
+          crumb.title = `${roots[pr]?.path || ""}/${pp}`;
+          listEl.replaceChildren(h("div", "fm-pick-empty", "讀取中…"));
+          let dirs = [];
+          try {
+            const res = await req(`${base}/api/files/list?${qs({ root: pr, path: pp })}`);
+            dirs = res.entries.filter((e) => e.dir && (showHidden || !e.name.startsWith("."))).sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
+          } catch (e) {
+            if (my === seq) listEl.replaceChildren(h("div", "fm-pick-empty", e.message));
+            return;
+          }
+          if (my !== seq) return;
+          listEl.replaceChildren();
+          for (const d of dirs) {
+            const sub = join(pp, d.name);
+            const b = h("button", "fm-pick-item");
+            b.innerHTML = typeIcon("dir");
+            b.append(h("span", null, d.name));
+            if (blocked(pr, sub)) {
+              b.disabled = true;
+              b.title = "不能放到自己裡面";
+            }
+            b.addEventListener("click", () => {
+              pp = sub;
+              show();
+            });
+            listEl.append(b);
+          }
+          if (!dirs.length) listEl.append(h("div", "fm-pick-empty", "沒有子資料夾"));
+          const same = pr === root && pp === path;
+          const bad = blocked(pr, pp);
+          ok.disabled = (same && okText.startsWith("移")) || bad;
+          note.textContent = bad ? "不能放到自己裡面" : same ? (okText.startsWith("移") ? "已經在這個資料夾" : "複製到同一個資料夾(會自動改名)") : "";
+        }
+        const done = (v) => {
+          wrap.remove();
+          el.focus();
+          resolve(v);
+        };
+        rootSel.addEventListener("change", () => {
+          pr = Number(rootSel.value);
+          pp = "";
+          show();
+        });
+        up.addEventListener("click", () => {
+          pp = parentOf(pp);
+          show();
+        });
+        mk.addEventListener("click", async () => {
+          const name = prompt("新資料夾名稱", "新資料夾");
+          if (!name || !name.trim()) return;
+          try {
+            await post(`${base}/api/files/op`, { op: "mkdir", root: pr, path: pp, name: name.trim() });
+            pp = join(pp, name.trim());
+            show();
+          } catch (e) {
+            note.textContent = e.message;
+          }
+        });
+        cancel.addEventListener("click", () => done(null));
+        wrap.addEventListener("click", (e) => e.target === wrap && done(null));
+        ok.addEventListener("click", () => done({ root: pr, path: pp }));
+        box.addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") done(null);
+          else if (e.key === "Backspace" && pp && e.target.tagName !== "SELECT") {
+            e.preventDefault();
+            up.click();
+          }
+        });
+        show();
+        setTimeout(() => ok.focus(), 30);
+      });
+    }
+
+    /** 選取的項目移動到(或複製到)另一個資料夾 */
+    async function moveTo(kind = "move") {
+      const sel = selectedEntries();
+      if (!sel.length) return;
+      const names = sel.map((e) => e.name);
+      const what = names.length === 1 ? `「${names[0]}」` : `${names.length} 項`;
+      const to = await pickFolder({ title: `${kind === "move" ? "移動" : "複製"} ${what} 到…`, okText: kind === "move" ? "移到這裡" : "複製到這裡", names });
+      if (!to) return;
+      const res = await transfer(kind, { root, dir: path, names }, to);
+      if (res && kind === "move" && !res.errors?.length) {
+        selected.clear();
+        selecting = false;
+        render();
+      }
+    }
+
     async function transfer(kind, src, to) {
       if (src.root === to.root && src.dir === to.path && kind === "move") return null;
       toast(`${kind === "move" ? "搬移" : "複製"}中…`);
@@ -873,6 +1004,8 @@ const FilesApp = (() => {
           !many && !e.dir && kind !== "archive" && { label: "壓縮下載", run: () => download([e]) },
           !many && extOf(e.name) === "zip" && { label: "解壓縮到這裡", run: () => unzip(e) },
           "-",
+          { label: "移動到…", run: () => moveTo("move"), hint: "Ctrl+M" },
+          { label: "複製到…", run: () => moveTo("copy") },
           { label: "複製", run: () => setClipboard("copy"), hint: "Ctrl+C" },
           { label: "剪下", run: () => setClipboard("cut"), hint: "Ctrl+X" },
           myClip() && e.dir && !many && { label: `貼上到「${e.name}」`, run: () => transfer(clipboard.mode === "cut" ? "move" : "copy", clipboard, { root, path: join(path, e.name) }).then((r) => r && clipboard?.mode === "cut" && (clipboard = null)) },
@@ -1384,6 +1517,7 @@ const FilesApp = (() => {
       else if (ctrl && k === "a") selectAll();
       else if (ctrl && k === "c") setClipboard("copy");
       else if (ctrl && k === "x") setClipboard("cut");
+      else if (ctrl && k === "m" && sel.length) moveTo("move");
       else if (ctrl && k === "v") paste();
       else if (ctrl && k === "h") toggleHidden();
       else if (e.key === "Escape") {

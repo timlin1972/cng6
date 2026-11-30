@@ -6,10 +6,15 @@
 //! - POST /api/notes/new         {name?, text?} → {path}
 //! - POST /api/notes/rename      {from, to} → {path}
 //! - POST /api/notes/delete      {path}(移到 .trash/)
+//! - POST /api/notes/pin         {path, pinned}
+//! - GET  /api/notes/backlinks?path=  {items}: 連到這個筆記的其他筆記
+//! - PUT  /api/notes/image?ext=  圖片內容 → {path}(存到 附件/)
+//! - GET  /notes/image?path=     筆記裡的圖片
 
 use axum::Json;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::body::Bytes;
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,4 +98,42 @@ pub async fn rename(State(s): State<Shared>, Json(r): Json<RenameReq>) -> Respon
 
 pub async fn delete(State(s): State<Shared>, Json(r): Json<PathQ>) -> Response {
     run(move || s.delete(&r.path).map(|()| json!({ "ok": true }))).await
+}
+
+#[derive(Deserialize)]
+pub struct PinReq {
+    path: String,
+    pinned: bool,
+}
+
+pub async fn pin(State(s): State<Shared>, Json(r): Json<PinReq>) -> Response {
+    run(move || s.set_pin(&r.path, r.pinned).map(|()| json!({ "ok": true }))).await
+}
+
+pub async fn backlinks(State(s): State<Shared>, Query(q): Query<PathQ>) -> Response {
+    run(move || Ok(json!({ "items": s.backlinks(&q.path) }))).await
+}
+
+#[derive(Deserialize)]
+pub struct ImageQ {
+    ext: String,
+}
+
+pub async fn save_image(State(s): State<Shared>, Query(q): Query<ImageQ>, body: Bytes) -> Response {
+    run(move || s.save_image(&q.ext, &body).map(|p| json!({ "path": p }))).await
+}
+
+pub async fn image(State(s): State<Shared>, Query(q): Query<PathQ>, req: Request) -> Response {
+    let Ok(Some(p)) = tokio::task::spawn_blocking(move || s.image_path(&q.path)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    use tower::ServiceExt;
+    match tower_http::services::ServeFile::new(p).oneshot(req).await {
+        Ok(res) => {
+            let mut res = res.map(axum::body::Body::new).into_response();
+            res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600"));
+            res
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }

@@ -9,9 +9,15 @@
 //!   H.264 的只換聲音格式(很快), 其他(例如 HEVC)要整段轉檔, 在背景做, 網頁顯示進度
 //! - iPhone 原況照片: 同名的照片和 .mov 合成一張, 檢視時可以播放動態
 //! - 刪除是丟到資源回收桶(和檔案管理員同一個), 可以在檔案管理員還原; 原況照片的影片一起刪
+//! - 地點: 照片 EXIF / 影片的 GPS, 離線找最近的城市名稱(`places`), 網頁的地圖與依地點分的相簿用
+//! - 相簿: 自己建的(`albums`, 存在 photo-albums.json)
+//! - 那年今日: 往年同一天拍的照片; 每天早上推播提醒(設定 memories 可以關掉)
+//! - 上傳: 網頁上傳(含手機的分享選單)放到 `上傳/YYYY-MM/`
+//! - AI 描述: AI(Gemini)看縮圖寫的一句話描述與關鍵字, 存在 photo-ai.json, 用來搜尋(「海邊」「生日蛋糕」)
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::UNIX_EPOCH;
 
@@ -22,7 +28,20 @@ use serde::Serialize;
 use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 
+pub mod albums;
+pub mod places;
+
+pub use albums::Album;
+
 const DEFAULT_DIR: &str = "photos";
+/// 上傳的照片放在相簿資料夾下的這裡(再依月份分)
+pub const UPLOAD_DIR: &str = "上傳";
+/// AI 描述(照片路徑 → 描述)
+const AI_FILE: &str = "photo-ai.json";
+/// 那年今日: 記錄今天推播過了沒(重開也不會再送)
+const MEMORIES_FILE: &str = "photo-memories.txt";
+/// 那年今日幾點提醒
+const MEMORIES_HOUR: u32 = 9;
 pub const THUMB_DIR: &str = "photo-thumbs";
 const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"];
 const VIDEO_EXTS: &[&str] = &["mov", "mp4", "m4v"];
@@ -61,6 +80,38 @@ pub struct Photo {
     /// 原況照片: 動態的影片路徑
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<String>,
+    /// 拍攝地點 [緯度, 經度]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gps: Option<[f64; 2]>,
+    /// 拍攝地點附近的城市
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<&'static str>,
+    /// AI 寫的描述(還沒描述時沒有)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    /// AI 給的關鍵字
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+/// AI 對一張照片的描述
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+pub struct AiDesc {
+    /// 描述時檔案的修改時間(檔案改了要重新描述)
+    pub mtime: i64,
+    pub caption: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// AI 描述的設定與資料(存成一個檔)
+#[derive(Default, Serialize, serde::Deserialize)]
+struct AiIndex {
+    /// 自動描述新的照片
+    #[serde(default)]
+    auto: bool,
+    #[serde(default)]
+    items: HashMap<String, AiDesc>,
 }
 
 /// 一個檔案讀到的資訊(依修改時間、大小快取)
@@ -71,6 +122,7 @@ struct Meta {
     taken: i64,
     exif: bool,
     duration: Option<f64>,
+    gps: Option<[f64; 2]>,
 }
 
 /// 網頁播放用的影片
@@ -104,6 +156,12 @@ struct Inner {
     cache: Mutex<HashMap<PathBuf, Meta>>,
     /// 轉檔中的影片: 輸出檔 → 進度(0~1)或錯誤
     jobs: Arc<Mutex<HashMap<PathBuf, Result<f64, String>>>>,
+    /// 相簿檔案的讀寫一次一個
+    albums: Mutex<()>,
+    /// AI 描述
+    ai: Mutex<AiIndex>,
+    /// 那年今日的推播
+    memories: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -122,11 +180,46 @@ fn is_photo(name: &str) -> bool {
     }
 }
 
-/// 影片的拍攝時間(unix 秒)、長度、影像編碼(ffprobe)
-fn probe(path: &Path) -> Option<(Option<i64>, Option<f64>, String)> {
+/// ffprobe 讀到的影片資訊
+#[derive(Default)]
+struct Probe {
+    /// 拍攝時間(unix 秒)
+    taken: Option<i64>,
+    duration: Option<f64>,
+    /// 影像編碼
+    codec: String,
+    gps: Option<[f64; 2]>,
+}
+
+/// ISO 6709 的位置, 例如 "+25.0330+121.5654+010.000/"
+fn parse_iso6709(s: &str) -> Option<[f64; 2]> {
+    let mut nums = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if (c == '+' || c == '-') && !cur.is_empty() {
+            nums.push(cur.parse::<f64>().ok()?);
+            cur.clear();
+        }
+        if c == '/' {
+            break;
+        }
+        cur.push(c);
+    }
+    if !cur.is_empty() {
+        nums.push(cur.parse::<f64>().ok()?);
+    }
+    valid_gps(*nums.first()?, *nums.get(1)?)
+}
+
+fn valid_gps(lat: f64, lng: f64) -> Option<[f64; 2]> {
+    // (0, 0) 通常是沒有定位
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) && (lat != 0.0 || lng != 0.0)).then_some([lat, lng])
+}
+
+fn probe(path: &Path) -> Option<Probe> {
     let o = std::process::Command::new("ffprobe")
         .args(["-v", "error", "-print_format", "json", "-show_entries"])
-        .arg("format=duration:format_tags=creation_time,com.apple.quicktime.creationdate:stream=codec_type,codec_name")
+        .arg("format=duration:format_tags=creation_time,com.apple.quicktime.creationdate,com.apple.quicktime.location.ISO6709,location:stream=codec_type,codec_name")
         .arg(path)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -153,7 +246,11 @@ fn probe(path: &Path) -> Option<(Option<i64>, Option<f64>, String)> {
         .and_then(|s| s["codec_name"].as_str())
         .unwrap_or("")
         .to_string();
-    Some((taken, duration, codec))
+    let gps = tags["com.apple.quicktime.location.ISO6709"]
+        .as_str()
+        .or(tags["location"].as_str())
+        .and_then(parse_iso6709);
+    Some(Probe { taken, duration, codec, gps })
 }
 
 /// 相對路徑: 不能有 ..、絕對路徑、隱藏檔
@@ -173,10 +270,17 @@ pub fn check(path: &str) -> Option<PathBuf> {
 
 // ---------------------------------------------------------------- EXIF
 
-/// 拍攝時間 "YYYY:MM:DD HH:MM:SS"(DateTimeOriginal, 沒有時用 DateTime)
-fn exif_time(path: &Path) -> Option<String> {
+/// EXIF 裡用到的資訊
+#[derive(Default, Debug, PartialEq)]
+struct ExifInfo {
+    /// 拍攝時間 "YYYY:MM:DD HH:MM:SS"(DateTimeOriginal, 沒有時用 DateTime)
+    time: Option<String>,
+    gps: Option<[f64; 2]>,
+}
+
+fn exif_info(path: &Path) -> Option<ExifInfo> {
     if path.to_str().is_some_and(is_heif) {
-        return heif_exif(path).and_then(|t| tiff_time(&t));
+        return heif_exif(path).and_then(|t| tiff_info(&t));
     }
     use std::io::Read;
     let mut buf = vec![0u8; 256 * 1024];
@@ -194,7 +298,7 @@ fn exif_time(path: &Path) -> Option<String> {
         let marker = b[i + 1];
         let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
         if marker == 0xE1 && b.get(i + 4..i + 10) == Some(b"Exif\0\0") {
-            return tiff_time(b.get(i + 10..i + 2 + len)?);
+            return tiff_info(b.get(i + 10..i + 2 + len)?);
         }
         if marker == 0xDA {
             return None;
@@ -296,7 +400,7 @@ fn heif_exif(path: &Path) -> Option<Vec<u8>> {
     None
 }
 
-fn tiff_time(t: &[u8]) -> Option<String> {
+fn tiff_info(t: &[u8]) -> Option<ExifInfo> {
     let le = match t.get(..2)? {
         b"II" => true,
         b"MM" => false,
@@ -328,7 +432,23 @@ fn tiff_time(t: &[u8]) -> Option<String> {
         let s = std::str::from_utf8(s).ok()?.trim_end_matches('\0').to_string();
         (s.len() == 19 && !s.starts_with("0000")).then_some(s)
     };
+    // 度、分、秒(3 個 RATIONAL)
+    let dms = |e: usize| -> Option<f64> {
+        if u16_at(e + 2)? != 5 || u32_at(e + 4)? != 3 {
+            return None;
+        }
+        let off = u32_at(e + 8)? as usize;
+        let mut v = 0.0;
+        for (k, div) in [1.0, 60.0, 3600.0].iter().enumerate() {
+            let (n, d) = (u32_at(off + k * 8)?, u32_at(off + k * 8 + 4)?);
+            if d != 0 {
+                v += n as f64 / d as f64 / div;
+            }
+        }
+        Some(v)
+    };
     let ifd0 = u32_at(4)? as usize;
+    let mut info = ExifInfo::default();
     let mut fallback = None;
     for (tag, e) in entries(ifd0) {
         match tag {
@@ -339,14 +459,33 @@ fn tiff_time(t: &[u8]) -> Option<String> {
                     if tag == 0x9003
                         && let Some(s) = ascii(e)
                     {
-                        return Some(s);
+                        info.time = Some(s);
                     }
+                }
+            }
+            0x8825 => {
+                let sub = u32_at(e + 8)? as usize;
+                let (mut lat, mut lng, mut south, mut west) = (None, None, false, false);
+                for (tag, e) in entries(sub) {
+                    match tag {
+                        1 => south = t.get(e + 8) == Some(&b'S'),
+                        2 => lat = dms(e),
+                        3 => west = t.get(e + 8) == Some(&b'W'),
+                        4 => lng = dms(e),
+                        _ => {}
+                    }
+                }
+                if let (Some(la), Some(lo)) = (lat, lng) {
+                    info.gps = valid_gps(if south { -la } else { la }, if west { -lo } else { lo });
                 }
             }
             _ => {}
         }
     }
-    fallback
+    if info.time.is_none() {
+        info.time = fallback;
+    }
+    Some(info)
 }
 
 fn parse_exif_time(s: &str) -> Option<i64> {
@@ -366,6 +505,9 @@ impl Shared {
             dir: RwLock::new(DEFAULT_DIR.into()),
             cache: Mutex::new(HashMap::new()),
             jobs: Arc::new(Mutex::new(HashMap::new())),
+            albums: Mutex::new(()),
+            ai: Mutex::new(std::fs::read(AI_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            memories: AtomicBool::new(true),
         }))
     }
 
@@ -407,21 +549,32 @@ impl Shared {
                     Some(m) if m.mtime == mtime && m.size == size => m.clone(),
                     _ => {
                         let m = if video {
-                            let (t, d, _) = probe(&full).unwrap_or((None, None, String::new()));
-                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: d }
+                            let p = probe(&full).unwrap_or_default();
+                            Meta { mtime, size, taken: p.taken.unwrap_or(mtime), exif: p.taken.is_some(), duration: p.duration, gps: p.gps }
                         } else {
-                            let t = exif_time(&full).and_then(|s| parse_exif_time(&s));
-                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: None }
+                            let info = exif_info(&full).unwrap_or_default();
+                            let t = info.time.as_deref().and_then(parse_exif_time);
+                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: None, gps: info.gps }
                         };
                         cache.insert(full.clone(), m.clone());
                         m
                     }
                 };
-                Photo { path: rel, taken: m.taken, exif: m.exif, size, mtime, video, duration: m.duration, live: None }
+                let place = m.gps.and_then(|[la, lo]| places::name(la, lo));
+                Photo { path: rel, taken: m.taken, exif: m.exif, size, mtime, video, duration: m.duration, live: None, gps: m.gps, place, caption: None, tags: Vec::new() }
             })
             .collect();
         drop(cache);
         pair_live(&mut out);
+        {
+            let ai = self.0.ai.lock().unwrap();
+            for p in &mut out {
+                if let Some(d) = ai.items.get(&p.path).filter(|d| d.mtime == p.mtime) {
+                    p.caption = Some(d.caption.clone());
+                    p.tags = d.tags.clone();
+                }
+            }
+        }
         out.sort_by(|a, b| b.taken.cmp(&a.taken).then_with(|| b.path.cmp(&a.path)));
         out
     }
@@ -464,7 +617,153 @@ impl Shared {
                 }
             }
         }
+        if ok > 0 {
+            let _ = self.edit_albums(|a| Ok(a.forget(paths)));
+        }
         (ok, err)
+    }
+
+    // ------------------------------------------------------------ AI 描述
+
+    fn save_ai(&self, ai: &AiIndex) {
+        let tmp = format!("{AI_FILE}.tmp");
+        if std::fs::write(&tmp, serde_json::to_vec(ai).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, AI_FILE);
+        }
+    }
+
+    /// 還沒有 AI 描述(或檔案改過)的照片, 新的在前
+    pub fn ai_missing(&self) -> Vec<Photo> {
+        self.list().into_iter().filter(|p| p.caption.is_none()).collect()
+    }
+
+    pub fn set_ai_desc(&self, path: &str, mtime: i64, caption: &str, tags: Vec<String>) {
+        let mut ai = self.0.ai.lock().unwrap();
+        ai.items.insert(path.to_string(), AiDesc { mtime, caption: caption.trim().to_string(), tags });
+        // 刪掉的照片不用留
+        if ai.items.len().is_multiple_of(50) {
+            let dir = self.dir();
+            ai.items.retain(|p, _| check(p).is_some_and(|r| dir.join(r).is_file()));
+        }
+        self.save_ai(&ai);
+    }
+
+    /// 自動描述新照片(開始描述時打開, 停止時關掉)
+    pub fn ai_auto(&self) -> bool {
+        self.0.ai.lock().unwrap().auto
+    }
+
+    pub fn set_ai_auto(&self, on: bool) {
+        let mut ai = self.0.ai.lock().unwrap();
+        ai.auto = on;
+        self.save_ai(&ai);
+    }
+
+    /// 用 AI 描述、地點、檔名搜尋(繁簡、大小寫不分; 空白分開的詞都要出現), 可以限定日期 [from, to]
+    pub fn ai_search(&self, q: &str, from: Option<chrono::NaiveDate>, to: Option<chrono::NaiveDate>) -> Vec<Photo> {
+        let words: Vec<String> = crate::zhfold::fold(q).split_whitespace().map(String::from).collect();
+        self.list()
+            .into_iter()
+            .filter(|p| {
+                let d = local_date(p.taken);
+                from.is_none_or(|f| d.is_some_and(|d| d >= f)) && to.is_none_or(|t| d.is_some_and(|d| d <= t))
+            })
+            .filter(|p| {
+                if words.is_empty() {
+                    return true;
+                }
+                let hay = crate::zhfold::fold(&format!(
+                    "{} {} {} {}",
+                    p.caption.as_deref().unwrap_or(""),
+                    p.tags.join(" "),
+                    p.place.unwrap_or(""),
+                    p.path
+                ));
+                words.iter().all(|w| hay.contains(w.as_str()))
+            })
+            .collect()
+    }
+
+    // ------------------------------------------------------------ 相簿
+
+    pub fn albums(&self) -> Vec<Album> {
+        let _g = self.0.albums.lock().unwrap();
+        albums::Albums::load(Path::new(albums::FILE)).albums
+    }
+
+    /// 讀出相簿、修改、存回去(一次一個)
+    pub fn edit_albums<T>(&self, f: impl FnOnce(&mut albums::Albums) -> Result<T, String>) -> Result<T, String> {
+        let _g = self.0.albums.lock().unwrap();
+        let file = Path::new(albums::FILE);
+        let mut a = albums::Albums::load(file);
+        let r = f(&mut a)?;
+        a.save(file)?;
+        Ok(r)
+    }
+
+    // ------------------------------------------------------------ 那年今日
+
+    /// 往年和 `today` 同一天(月、日)拍的照片, 新的在前
+    pub fn memories(&self, today: chrono::NaiveDate) -> Vec<Photo> {
+        use chrono::Datelike;
+        self.list()
+            .into_iter()
+            .filter(|p| {
+                local_date(p.taken).is_some_and(|d| d.month() == today.month() && d.day() == today.day() && d.year() < today.year())
+            })
+            .collect()
+    }
+
+    /// 該推播那年今日了: 過了早上 9 點、今天還沒送過、有照片 → 照片(並記下今天送過了)
+    pub fn take_memories(&self, now: chrono::NaiveDateTime) -> Vec<Photo> {
+        use chrono::Timelike;
+        if !self.0.memories.load(Ordering::Relaxed) || now.hour() < MEMORIES_HOUR {
+            return Vec::new();
+        }
+        let today = now.date().to_string();
+        if std::fs::read_to_string(MEMORIES_FILE).is_ok_and(|s| s.trim() == today) {
+            return Vec::new();
+        }
+        let _ = std::fs::write(MEMORIES_FILE, &today);
+        self.memories(now.date())
+    }
+
+    // ------------------------------------------------------------ 上傳
+
+    /// 上傳的照片要放的資料夾與檔名(同名時加上 -1、-2…); 檔名不合法時回傳錯誤
+    pub fn upload_target(&self, name: &str, now: chrono::NaiveDate) -> Result<(PathBuf, String), String> {
+        let name = name.trim();
+        if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '\0']) || name.len() > 255 {
+            return Err(format!("檔名 '{name}' 不合法"));
+        }
+        if !is_photo(name) {
+            return Err("只接受照片與影片(JPG、PNG、WebP、GIF、HEIC、MOV、MP4)".into());
+        }
+        let dir = self.dir().join(UPLOAD_DIR).join(now.format("%Y-%m").to_string());
+        std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾: {e}"))?;
+        let mut out = name.to_string();
+        if dir.join(&out).exists() {
+            let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+            out = (1..).map(|i| format!("{stem}-{i}.{ext}")).find(|n| !dir.join(n).exists()).unwrap();
+        }
+        Ok((dir, out))
+    }
+
+    /// 相簿裡已經有同名(不分大小寫)、同大小的檔案: 回傳它的路徑
+    pub fn find_same(&self, name: &str, size: u64) -> Option<String> {
+        let name = name.to_lowercase();
+        let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_lowercase();
+        let list = self.list();
+        // 原況照片的影片不在清單裡, 另外比對
+        list.iter()
+            .find(|p| p.size == size && base(&p.path) == name)
+            .map(|p| p.path.clone())
+            .or_else(|| {
+                list.iter().filter_map(|p| p.live.as_ref()).find(|l| base(l) == name).and_then(|l| {
+                    let f = self.dir().join(check(l)?);
+                    (std::fs::metadata(f).ok()?.len() == size).then(|| l.clone())
+                })
+            })
     }
 
     /// 網頁播放用的 MP4 放在哪裡(不一定已經產生)
@@ -494,7 +793,7 @@ impl Shared {
             None => {}
         }
         let Some(src) = check(rel).map(|p| self.dir().join(p)) else { return WebVideo::Failed("不能用這個路徑".into()) };
-        let codec = probe(&src).map(|p| p.2).unwrap_or_default();
+        let codec = probe(&src).map(|p| p.codec).unwrap_or_default();
         let _ = std::fs::create_dir_all(THUMB_DIR);
         let tmp = out.with_extension("part.mp4");
         if codec == "h264" {
@@ -525,7 +824,7 @@ impl Shared {
         }
         jobs.insert(out.clone(), Ok(0.0));
         drop(jobs);
-        let duration = probe(&src).and_then(|p| p.1).unwrap_or(0.0);
+        let duration = probe(&src).and_then(|p| p.duration).unwrap_or(0.0);
         let jobs = self.0.jobs.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
@@ -760,6 +1059,11 @@ impl Photos {
     }
 }
 
+fn local_date(ts: i64) -> Option<chrono::NaiveDate> {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(ts, 0).single().map(|t| t.date_naive())
+}
+
 fn local(ts: i64) -> String {
     use chrono::TimeZone;
     chrono::Local
@@ -783,7 +1087,12 @@ impl Plugin for Photos {
     }
 
     fn help(&self) -> Vec<(&str, &str)> {
-        vec![("list", "列出照片(新的在前)"), ("status", "資料夾、照片數與縮圖快取")]
+        vec![
+            ("list", "列出照片(新的在前)"),
+            ("status", "資料夾、照片數與縮圖快取"),
+            ("albums", "列出相簿(自己建的與依地點分的)"),
+            ("memories", "那年今日: 往年今天拍的照片"),
+        ]
     }
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
@@ -791,7 +1100,10 @@ impl Plugin for Photos {
     }
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
-        vec![("dir", "照片資料夾", DEFAULT_DIR.into())]
+        vec![
+            ("dir", "照片資料夾", DEFAULT_DIR.into()),
+            ("memories", "那年今日每天早上推播提醒 (on/off)", "on".into()),
+        ]
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -801,6 +1113,15 @@ impl Plugin for Photos {
                 Ok(())
             }
             "dir" => Err("請輸入資料夾".into()),
+            "memories" => {
+                let on = match value.trim() {
+                    "on" | "true" | "1" => true,
+                    "off" | "false" | "0" => false,
+                    _ => return Err("請輸入 on 或 off".into()),
+                };
+                self.shared.0.memories.store(on, Ordering::Relaxed);
+                Ok(())
+            }
             _ => Err(format!("不支援的設定 '{key}'")),
         }
     }
@@ -821,6 +1142,31 @@ impl Plugin for Photos {
                 ctx.info(format!("資料夾: {}", self.shared.dir().display()));
                 ctx.info(format!("照片:   {} 張, {:.1} MB", list.len(), size as f64 / 1048576.0));
                 ctx.info(format!("縮圖:   {thumbs} 個 ({THUMB_DIR}/)"));
+                let gps = list.iter().filter(|p| p.gps.is_some()).count();
+                ctx.info(format!("有地點: {gps} 張"));
+            }
+            ["albums"] => {
+                for a in self.shared.albums() {
+                    ctx.info(format!("  {:>4} 張  {}", a.paths.len(), a.name));
+                }
+                let mut by_place: HashMap<&str, usize> = HashMap::new();
+                for p in self.shared.list() {
+                    if let Some(pl) = p.place {
+                        *by_place.entry(pl).or_default() += 1;
+                    }
+                }
+                let mut v: Vec<_> = by_place.into_iter().collect();
+                v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+                for (pl, n) in v {
+                    ctx.info(format!("  {n:>4} 張  📍 {pl}"));
+                }
+            }
+            ["memories"] => {
+                let list = self.shared.memories(chrono::Local::now().date_naive());
+                for p in &list {
+                    ctx.info(format!("  {}  {}", local(p.taken), p.path));
+                }
+                ctx.info(format!("  那年今日共 {} 張", list.len()));
             }
             _ => ctx.error("用法: 輸入 'help photos' 查看"),
         }
@@ -868,7 +1214,7 @@ mod tests {
         jpg.extend([0xFF, 0xD9]);
         let p = std::env::temp_dir().join(format!("cng6-exif-{}.jpg", std::process::id()));
         std::fs::write(&p, &jpg).unwrap();
-        assert_eq!(exif_time(&p).as_deref(), Some("2025:06:08 13:33:32"));
+        assert_eq!(exif_info(&p).and_then(|i| i.time).as_deref(), Some("2025:06:08 13:33:32"));
         let _ = std::fs::remove_file(&p);
     }
 
@@ -876,7 +1222,52 @@ mod tests {
     fn reads_heic_exif_time() {
         // heif-enc 從 IMG_8288.jpeg 產生的 HEIC(有的話才測; 測試資料不放進 Git)
         let Some(p) = std::env::var_os("CNG6_TEST_HEIC") else { return };
-        assert_eq!(exif_time(Path::new(&p)).as_deref(), Some("2025:06:08 16:02:11"));
+        assert_eq!(exif_info(Path::new(&p)).and_then(|i| i.time).as_deref(), Some("2025:06:08 16:02:11"));
+    }
+
+    #[test]
+    fn reads_exif_gps() {
+        // little-endian, IFD0 → GPS IFD: 北緯 25°4'43.2", 東經 121°34'30"
+        let mut t = b"II\x2a\0\x08\0\0\0".to_vec();
+        t.extend([1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0]); // GPS IFD 在 26
+        t.extend([0, 0, 0, 0]);
+        // 26: 4 個 entry
+        t.extend([4, 0]);
+        t.extend([1, 0, 2, 0, 2, 0, 0, 0, b'N', 0, 0, 0]);
+        t.extend([2, 0, 5, 0, 3, 0, 0, 0, 80, 0, 0, 0]); // 緯度在 80
+        t.extend([3, 0, 2, 0, 2, 0, 0, 0, b'E', 0, 0, 0]);
+        t.extend([4, 0, 5, 0, 3, 0, 0, 0, 104, 0, 0, 0]); // 經度在 104
+        t.extend([0, 0, 0, 0]);
+        assert_eq!(t.len(), 80);
+        for (n, d) in [(25u32, 1u32), (4, 1), (432, 10), (121, 1), (34, 1), (30, 1)] {
+            t.extend(n.to_le_bytes());
+            t.extend(d.to_le_bytes());
+        }
+        let info = tiff_info(&t).unwrap();
+        let [la, lo] = info.gps.unwrap();
+        assert!((la - 25.0787).abs() < 1e-3 && (lo - 121.575).abs() < 1e-3, "{la} {lo}");
+        assert_eq!(info.time, None);
+        assert_eq!(parse_iso6709("+25.0330+121.5654+010.000/"), Some([25.033, 121.5654]));
+        assert_eq!(parse_iso6709("-33.8688+151.2093/"), Some([-33.8688, 151.2093]));
+        assert_eq!(parse_iso6709("+00.0000+000.0000/"), None);
+    }
+
+    #[test]
+    fn upload_names() {
+        let s = Shared::new();
+        let d = std::env::temp_dir().join(format!("cng6-up-{}", std::process::id()));
+        *s.0.dir.write().unwrap() = d.clone();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 3, 5).unwrap();
+        let (dir, n) = s.upload_target("IMG_1.HEIC", day).unwrap();
+        assert_eq!((dir.clone(), n.as_str()), (d.join("上傳/2026-03"), "IMG_1.HEIC"));
+        std::fs::write(dir.join("IMG_1.HEIC"), b"x").unwrap();
+        assert_eq!(s.upload_target("IMG_1.HEIC", day).unwrap().1, "IMG_1-1.HEIC");
+        assert_eq!(s.find_same("img_1.heic", 1).as_deref(), Some("上傳/2026-03/IMG_1.HEIC"));
+        assert_eq!(s.find_same("img_1.heic", 2), None);
+        assert!(s.upload_target("../a.jpg", day).is_err());
+        assert!(s.upload_target(".a.jpg", day).is_err());
+        assert!(s.upload_target("a.txt", day).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

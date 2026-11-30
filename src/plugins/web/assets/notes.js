@@ -4,6 +4,10 @@
 // - 打字後自動儲存; 別的地方(其他裝置、檔案管理員)改過時不覆蓋, 讓使用者選要用哪個版本
 // - .md 可以切換成預覽(Markdown)
 // - 手機: 清單和編輯分成兩頁, 從左邊滑回清單
+// - 圖片: 直接貼上(或拖進來、按圖片按鈕)就存到 附件/, 在游標處插入 ![](附件/…)
+// - 連結: [[筆記名稱]] 或 [[筆記名稱|顯示文字]]; 打 [[ 會列出筆記可以選; 預覽時點連結打開(還沒有就新增),
+//   預覽最下面列出連到這個筆記的其他筆記; 改名時伺服器會一起更新其他筆記裡的連結
+// - 釘選: 按圖釘, 釘選的筆記排在最上面
 "use strict";
 
 const NotesApp = (() => {
@@ -39,6 +43,28 @@ const NotesApp = (() => {
   const isMd = (p) => /\.(md|markdown)$/i.test(p);
   const extOf = (p) => (p.match(/\.[^./]+$/) || [""])[0];
   const stemOf = (p) => p.slice(0, p.length - extOf(p).length);
+  const titleOf = (p) => stemOf(p).split("/").pop();
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4H6l4-4z"/><path d="M12 14v7"/></svg>`;
+  const IMG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>`;
+
+  /** 筆記裡的相對路徑(相對於筆記所在的資料夾) → 筆記資料夾裡的路徑; 跑出資料夾時是 null */
+  function resolve(notePath, rel) {
+    const parts = notePath.split("/").slice(0, -1);
+    for (const seg of rel.split("/")) {
+      if (seg === "" || seg === ".") continue;
+      if (seg === "..") {
+        if (!parts.length) return null;
+        parts.pop();
+      } else parts.push(seg);
+    }
+    return parts.join("/");
+  }
+  /** 從筆記連到筆記資料夾裡某個檔案的相對路徑 */
+  function relFrom(notePath, target) {
+    const depth = notePath.split("/").length - 1;
+    return "../".repeat(depth) + target;
+  }
 
   /** 打開某個筆記(全域搜尋、AI 用): 視窗開著就直接切過去 */
   const openers = new Set();
@@ -65,6 +91,8 @@ const NotesApp = (() => {
           <input class="nt-title" spellcheck="false" aria-label="檔名">
           <span class="nt-ext"></span>
           <span class="nt-status"></span>
+          <button class="nt-ib nt-img" title="插入圖片(也可以直接貼上)" aria-label="插入圖片">${IMG}</button>
+          <button class="nt-ib nt-pin" title="釘選" aria-label="釘選">${PIN}</button>
           <div class="nt-mode" role="tablist">
             <button data-mode="edit">編輯</button><button data-mode="view">預覽</button>
           </div>
@@ -77,8 +105,10 @@ const NotesApp = (() => {
           <button class="nt-c-load">載入別處的版本</button>
           <button class="nt-c-keep">用我的版本覆蓋</button>
         </div>
-        <textarea class="nt-text" spellcheck="false" placeholder="開始寫…"></textarea>
+        <div class="nt-suggest" hidden></div>
+        <textarea class="nt-text" spellcheck="false" placeholder="開始寫…(可以直接貼上圖片; 打 [[ 連到其他筆記)"></textarea>
         <div class="nt-view"></div>
+        <input class="nt-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         <div class="nt-empty">選一個筆記, 或按 ＋ 新增</div>
       </section>
       <div class="nt-toast" role="status"></div>`;
@@ -93,6 +123,8 @@ const NotesApp = (() => {
     const conflictBar = $(".nt-conflict");
 
     let items = [];
+    /** 所有筆記(連結、[[ 選單用; 搜尋時 items 只有結果) */
+    let all = [];
     let cur = null; // { path, base(修改時間), saved(上次存的內容) }
     let mode = "edit";
     try {
@@ -119,6 +151,7 @@ const NotesApp = (() => {
         const d = await req(`/api/notes${q ? `?q=${encodeURIComponent(q)}` : ""}`);
         if (closed || q !== search.value.trim()) return;
         items = d.items;
+        if (!q) all = d.items;
         root.dataset.dir = d.dir;
         renderList();
         // 開著的筆記在別處被改了, 而且這裡沒有改到一半: 直接載入新的
@@ -133,9 +166,11 @@ const NotesApp = (() => {
       listEl.replaceChildren();
       const q = search.value.trim();
       for (const it of items) {
-        const b = h("button", `nt-item ${cur && cur.path === it.path ? "on" : ""}`);
+        const b = h("button", `nt-item ${cur && cur.path === it.path ? "on" : ""} ${it.pinned ? "pinned" : ""}`);
         const top = h("div", "nt-item-top");
-        top.append(h("span", "nt-item-title", stemOf(it.path)), h("span", "nt-item-date", when(it.modified)));
+        const t = h("span", "nt-item-title", stemOf(it.path));
+        if (it.pinned) t.insertAdjacentHTML("afterbegin", `<i class="nt-pinmark" title="已釘選">${PIN}</i>`);
+        top.append(t, h("span", "nt-item-date", when(it.modified)));
         b.append(top, h("div", "nt-item-sub", (q ? it.snippet : it.preview) || "(空白)"));
         b.onclick = () => openPath(it.path);
         listEl.append(b);
@@ -168,11 +203,233 @@ const NotesApp = (() => {
       $(".nt-mode").hidden = !md;
       text.hidden = !cur || showView;
       view.hidden = !cur || !showView;
-      if (showView) {
-        view.innerHTML = typeof AiApp !== "undefined" && AiApp.markdown ? AiApp.markdown(text.value) : "";
-        if (!view.innerHTML) view.textContent = text.value;
-      }
+      if (showView) renderView();
+      paintPin();
     }
+
+    // ---- 預覽: Markdown + 圖片 + [[連結]] ----
+    function renderView() {
+      // 圖片與連結先換成記號(Markdown 會跳脫 HTML), 轉完再換回來; 程式碼區塊裡的不動
+      const tokens = [];
+      const mark = (html) => `\u0001${tokens.push(html) - 1}\u0001`;
+      let fence = false;
+      const src = text.value
+        .split("\n")
+        .map((l) => {
+          if (/^\s*```/.test(l)) fence = !fence;
+          if (fence || /^\s*```/.test(l)) return l;
+          return l
+            .replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (all_, alt, u) => {
+              const p = /^[a-z]+:/i.test(u) ? null : resolve(cur.path, decodeURI(u));
+              return p == null ? all_ : mark(`<img class="nt-pic" src="/notes/image?path=${encodeURIComponent(p)}" alt="${esc(alt)}" loading="lazy">`);
+            })
+            .replace(/\[\[([^\]\n]+)\]\]/g, (_, inner) => {
+              const [target, label] = inner.split("|");
+              const name = target.split("#")[0].trim();
+              const found = findNote(name);
+              return mark(`<a href="#" class="nt-wiki ${found ? "" : "missing"}" data-note="${esc(name)}" title="${found ? esc(stemOf(found.path)) : "還沒有這個筆記, 點一下新增"}">${esc((label || target).trim())}</a>`);
+            });
+        })
+        .join("\n");
+      let html = typeof AiApp !== "undefined" && AiApp.markdown ? AiApp.markdown(src) : `<p>${esc(src).replace(/\n/g, "<br>")}</p>`;
+      html = html.replace(/\u0001(\d+)\u0001/g, (_, i) => tokens[+i]);
+      view.innerHTML = html;
+      view.querySelectorAll(".nt-pic").forEach((im) => (im.onerror = () => im.classList.add("broken")));
+      loadBacklinks();
+    }
+
+    /** 依名稱找筆記: 檔名(不分大小寫)或含資料夾的路徑 */
+    function findNote(name) {
+      const n = name.toLowerCase();
+      return all.find((x) => stemOf(x.path).toLowerCase() === n) || all.find((x) => titleOf(x.path).toLowerCase() === n) || null;
+    }
+
+    view.addEventListener("click", async (e) => {
+      const a = e.target.closest(".nt-wiki");
+      if (!a) return;
+      e.preventDefault();
+      const name = a.dataset.note;
+      const found = findNote(name);
+      if (found) return openPath(found.path, { keepMode: true });
+      try {
+        const d = await send("POST", "/api/notes/new", { name });
+        await loadList();
+        await openPath(d.path);
+        setMode("edit");
+        text.focus();
+      } catch (err) {
+        toast(err.message, false);
+      }
+    });
+
+    let backSeq = 0;
+    async function loadBacklinks() {
+      const my = ++backSeq;
+      const c = cur;
+      try {
+        const d = await req(`/api/notes/backlinks?path=${encodeURIComponent(c.path)}`);
+        if (my !== backSeq || cur !== c || view.hidden || !d.items.length) return;
+        const box = h("div", "nt-backlinks");
+        box.append(h("div", "nt-backlinks-head", `連到這裡的筆記(${d.items.length})`));
+        for (const it of d.items) {
+          const b = h("button", "nt-backlink");
+          b.append(h("b", null, stemOf(it.path)), h("span", null, it.preview || ""));
+          b.onclick = () => openPath(it.path, { keepMode: true });
+          box.append(b);
+        }
+        view.append(box);
+      } catch {}
+    }
+
+    // ---- 釘選 ----
+    function paintPin() {
+      const it = cur && all.find((x) => x.path === cur.path);
+      const on = !!(it && it.pinned);
+      const b = $(".nt-pin");
+      b.classList.toggle("on", on);
+      b.title = on ? "取消釘選" : "釘選(排在最上面)";
+    }
+    $(".nt-pin").onclick = async () => {
+      if (!cur) return;
+      const it = all.find((x) => x.path === cur.path);
+      const on = !(it && it.pinned);
+      try {
+        await send("POST", "/api/notes/pin", { path: cur.path, pinned: on });
+        if (it) it.pinned = on;
+        paintPin();
+        toast(on ? "已釘選" : "已取消釘選");
+        await loadList();
+        paintPin();
+      } catch (e) {
+        toast(e.message, false);
+      }
+    };
+
+    // ---- 圖片: 貼上、拖進來、按按鈕 ----
+    const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+    async function insertImages(files) {
+      files = files.filter((f) => EXT[f.type]);
+      if (!cur || !files.length) return false;
+      if (isMd(cur.path) && mode === "view") setMode("edit");
+      const c = cur;
+      status.textContent = "上傳圖片…";
+      const links = [];
+      for (const f of files) {
+        try {
+          const r = await fetch(`/api/notes/image?ext=${EXT[f.type]}`, { method: "PUT", body: f });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+          // 中文照原樣寫(看得懂), 只把會弄壞 Markdown 的字元編碼
+          links.push(`![](${relFrom(c.path, d.path).replace(/[ ()]/g, encodeURIComponent)})`);
+        } catch (e) {
+          toast(`圖片沒有存: ${e.message}`, false);
+        }
+      }
+      status.textContent = "";
+      if (cur !== c || !links.length) return true;
+      text.focus();
+      const before = text.value.slice(0, text.selectionStart);
+      const pre = before && !before.endsWith("\n") ? "\n" : "";
+      document.execCommand("insertText", false, `${pre}${links.join("\n")}\n`);
+      return true;
+    }
+    text.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+      if (files.some((f) => EXT[f.type])) {
+        e.preventDefault();
+        insertImages(files);
+      }
+    });
+    text.addEventListener("dragover", (e) => {
+      if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault();
+    });
+    text.addEventListener("drop", (e) => {
+      const files = [...(e.dataTransfer ? e.dataTransfer.files : [])];
+      if (files.some((f) => EXT[f.type])) {
+        e.preventDefault();
+        insertImages(files);
+      }
+    });
+    const fileIn = $(".nt-file");
+    $(".nt-img").onclick = () => fileIn.click();
+    fileIn.onchange = () => {
+      const files = [...fileIn.files];
+      fileIn.value = "";
+      insertImages(files);
+    };
+
+    // ---- 打 [[ 時列出筆記 ----
+    const sug = $(".nt-suggest");
+    let sugList = [];
+    let sugIdx = 0;
+    function suggestQuery() {
+      const before = text.value.slice(0, text.selectionStart);
+      const m = before.match(/\[\[([^\]\n|#]*)$/);
+      return m ? m[1] : null;
+    }
+    function updateSuggest() {
+      const q = suggestQuery();
+      if (q == null || !cur) return hideSuggest();
+      const lq = q.toLowerCase();
+      sugList = all
+        .filter((x) => x.path !== cur.path)
+        .map((x) => stemOf(x.path))
+        .filter((n) => n.toLowerCase().includes(lq) || titleOf(n).toLowerCase().includes(lq))
+        .sort((a, b) => a.toLowerCase().indexOf(lq) - b.toLowerCase().indexOf(lq))
+        .slice(0, 8);
+      // 找不到時可以新增(連到還沒有的筆記, 預覽時點一下就建立)
+      if (q.trim() && !sugList.length) sugList.push({ create: q.trim() });
+      if (!sugList.length) return hideSuggest();
+      sugIdx = Math.min(sugIdx, sugList.length - 1);
+      sug.replaceChildren(
+        ...sugList.map((n, i) => {
+          const b = h("button", `nt-sug ${i === sugIdx ? "on" : ""}`, typeof n === "string" ? n : `新增「${n.create}」`);
+          b.onmousedown = (e) => {
+            e.preventDefault();
+            sugIdx = i;
+            acceptSuggest();
+          };
+          return b;
+        }),
+      );
+      sug.hidden = false;
+    }
+    function hideSuggest() {
+      sug.hidden = true;
+      sugIdx = 0;
+    }
+    function acceptSuggest() {
+      const q = suggestQuery();
+      const n = sugList[sugIdx];
+      if (q == null || n == null) return hideSuggest();
+      // 檔名不重複時只寫檔名(不含資料夾)
+      const t = typeof n === "string" ? titleOf(n) : null;
+      const name = typeof n !== "string" ? n.create : all.filter((x) => titleOf(x.path) === t).length === 1 ? t : n;
+      // 把打到一半的名稱換掉, 補上 ]]
+      text.setSelectionRange(text.selectionStart - q.length, text.selectionStart);
+      const after = text.value.slice(text.selectionEnd);
+      document.execCommand("insertText", false, after.startsWith("]]") ? name : `${name}]]`);
+      if (after.startsWith("]]")) text.setSelectionRange(text.selectionStart + 2, text.selectionStart + 2);
+      hideSuggest();
+    }
+    text.addEventListener("keydown", (e) => {
+      if (sug.hidden) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        sugIdx = (sugIdx + (e.key === "ArrowDown" ? 1 : -1) + sugList.length) % sugList.length;
+        updateSuggest();
+      } else if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        acceptSuggest();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        hideSuggest();
+      }
+    });
+    text.addEventListener("input", updateSuggest);
+    text.addEventListener("click", updateSuggest);
+    text.addEventListener("blur", () => setTimeout(hideSuggest, 150));
     root.querySelectorAll(".nt-mode button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
     // 預覽裡雙擊: 回到編輯
     view.addEventListener("dblclick", () => setMode("edit"));
@@ -255,7 +512,7 @@ const NotesApp = (() => {
     text.addEventListener("blur", () => flush());
     // Tab 縮排(不跳出文字框)
     text.addEventListener("keydown", (e) => {
-      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && sug.hidden) {
         e.preventDefault();
         document.execCommand("insertText", false, "  ");
       }
@@ -284,7 +541,7 @@ const NotesApp = (() => {
         const d = await send("POST", "/api/notes/rename", { from: cur.path, to: name + extOf(cur.path) });
         cur.path = d.path;
         titleIn.value = stemOf(d.path);
-        toast("已改名");
+        toast("已改名(其他筆記裡的 [[連結]] 也一起更新)");
         loadList();
       } catch (e) {
         titleIn.value = stemOf(cur.path);

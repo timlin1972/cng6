@@ -4,6 +4,9 @@
 //! - 檔案就是一般的文字檔, 用別的編輯器或檔案管理員改也可以
 //! - 儲存時比對修改時間: 別的地方改過就不覆蓋, 回報衝突
 //! - 刪除是移到資料夾裡的 `.trash/`, 不會直接刪掉
+//! - 圖片: 貼上或插入的圖片存到 `附件/`, 筆記裡寫成 `![](附件/…)`(相對於筆記的位置)
+//! - 連結: `[[筆記名稱]]` 或 `[[筆記名稱|顯示文字]]`; 改名時一起更新其他筆記裡的連結
+//! - 釘選: 釘選的筆記排在最前面, 記在資料夾裡的 `.pinned.json`
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -18,6 +21,12 @@ use crate::webui::{Card, WebMeta};
 
 const DEFAULT_DIR: &str = "notebook";
 const TRASH: &str = ".trash";
+const PIN_FILE: &str = ".pinned.json";
+/// 貼上的圖片放在這裡(筆記資料夾下)
+pub const ATTACH_DIR: &str = "附件";
+pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// 一張圖片最大多少(位元組)
+pub const MAX_IMAGE: usize = 20 * 1024 * 1024;
 const EXTS: &[&str] = &["md", "markdown", "txt"];
 /// 一個筆記最大多少(位元組)
 pub const MAX_SIZE: usize = 2 * 1024 * 1024;
@@ -36,6 +45,9 @@ pub struct NoteInfo {
     pub modified: i64,
     /// 開頭的一段文字
     pub preview: String,
+    /// 釘選(排在最前面)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,14 +110,91 @@ fn check(path: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// 圖片語法 `![說明](路徑)` 換成「[圖片]」(清單的摘要用)
+fn strip_images(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("![") {
+        let after = &rest[i + 2..];
+        let end = after
+            .find("](")
+            .filter(|&j| !after[..j].contains('\n'))
+            .and_then(|j| after[j + 2..].find(')').filter(|&k| !after[j + 2..j + 2 + k].contains('\n')).map(|k| j + 2 + k + 1));
+        match end {
+            Some(e) => {
+                out.push_str(&rest[..i]);
+                out.push_str("[圖片]");
+                rest = &after[e..];
+            }
+            None => {
+                out.push_str(&rest[..i + 2]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn preview_of(text: &str) -> String {
-    let t: String = text
+    let t: String = strip_images(text)
         .lines()
         .map(|l| l.trim().trim_start_matches('#').trim())
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
     t.chars().take(120).collect()
+}
+
+/// 連到這個筆記可以用的名稱: 檔名(不含副檔名), 與含資料夾的路徑
+fn link_names(path: &str) -> Vec<String> {
+    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s).to_string();
+    let title = title_of(path);
+    if stem == title { vec![title] } else { vec![title, stem] }
+}
+
+/// 內容裡所有 `[[名稱]]` / `[[名稱|顯示]]` / `[[名稱#標題]]` 的名稱
+fn wiki_links(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("[[") {
+        rest = &rest[i + 2..];
+        let Some(j) = rest.find("]]") else { break };
+        let inner = &rest[..j];
+        if !inner.contains('\n') {
+            let name = inner.split(['|', '#']).next().unwrap_or("").trim();
+            if !name.is_empty() {
+                out.push(name);
+            }
+        }
+        rest = &rest[j + 2..];
+    }
+    out
+}
+
+/// 把連到 olds 的 `[[…]]` 改成新名稱(保留 |顯示文字 與 #標題); 用路徑連的改成新路徑
+fn replace_links(text: &str, olds: &[String], new: &str, new_path: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("[[") {
+        out.push_str(&rest[..i + 2]);
+        rest = &rest[i + 2..];
+        let Some(j) = rest.find("]]") else { break };
+        let inner = &rest[..j];
+        let cut = inner.find(['|', '#']).unwrap_or(inner.len());
+        let name = inner[..cut].trim();
+        match olds.iter().position(|o| o.eq_ignore_ascii_case(name)) {
+            Some(k) if !inner.contains('\n') => {
+                out.push_str(if k == 0 { new } else { new_path });
+                out.push_str(&inner[cut..]);
+            }
+            _ => out.push_str(inner),
+        }
+        out.push_str("]]");
+        rest = &rest[j + 2..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 符合的地方前後一段文字(找不到時是開頭)
@@ -162,6 +251,7 @@ impl Shared {
             size: meta.len(),
             modified: mtime_ms(&p),
             preview,
+            pinned: false,
         })
     }
 
@@ -191,11 +281,129 @@ impl Shared {
         out
     }
 
-    /// 所有筆記, 最近修改的在前
+    /// 所有筆記, 釘選的在前, 再來是最近修改的
     pub fn list(&self) -> Vec<NoteInfo> {
-        let mut v: Vec<NoteInfo> = self.paths().iter().filter_map(|p| self.info(p, None)).collect();
-        v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+        let pins = self.pins();
+        let mut v: Vec<NoteInfo> = self
+            .paths()
+            .iter()
+            .filter_map(|p| self.info(p, None))
+            .map(|mut n| {
+                n.pinned = pins.contains(&n.path);
+                n
+            })
+            .collect();
+        v.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified)).then_with(|| a.path.cmp(&b.path)));
         v
+    }
+
+    // ------------------------------------------------------------ 釘選
+
+    fn pins(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir().join(PIN_FILE))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_pins(&self, pins: &[String]) -> Result<(), String> {
+        let f = self.dir().join(PIN_FILE);
+        let tmp = self.dir().join(".pinned.json.tmp");
+        std::fs::create_dir_all(self.dir()).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, serde_json::to_string_pretty(pins).unwrap_or_default()).map_err(|e| format!("無法儲存釘選: {e}"))?;
+        std::fs::rename(&tmp, &f).map_err(|e| format!("無法儲存釘選: {e}"))
+    }
+
+    /// 釘選或取消釘選
+    pub fn set_pin(&self, path: &str, on: bool) -> Result<(), String> {
+        let rel = check(path)?;
+        if !self.dir().join(rel).is_file() {
+            return Err(format!("找不到 {path}"));
+        }
+        let mut pins = self.pins();
+        pins.retain(|p| p != path);
+        if on {
+            pins.push(path.to_string());
+        }
+        self.save_pins(&pins)
+    }
+
+    // ------------------------------------------------------------ 連結
+
+    /// 連到這個筆記的其他筆記(內容有 `[[名稱]]` 或 `[[名稱|…]]`)
+    pub fn backlinks(&self, path: &str) -> Vec<NoteInfo> {
+        let targets = link_names(path);
+        self.list()
+            .into_iter()
+            .filter(|n| n.path != path && (n.size as usize) <= MAX_SIZE)
+            .filter(|n| {
+                std::fs::read_to_string(self.dir().join(&n.path))
+                    .is_ok_and(|t| wiki_links(&t).iter().any(|l| targets.iter().any(|x| x.eq_ignore_ascii_case(l))))
+            })
+            .collect()
+    }
+
+    /// 改名後, 把其他筆記裡連到舊名稱的 `[[…]]` 改成新名稱; 回傳改了幾個筆記
+    fn relink(&self, from: &str, to: &str) -> usize {
+        let olds = link_names(from);
+        let new = title_of(to);
+        // 舊名稱用了資料夾路徑(例如 [[子/筆記]])時, 新名稱也用路徑
+        let new_path = to.rsplit_once('.').map_or(to, |(s, _)| s).to_string();
+        let mut n = 0;
+        for p in self.paths() {
+            let Ok(text) = std::fs::read_to_string(self.dir().join(&p)) else { continue };
+            let out = replace_links(&text, &olds, &new, &new_path);
+            if out != text && self.write(&p, &out, None).is_ok() {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    // ------------------------------------------------------------ 圖片
+
+    /// 存一張貼上的圖片到 附件/, 回傳相對於筆記資料夾的路徑
+    pub fn save_image(&self, ext: &str, data: &[u8]) -> Result<String, String> {
+        let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !IMAGE_EXTS.contains(&ext.as_str()) {
+            return Err("只接受 PNG、JPG、GIF、WebP 圖片".into());
+        }
+        if data.is_empty() {
+            return Err("圖片是空的".into());
+        }
+        if data.len() > MAX_IMAGE {
+            return Err("圖片太大(最多 20 MB)".into());
+        }
+        let dir = self.dir().join(ATTACH_DIR);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾: {e}"))?;
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let name = (1..1000)
+            .map(|i| if i == 1 { format!("{stamp}.{ext}") } else { format!("{stamp}-{i}.{ext}") })
+            .find(|n| !dir.join(n).exists())
+            .ok_or("同名的圖片太多了")?;
+        let tmp = dir.join(format!(".{name}.tmp"));
+        std::fs::write(&tmp, data).map_err(|e| format!("無法儲存圖片: {e}"))?;
+        std::fs::rename(&tmp, dir.join(&name)).map_err(|e| format!("無法儲存圖片: {e}"))?;
+        Ok(format!("{ATTACH_DIR}/{name}"))
+    }
+
+    /// 筆記裡的圖片(只有圖片檔, 不能有 ..、隱藏檔)
+    pub fn image_path(&self, path: &str) -> Option<PathBuf> {
+        if path.is_empty() || path.len() > 400 || path.contains('\\') {
+            return None;
+        }
+        let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+        if !IMAGE_EXTS.contains(&ext.as_str()) {
+            return None;
+        }
+        let mut out = self.dir();
+        for c in Path::new(path).components() {
+            match c {
+                Component::Normal(s) if !s.to_str()?.starts_with('.') => out.push(s),
+                _ => return None,
+            }
+        }
+        out.is_file().then_some(out)
     }
 
     /// 搜尋檔名與內容(繁簡、大小寫不分; 空白分開的每個詞都要出現), 最近修改的在前
@@ -300,6 +508,12 @@ impl Shared {
             std::fs::create_dir_all(parent).map_err(|e| format!("無法建立資料夾: {e}"))?;
         }
         std::fs::rename(&src, &dst).map_err(|e| format!("無法改名: {e}"))?;
+        let mut pins = self.pins();
+        if let Some(p) = pins.iter_mut().find(|p| *p == from) {
+            *p = to.clone();
+            let _ = self.save_pins(&pins);
+        }
+        self.relink(from, &to);
         Ok(to)
     }
 
@@ -313,7 +527,13 @@ impl Shared {
         std::fs::create_dir_all(&trash).map_err(|e| format!("無法刪除: {e}"))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let name = path.replace('/', "_");
-        std::fs::rename(&src, trash.join(format!("{stamp} {name}"))).map_err(|e| format!("無法刪除: {e}"))
+        std::fs::rename(&src, trash.join(format!("{stamp} {name}"))).map_err(|e| format!("無法刪除: {e}"))?;
+        let mut pins = self.pins();
+        if pins.iter().any(|p| p == path) {
+            pins.retain(|p| p != path);
+            let _ = self.save_pins(&pins);
+        }
+        Ok(())
     }
 }
 
@@ -466,6 +686,59 @@ mod tests {
         s.delete("子/改名.md").unwrap();
         assert_eq!(s.list().len(), 1);
         assert_eq!(std::fs::read_dir(dir.join(TRASH)).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn previews_hide_images() {
+        assert_eq!(preview_of("# 標題\n![](附件/1.png)\n文字 ![a](b.jpg) 結尾"), "標題 [圖片] 文字 [圖片] 結尾");
+        assert_eq!(preview_of("![沒有結尾"), "![沒有結尾");
+    }
+
+    #[test]
+    fn links() {
+        assert_eq!(wiki_links("見 [[購物]] 和 [[旅行|去玩]]、[[a#b]] [[\n]] [[]]"), vec!["購物", "旅行", "a"]);
+        let olds = link_names("子/購物.md");
+        assert_eq!(olds, vec!["購物", "子/購物"]);
+        assert_eq!(
+            replace_links("[[購物]] [[購物|清單]] [[子/購物#x]] [[別的]] [[購物", &olds, "買菜", "子/買菜"),
+            "[[買菜]] [[買菜|清單]] [[子/買菜#x]] [[別的]] [[購物"
+        );
+    }
+
+    #[test]
+    fn pins_backlinks_relink_images() {
+        let dir = std::env::temp_dir().join(format!("cng6-notes2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Shared::new();
+        *s.0.write().unwrap() = dir.clone();
+        let a = s.create("購物", "牛奶").unwrap();
+        let b = s.create("日記", "今天買了 [[購物|東西]]").unwrap();
+        // b 比較新, 排在前面; 釘選 a 之後 a 在前
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        s.write(&b, "今天買了 [[購物|東西]]", None).unwrap();
+        assert_eq!(s.list()[0].path, b);
+        s.set_pin(&a, true).unwrap();
+        let l = s.list();
+        assert_eq!((l[0].path.as_str(), l[0].pinned, l[1].pinned), (a.as_str(), true, false));
+        assert_eq!(s.backlinks(&a).iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), vec![b.as_str()]);
+        // 改名: 釘選跟著走, 連結也更新
+        let a2 = s.rename(&a, "買菜").unwrap();
+        assert_eq!(s.read(&b).unwrap().0, "今天買了 [[買菜|東西]]");
+        assert!(s.list().iter().any(|n| n.path == a2 && n.pinned));
+        s.delete(&a2).unwrap();
+        assert!(s.pins().is_empty());
+        assert!(s.set_pin("沒有.md", true).is_err());
+        // 圖片
+        let img = s.save_image("PNG", b"\x89PNG").unwrap();
+        assert!(img.starts_with("附件/") && img.ends_with(".png"));
+        assert!(s.image_path(&img).is_some());
+        assert_ne!(s.save_image("png", b"x").unwrap(), img);
+        assert!(s.save_image("svg", b"<svg>").is_err());
+        assert!(s.image_path("../x.png").is_none());
+        assert!(s.image_path(&b).is_none());
+        // 附件不會出現在筆記清單
+        assert!(s.list().iter().all(|n| !n.path.starts_with("附件")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -38,6 +38,8 @@ use super::files_api::{self, FilesState};
 use super::mail_api;
 use super::term_api;
 use super::todo_api;
+use super::calendar_api;
+use super::drop_api;
 use super::invoice_api;
 use super::music_api;
 use super::notes_api;
@@ -128,6 +130,8 @@ pub struct Services {
     pub mail: mail::Shared,
     pub terminal: terminal::Shared,
     pub todo: todo::Shared,
+    pub calendar: crate::plugins::calendar::Shared,
+    pub drop: crate::plugins::drop::Shared,
     pub notes: notes::Shared,
     pub photos: photos::Shared,
     pub invoice: invoice::Shared,
@@ -296,12 +300,42 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/todo/clear", post(todo_api::clear))
         .route("/api/todo/{id}", put(todo_api::update).delete(todo_api::remove))
         .with_state(state.services.todo.clone());
+    let drop = Router::new()
+        .route("/api/drop", get(drop_api::list))
+        .route("/api/drop/text", post(drop_api::text))
+        .route("/api/drop/clear", post(drop_api::clear))
+        // 檔案串流寫入, 不限大小
+        .route("/api/drop/file", put(drop_api::file_upload).layer(DefaultBodyLimit::disable()))
+        .route("/api/drop/{id}", axum::routing::delete(drop_api::remove))
+        .route("/drop/file/{id}", get(drop_api::file))
+        .layer(DefaultBodyLimit::max(drop_api_text_limit()))
+        .with_state(drop_api::DropState {
+            drop: state.services.drop.clone(),
+            push: state.services.push.clone(),
+        });
+    let calendar = Router::new()
+        .route("/api/calendar", get(calendar_api::list).post(calendar_api::add))
+        .route("/api/calendar/subs", post(calendar_api::add_sub))
+        .route("/api/calendar/subs/{name}", axum::routing::delete(calendar_api::remove_sub))
+        .route("/api/calendar/refresh", post(calendar_api::refresh))
+        .route("/api/calendar/{id}", put(calendar_api::update).delete(calendar_api::remove))
+        .with_state(calendar_api::CalState {
+            cal: state.services.calendar.clone(),
+            todo: state.services.todo.clone(),
+        });
     let notes = Router::new()
         .route("/api/notes", get(notes_api::list))
         .route("/api/notes/file", get(notes_api::read).put(notes_api::write))
         .route("/api/notes/new", post(notes_api::create))
         .route("/api/notes/rename", post(notes_api::rename))
         .route("/api/notes/delete", post(notes_api::delete))
+        .route("/api/notes/pin", post(notes_api::pin))
+        .route("/api/notes/backlinks", get(notes_api::backlinks))
+        .route(
+            "/api/notes/image",
+            put(notes_api::save_image).layer(DefaultBodyLimit::max(crate::plugins::notes::MAX_IMAGE + 1024)),
+        )
+        .route("/notes/image", get(notes_api::image))
         .with_state(state.services.notes.clone());
     let photos = Router::new()
         .route("/api/photos", get(photos_api::list))
@@ -310,6 +344,10 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/photos/delete", post(photos_api::delete))
         .route("/api/photos/video", get(photos_api::video_state))
         .route("/photos/video", get(photos_api::video))
+        .route("/api/photos/albums", get(photos_api::albums).post(photos_api::album_op))
+        .route("/photos/leaflet/{name}", get(photos_api::leaflet))
+        // 上傳串流寫入檔案, 不限大小(影片可能很大)
+        .route("/api/photos/upload", put(photos_api::upload).layer(DefaultBodyLimit::disable()))
         .with_state(state.services.photos.clone());
     let search = Router::new()
         .route("/api/search", get(search_api::all))
@@ -342,6 +380,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
     let music = Router::new()
         .route("/api/music", get(music_api::info))
         .route("/api/music/played", post(music_api::played))
+        .route("/api/music/lyrics/fetch", post(music_api::fetch_lyrics))
         .route("/music/file/{name}", get(music_api::file))
         .route("/music/cover/{name}", get(music_api::cover))
         .route("/music/lyrics/{name}", get(music_api::lyrics))
@@ -367,6 +406,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(mail)
         .merge(term)
         .merge(todo)
+        .merge(calendar)
+        .merge(drop)
         .merge(notes)
         .merge(photos)
         .merge(search)
@@ -539,6 +580,19 @@ async fn manifest(State(st): State<AppState>) -> Response {
         "display": "standalone",
         "background_color": "#000000",
         "theme_color": "#3b5bdb",
+        // Android: 在其他 App 按「分享」可以選這個網站(service worker 接手):
+        // 文字、網址、任何檔案傳到「互傳」; 只有照片影片時也可以選存到相簿
+        "share_target": {
+            "action": "/share-target",
+            "method": "POST",
+            "enctype": "multipart/form-data",
+            "params": {
+                "title": "title",
+                "text": "text",
+                "url": "url",
+                "files": [{ "name": "files", "accept": ["*/*"] }],
+            },
+        },
         "icons": [
             icon("/icons/icon-192.png", "192x192", "any"),
             icon("/icons/icon-512.png", "512x512", "any"),
@@ -728,4 +782,9 @@ pub fn local_ips() -> Vec<IpAddr> {
     ips.sort();
     ips.dedup();
     ips
+}
+
+/// 互傳的文字請求上限(文字本身最多 200 KB, JSON 跳脫後可能變大)
+fn drop_api_text_limit() -> usize {
+    crate::plugins::drop::MAX_TEXT * 8
 }

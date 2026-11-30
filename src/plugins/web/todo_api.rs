@@ -1,8 +1,9 @@
 //! 待辦清單的網頁 API。
 //!
 //! - GET    /api/todo           {items}(排序好的)
-//! - POST   /api/todo           {title, priority, due?, notes?} → item
-//! - PUT    /api/todo/{id}      {title?, priority?, done?, due?, notes?} → item
+//! - POST   /api/todo           {title, priority, due?, notes?, repeat?} → item
+//! - PUT    /api/todo/{id}      {title?, priority?, done?, due?, notes?, repeat?} → item
+//!   (repeat: 重複規則, 空字串是不重複; 重複的待辦 done: true 時是移到下一次)
 //! - DELETE /api/todo/{id}
 //! - POST   /api/todo/clear     清掉已完成的
 
@@ -31,6 +32,8 @@ pub struct NewItem {
     due: Option<String>,
     #[serde(default)]
     notes: String,
+    #[serde(default)]
+    repeat: Option<String>,
 }
 
 fn mid() -> u8 {
@@ -38,7 +41,7 @@ fn mid() -> u8 {
 }
 
 pub async fn add(State(t): State<Shared>, Json(n): Json<NewItem>) -> Response {
-    match t.add(&n.title, n.priority, n.due, &n.notes) {
+    match t.add_repeat(&n.title, n.priority, n.due, &n.notes, n.repeat.as_deref().filter(|r| !r.is_empty())) {
         Ok(i) => Json(i).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }

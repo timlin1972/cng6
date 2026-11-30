@@ -5,6 +5,8 @@
 //! - 封面: `<名稱>.jpg|jpeg|png|webp`(沒有時用檔案內嵌的封面)
 //! - 歌詞: `<名稱>.<語言>.srt|lrc|vtt` 或 `<名稱>.srt|lrc|vtt`
 //! - 播放清單: `<清單名稱>.m3u8`, 一行一個檔名
+//! - 子資料夾(最多 MAX_DEPTH 層)裡的歌也算, 用相對路徑當識別(例如 `一把青/歌.mp3`);
+//!   封面、歌詞在同一個資料夾裡配對
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,8 @@ pub const AUDIO_EXT: &[&str] = &[
 const COVER_EXT: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const LYRICS_EXT: &[&str] = &["lrc", "srt", "vtt"];
 pub const PLAYLIST_EXT: &str = "m3u8";
+/// 往下找幾層子資料夾
+const MAX_DEPTH: usize = 4;
 
 fn ext_of(name: &str) -> Option<String> {
     Path::new(name)
@@ -39,6 +43,16 @@ pub fn is_safe_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
         && !name.chars().any(char::is_control)
+}
+
+/// 相對路徑是否安全: 每一段都是安全的檔名(沒有 ..、不是隱藏檔、不是絕對路徑)
+pub fn is_safe_path(path: &str) -> bool {
+    path.len() <= 1000 && !path.contains('\\') && path.split('/').all(is_safe_name)
+}
+
+/// 相對路徑分成 (資料夾, 檔名); 在最上層時資料夾是 ""
+pub fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
 }
 
 fn stem(name: &str) -> &str {
@@ -115,10 +129,20 @@ fn read_meta(path: &Path, mtime: SystemTime, size: u64) -> Meta {
 }
 
 impl Cache {
-    /// 掃描資料夾, 回傳依檔名排序的曲目
+    /// 掃描資料夾(含子資料夾), 回傳依路徑排序的曲目
     pub fn scan(&self, dir: &Path) -> Vec<Track> {
+        let mut tracks = Vec::new();
+        self.scan_dir(dir, "", 0, &mut tracks);
+        // 刪掉的檔案不必留在快取
+        self.0.lock().unwrap().retain(|p, _| p.exists());
+        tracks.sort_by_key(|t| t.file.to_lowercase());
+        tracks
+    }
+
+    /// 掃描一個資料夾; prefix 是它相對於音樂資料夾的路徑("" 或 "a/b/")
+    fn scan_dir(&self, dir: &Path, prefix: &str, depth: usize, out: &mut Vec<Track>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
+            return;
         };
         let mut audio = Vec::new();
         let mut others: Vec<String> = Vec::new();
@@ -130,6 +154,12 @@ impl Cache {
                 continue;
             }
             let Ok(md) = e.metadata() else { continue };
+            if md.is_dir() {
+                if depth < MAX_DEPTH {
+                    self.scan_dir(&e.path(), &format!("{prefix}{name}/"), depth + 1, out);
+                }
+                continue;
+            }
             if !md.is_file() {
                 continue;
             }
@@ -155,14 +185,14 @@ impl Cache {
                     _ => (base, String::new()),
                 };
                 lyrics.entry(key).or_default().push(Lyrics {
-                    file: name.clone(),
+                    file: format!("{prefix}{name}"),
                     lang,
                 });
             }
         }
 
         let mut cache = self.0.lock().unwrap();
-        let mut tracks: Vec<Track> = audio
+        let tracks = audio
             .into_iter()
             .map(|(name, md)| {
                 let path = dir.join(&name);
@@ -178,7 +208,7 @@ impl Cache {
                 let base = stem(&name);
                 let cover = covers
                     .get(base)
-                    .map(|c| c.to_string())
+                    .map(|c| format!("{prefix}{c}"))
                     .or_else(|| meta.embedded_cover.then(|| "embedded".to_string()));
                 let mut ly = lyrics.get(base).cloned().unwrap_or_default();
                 ly.sort_by(|a, b| a.lang.cmp(&b.lang));
@@ -194,14 +224,10 @@ impl Cache {
                     size: meta.size,
                     cover,
                     lyrics: ly,
-                    file: name,
+                    file: format!("{prefix}{name}"),
                 }
-            })
-            .collect();
-        // 刪掉的檔案不必留在快取
-        cache.retain(|p, _| p.exists());
-        tracks.sort_by_key(|t| t.file.to_lowercase());
-        tracks
+            });
+        out.extend(tracks);
     }
 }
 
@@ -265,10 +291,13 @@ pub fn embedded_cover(path: &Path) -> Option<(Vec<u8>, String)> {
     Some((pic.data().to_vec(), mime))
 }
 
-/// 刪除一首歌與它的封面、歌詞檔, 回傳刪除的檔案
-pub fn delete_track(dir: &Path, file: &str) -> std::io::Result<Vec<String>> {
-    std::fs::remove_file(dir.join(file))?;
+/// 刪除一首歌與它的封面、歌詞檔(file 是相對路徑), 回傳刪除的檔案
+pub fn delete_track(root: &Path, file: &str) -> std::io::Result<Vec<String>> {
+    std::fs::remove_file(root.join(file))?;
     let mut removed = vec![file.to_string()];
+    let (sub, file) = split_path(file);
+    let dir = &root.join(sub);
+    let prefix = if sub.is_empty() { String::new() } else { format!("{sub}/") };
     let base = stem(file);
     if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -287,16 +316,19 @@ pub fn delete_track(dir: &Path, file: &str) -> std::io::Result<Vec<String>> {
                 .iter()
                 .any(|a| dir.join(format!("{base}.{a}")).exists());
             if is_side && !shared && std::fs::remove_file(e.path()).is_ok() {
-                removed.push(name);
+                removed.push(format!("{prefix}{name}"));
             }
         }
     }
     Ok(removed)
 }
 
-/// 歌曲改檔名(副檔名不變, 只給名稱時自動加上), 封面與歌詞一起改名, 播放清單裡的也換掉。
-/// 回傳新的檔名
-pub fn rename_track(dir: &Path, file: &str, new_name: &str) -> Result<String, String> {
+/// 歌曲改檔名(副檔名不變, 只給名稱時自動加上; 留在同一個資料夾), 封面與歌詞一起改名,
+/// 播放清單裡的也換掉。file 是相對路徑, 回傳新的相對路徑
+pub fn rename_track(root: &Path, rel: &str, new_name: &str) -> Result<String, String> {
+    let (sub, file) = split_path(rel);
+    let dir = &root.join(sub);
+    let prefix = if sub.is_empty() { String::new() } else { format!("{sub}/") };
     let new_name = new_name.trim();
     let ext = ext_of(file).unwrap_or_default();
     let new_file = if ext_of(new_name).is_some_and(|e| e == ext) {
@@ -308,7 +340,7 @@ pub fn rename_track(dir: &Path, file: &str, new_name: &str) -> Result<String, St
         return Err("檔名不能是空的, 也不能有 / \\ 或以 . 開頭".into());
     }
     if new_file == file {
-        return Ok(new_file);
+        return Ok(format!("{prefix}{new_file}"));
     }
     // 只差大小寫時(在不分大小寫的檔案系統上)也算同一個檔案
     if dir.join(&new_file).exists() && !new_file.eq_ignore_ascii_case(file) {
@@ -350,13 +382,14 @@ pub fn rename_track(dir: &Path, file: &str, new_name: &str) -> Result<String, St
     for (from, to) in sides {
         let _ = std::fs::rename(dir.join(from), dir.join(to));
     }
-    for (name, files) in playlists(dir) {
-        if files.iter().any(|f| f == file) {
-            let v: Vec<String> = files.into_iter().map(|f| if f == file { new_file.clone() } else { f }).collect();
-            let _ = write_playlist(dir, &name, &v);
+    let new_rel = format!("{prefix}{new_file}");
+    for (name, files) in playlists(root) {
+        if files.iter().any(|f| f == rel) {
+            let v: Vec<String> = files.into_iter().map(|f| if f == rel { new_rel.clone() } else { f }).collect();
+            let _ = write_playlist(root, &name, &v);
         }
     }
-    Ok(new_file)
+    Ok(new_rel)
 }
 
 // ---------------------------------------------------------------- 播放清單
@@ -391,8 +424,8 @@ fn read_playlist(path: &Path) -> Vec<String> {
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        // 只接受同一個資料夾裡的檔案
-        .filter(|l| is_safe_name(l))
+        // 只接受音樂資料夾裡的檔案(可以在子資料夾)
+        .filter(|l| is_safe_path(l))
         .map(str::to_string)
         .collect()
 }
@@ -470,6 +503,27 @@ mod tests {
         // 不是真的音樂檔: 寫標籤要回報錯誤, 不能 panic
         assert!(set_tag(&dir.join("B.flac"), "artist", "X").is_err());
         assert_eq!(playlists(&dir)["最愛"], ["B.flac"]);
+
+        // 子資料夾: 路徑當識別, 封面歌詞在同一個資料夾配對; 隱藏資料夾不算
+        std::fs::create_dir_all(dir.join("一把青/內")).unwrap();
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+        for f in ["一把青/D.mp3", "一把青/D.jpg", "一把青/D.lrc", "一把青/內/E.mp3", ".hidden/F.mp3", "D.jpg"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let tracks = Cache::default().scan(&dir);
+        let files: Vec<_> = tracks.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["B.flac", "C.flac", "一把青/D.mp3", "一把青/內/E.mp3"]);
+        let d = &tracks[2];
+        assert_eq!((d.title.as_str(), d.cover.as_deref(), d.lyrics[0].file.as_str()), ("D", Some("一把青/D.jpg"), "一把青/D.lrc"));
+        write_playlist(&dir, "最愛", &["B.flac".into(), "一把青/D.mp3".into()]).unwrap();
+        assert_eq!(playlists(&dir)["最愛"], ["B.flac", "一把青/D.mp3"]);
+        assert_eq!(rename_track(&dir, "一把青/D.mp3", "新D").unwrap(), "一把青/新D.mp3");
+        assert!(dir.join("一把青/新D.lrc").exists() && dir.join("D.jpg").exists());
+        assert_eq!(playlists(&dir)["最愛"], ["B.flac", "一把青/新D.mp3"]);
+        let removed = delete_track(&dir, "一把青/新D.mp3").unwrap();
+        assert_eq!(removed.len(), 3, "{removed:?}");
+        assert!(dir.join("D.jpg").exists());
+        assert!(is_safe_path("a/b.mp3") && !is_safe_path("../a.mp3") && !is_safe_path("a/.h/b.mp3") && !is_safe_path("/a.mp3"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1410,3 +1410,72 @@
   font-size: 13px;
   color: var(--mu-text-2);
 }
+
+/* ---- 歌手、專輯 ---- */
+.mu-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mu-accent, #fa2d48);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mu-back:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.mu-back svg {
+  width: 18px;
+  height: 18px;
+}
+
+.mu-group.artist .mu-cover {
+  border-radius: 50%;
+}
+
+/* ---- 從網路找歌詞 ---- */
+.mu-lyrics-find {
+  display: block;
+  margin: 14px auto 0;
+}
+
+.mu-lyrics-note {
+  max-width: 280px;
+  margin: 10px auto 0;
+  opacity: 0.6;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---- 資料夾 ---- */
+.mu-folder-ic {
+  display: grid;
+  place-items: center;
+  color: #4a9eff;
+}
+
+.mu-folder-ic svg {
+  width: 60%;
+  height: 60%;
+}
+
+.mu-tag-folder {
+  max-width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mu-mobile .mu-mtabs button {
+  min-width: 0;
+  padding-left: 2px;
+  padding-right: 2px;
+}

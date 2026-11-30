@@ -7,19 +7,21 @@ use chrono::TimeZone;
 use serde_json::{Value, json};
 
 use crate::plugins::mail::imap::{Job, Out};
-use crate::plugins::{books, cluster, invoice, mail, music, notes, todo, weather};
+use crate::plugins::{books, calendar, cluster, invoice, mail, music, notes, photos, todo, weather};
 
 /// 工具需要的其他 plugin
 #[derive(Clone)]
 pub struct Deps {
     pub mail: mail::Shared,
     pub todo: todo::Shared,
+    pub calendar: calendar::Shared,
     pub invoice: invoice::Shared,
     pub weather: weather::Shared,
     pub cluster: cluster::Shared,
     pub music: music::Shared,
     pub notes: notes::Shared,
     pub books: books::Shared,
+    pub photos: photos::Shared,
 }
 
 /// 給 Gemini 的工具說明
@@ -56,20 +58,87 @@ pub fn declarations() -> Value {
                 "title": { "type": "string" },
                 "priority": { "type": "integer", "description": "1 高, 2 中(預設), 3 低" },
                 "due": { "type": "string", "description": "到期日 YYYY-MM-DD, 有時間用 YYYY-MM-DD HH:MM(選填; 到時推播提醒, 只有日期是當天早上 9 點)" },
-                "notes": { "type": "string", "description": "備註(選填)" }
+                "notes": { "type": "string", "description": "備註(選填)" },
+                "repeat": { "type": "string", "description": "重複(選填): 每天、平日、每週一(可以好幾天, 例如 每週一三五)、每月5號、每月底、每年3/5。重複的待辦完成時會移到下一次" }
             }, "required": ["title"] }
         },
         {
             "name": "update_todo",
-            "description": "修改待辦: 標成完成/未完成、改內容、優先順序、到期日(空字串清掉)、備註。id 從 list_todos 取得。",
+            "description": "修改待辦: 標成完成/未完成、改內容、優先順序、到期日(空字串清掉)、備註、重複(空字串取消)。重複的待辦標成完成時是移到下一次的到期日。id 從 list_todos 取得。",
             "parameters": { "type": "object", "properties": {
                 "id": { "type": "string" },
                 "done": { "type": "boolean" },
                 "title": { "type": "string" },
                 "priority": { "type": "integer" },
                 "due": { "type": "string" },
-                "notes": { "type": "string" }
+                "notes": { "type": "string" },
+                "repeat": { "type": "string" }
             }, "required": ["id"] }
+        },
+        {
+            "name": "list_events",
+            "description": "查行事曆: 一段日期之間的行程(自己的行程、訂閱的行事曆、國定假日)與有到期日的待辦。",
+            "parameters": { "type": "object", "properties": {
+                "from": { "type": "string", "description": "開始日期 YYYY-MM-DD(預設今天)" },
+                "to": { "type": "string", "description": "結束日期 YYYY-MM-DD(含; 預設開始後 7 天)" }
+            } }
+        },
+        {
+            "name": "add_event",
+            "description": "在行事曆新增行程(整個 cluster 共用)。整天的 start 用 YYYY-MM-DD, 有時間的用 YYYY-MM-DD HH:MM; end 寫法要和 start 一樣。",
+            "parameters": { "type": "object", "properties": {
+                "title": { "type": "string" },
+                "start": { "type": "string" },
+                "end": { "type": "string", "description": "結束(選填); 整天的是最後一天" },
+                "location": { "type": "string" },
+                "notes": { "type": "string" },
+                "remind": { "type": "integer", "description": "開始前幾分鐘推播提醒(選填, 0 是準時; 整天的從當天早上 9 點算)" },
+                "repeat": { "type": "string", "description": "重複(選填): 每天、平日、每週一、每月5號、每年3/5" }
+            }, "required": ["title", "start"] }
+        },
+        {
+            "name": "delete_event",
+            "description": "刪除自己的行程(id 從 list_events 取得, 只有 source 是 local 的可以刪)。刪除前要先和使用者確認。",
+            "parameters": { "type": "object", "properties": {
+                "id": { "type": "string" }
+            }, "required": ["id"] }
+        },
+        {
+            "name": "search_photos",
+            "description": "用文字找使用者相簿裡的照片(AI 事先看過每張照片寫的描述與關鍵字, 加上拍攝地點與檔名; 繁簡不分)。例如「海邊」「生日蛋糕 蠟燭」「貓」。可以限定拍攝日期。回答時把結果的 md 原樣放進回答(會顯示成縮圖, 點了可以開照片), 再簡短說明。",
+            "parameters": { "type": "object", "properties": {
+                "query": { "type": "string", "description": "關鍵字, 空白分開的每個詞都要符合; 空字串表示只用日期找" },
+                "from": { "type": "string", "description": "拍攝日期起 YYYY-MM-DD(選填)" },
+                "to": { "type": "string", "description": "拍攝日期到 YYYY-MM-DD(選填, 含)" },
+                "max": { "type": "integer", "description": "最多幾張(預設 12, 最多 40)" }
+            } }
+        },
+        {
+            "name": "photo_index_status",
+            "description": "相簿有多少張照片已經有 AI 描述(search_photos 只找得到有描述的), 與描述工作的進度。"
+        },
+        {
+            "name": "start_photo_index",
+            "description": "開始在背景讓 AI 看還沒描述的照片並寫描述(會把照片縮圖送給 Gemini)。之後新照片也會自動描述。"
+        },
+        {
+            "name": "list_scheduled_tasks",
+            "description": "列出 AI 定時任務(每天固定時間讓 AI 執行的指示)。"
+        },
+        {
+            "name": "add_scheduled_task",
+            "description": "新增 AI 定時任務: 每天(或每週幾)固定時間讓 AI 執行一段指示, 結果放在一個對話裡並推播給使用者。例如「每天早上 8 點整理今天的待辦、行程、天氣和未讀郵件」。新增前先跟使用者確認名稱、時間與內容。",
+            "parameters": { "type": "object", "properties": {
+                "name": { "type": "string", "description": "簡短的名稱, 例如「早安摘要」" },
+                "prompt": { "type": "string", "description": "到時候要 AI 做的事(寫清楚要查哪些資料、怎麼整理)" },
+                "time": { "type": "string", "description": "HH:MM, 24 小時制" },
+                "days": { "type": "string", "description": "每天、平日、週末, 或星期幾例如「一三五」(預設每天)" }
+            }, "required": ["name", "prompt", "time"] }
+        },
+        {
+            "name": "delete_scheduled_task",
+            "description": "刪除 AI 定時任務(id 從 list_scheduled_tasks 取得)。刪除前先跟使用者確認。",
+            "parameters": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
         },
         {
             "name": "invoice_status",
@@ -150,6 +219,15 @@ pub fn label(name: &str) -> &'static str {
         "list_todos" => "查看待辦",
         "add_todo" => "新增待辦",
         "update_todo" => "修改待辦",
+        "list_events" => "查看行事曆",
+        "search_photos" => "找照片",
+        "photo_index_status" => "查看照片描述",
+        "start_photo_index" => "開始描述照片",
+        "list_scheduled_tasks" => "查看定時任務",
+        "add_scheduled_task" => "新增定時任務",
+        "delete_scheduled_task" => "刪除定時任務",
+        "add_event" => "新增行程",
+        "delete_event" => "刪除行程",
         "invoice_status" => "查看發票",
         "cluster_status" => "查看機器狀態",
         "weather" => "查看天氣",
@@ -184,6 +262,10 @@ pub async fn run(deps: &Deps, name: &str, args: &Value) -> Value {
         "list_todos" => Ok(list_todos(deps, args)),
         "add_todo" => add_todo(deps, args),
         "update_todo" => update_todo(deps, args),
+        "list_events" => list_events(deps, args),
+        "search_photos" => search_photos(deps, args),
+        "add_event" => add_event(deps, args),
+        "delete_event" => deps.calendar.remove(s(args, "id")).map(|e| json!({ "deleted": e.title })),
         "invoice_status" => Ok(invoice_status(deps)),
         "cluster_status" => Ok(cluster_status(deps)),
         "weather" => Ok(weather(deps)),
@@ -307,6 +389,7 @@ fn todo_json(i: &todo::Item) -> Value {
     json!({
         "id": i.id, "title": i.title, "priority": todo::priority_name(i.priority), "done": i.done,
         "due": i.due, "notes": i.notes, "by": i.by,
+        "repeat": i.repeat.as_deref().map(todo::repeat::label),
     })
 }
 
@@ -319,7 +402,8 @@ fn list_todos(deps: &Deps, args: &Value) -> Value {
 fn add_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
     let pri = args["priority"].as_u64().unwrap_or(2).clamp(1, 3) as u8;
     let due = Some(s(args, "due").to_string()).filter(|d| !d.is_empty());
-    let it = deps.todo.add(s(args, "title"), pri, due, s(args, "notes"))?;
+    let repeat = Some(s(args, "repeat")).filter(|r| !r.is_empty());
+    let it = deps.todo.add_repeat(s(args, "title"), pri, due, s(args, "notes"), repeat)?;
     Ok(json!({ "added": todo_json(&it) }))
 }
 
@@ -331,9 +415,84 @@ fn update_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
         done: args["done"].as_bool(),
         notes: get("notes"),
         due: get("due"),
+        repeat: get("repeat"),
     };
     let it = deps.todo.update(s(args, "id"), patch)?;
     Ok(json!({ "updated": todo_json(&it) }))
+}
+
+fn list_events(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let date = |k: &str| (!s(args, k).is_empty()).then(|| chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD")));
+    let from = date("from").transpose()?.unwrap_or_else(|| chrono::Local::now().date_naive());
+    let to = date("to").transpose()?.unwrap_or(from + chrono::Duration::days(7));
+    if to < from || (to - from).num_days() > 366 {
+        return Err("日期範圍不對(最多一年)".into());
+    }
+    let events: Vec<Value> = deps
+        .calendar
+        .occurrences(from, to)
+        .iter()
+        .map(|o| {
+            json!({
+                "id": o.id, "source": o.source, "title": o.title, "when": calendar::when_text(o),
+                "start": o.start, "end": o.end, "all_day": o.all_day, "location": o.location,
+                "notes": o.notes.chars().take(300).collect::<String>(), "holiday": o.holiday,
+                "repeat": o.repeat.as_deref().map(todo::repeat::label),
+            })
+        })
+        .collect();
+    let (f, t) = (from.to_string(), to.to_string());
+    let todos: Vec<Value> = deps
+        .todo
+        .list()
+        .iter()
+        .filter(|i| !i.done && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str())))
+        .map(todo_json)
+        .collect();
+    Ok(json!({ "from": f, "to": t, "events": events, "todos_due": todos }))
+}
+
+fn search_photos(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let date = |k: &str| (!s(args, k).is_empty()).then(|| chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD")));
+    let from = date("from").transpose()?;
+    let to = date("to").transpose()?;
+    let max = args["max"].as_u64().unwrap_or(12).clamp(1, 40) as usize;
+    let all = deps.photos.ai_search(s(args, "query"), from, to);
+    let total = deps.photos.list().len();
+    let described = total - deps.photos.ai_missing().len();
+    let enc = |p: &str| p.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    let items: Vec<Value> = all
+        .iter()
+        .take(max)
+        .map(|p| {
+            let alt = p.caption.clone().unwrap_or_else(|| p.path.clone()).replace(['[', ']'], "");
+            json!({
+                "path": p.path,
+                "taken": local_time(p.taken),
+                "place": p.place,
+                "caption": p.caption,
+                "tags": p.tags,
+                "video": p.video,
+                "md": format!("![{alt}](/photos/thumb?path={}&size=s&v={})", enc(&p.path), p.mtime),
+            })
+        })
+        .collect();
+    Ok(json!({ "found": all.len(), "shown": items.len(), "items": items, "photos": total, "described": described,
+        "note": if described < total { format!("還有 {} 張照片沒有 AI 描述, 找不到它們(可以用 start_photo_index 開始描述)", total - described) } else { String::new() } }))
+}
+
+fn add_event(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let opt = |k: &str| Some(s(args, k).to_string()).filter(|v| !v.is_empty());
+    let ev = deps.calendar.add(calendar::Input {
+        title: opt("title"),
+        start: opt("start"),
+        end: opt("end"),
+        location: opt("location"),
+        notes: opt("notes"),
+        remind: args["remind"].as_i64(),
+        repeat: opt("repeat"),
+    })?;
+    Ok(json!({ "added": ev }))
 }
 
 fn invoice_status(deps: &Deps) -> Value {

@@ -1,0 +1,591 @@
+// cng6 行事曆(PC 視窗與手機共用; 整個 cluster 共用一份)
+//
+// - 月曆: 每天顯示行程(電腦是標題, 手機是小圓點), 點一天在旁邊(手機在下面)列出那天的行程
+// - 自己的行程: 整天或有時間、地點、備註、重複(和待辦一樣的規則)、提醒(到時推播)
+// - 有到期日的待辦也顯示(橘色), 點了打開待辦
+// - 訂閱: Google 日曆等的 .ics 網址(唯讀, 每 30 分鐘更新), 一鍵加入台灣國定假日(紅字)
+"use strict";
+
+const CalendarApp = (() => {
+  function h(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  const pad = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseYmd = (s) => {
+    const [y, m, d] = s.slice(0, 10).split("-").map(Number);
+    return new Date(y, m - 1, d);
+  };
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const WD = ["日", "一", "二", "三", "四", "五", "六"];
+  const SUB_COLORS = ["#30b158", "#8e44ad", "#14a3b8", "#c27c0e", "#5856d6", "#a2845e"];
+  const REMINDS = [
+    [-1, "不提醒"],
+    [0, "準時"],
+    [5, "5 分鐘前"],
+    [10, "10 分鐘前"],
+    [15, "15 分鐘前"],
+    [30, "30 分鐘前"],
+    [60, "1 小時前"],
+    [120, "2 小時前"],
+    [1440, "1 天前"],
+  ];
+
+  // 重複規則(和待辦一樣)
+  const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+  function repeatLabel(rule) {
+    if (!rule) return "";
+    const [kind, v = ""] = rule.split(":");
+    if (kind === "daily") return "每天";
+    if (kind === "weekdays") return "平日";
+    if (kind === "weekly") return `每週${v.split(",").map((d) => WEEK[+d - 1] || "").join("")}`;
+    if (kind === "monthly") return v === "31" ? "每月最後一天" : `每月 ${v} 號`;
+    if (kind === "yearly") {
+      const [m, d] = v.split("-").map(Number);
+      return `每年 ${m}/${d}`;
+    }
+    return rule;
+  }
+  function repeatOptions(date) {
+    const d = date ? parseYmd(date) : new Date();
+    const dow = ((d.getDay() + 6) % 7) + 1;
+    return ["", "daily", "weekdays", `weekly:${dow}`, `monthly:${d.getDate()}`, `yearly:${pad(d.getMonth() + 1)}-${pad(d.getDate())}`];
+  }
+
+  function mount(el, { device = "pc" } = {}) {
+    const mobile = device === "mobile";
+    const root = h("div", `ev-root ${mobile ? "ev-mobile" : "ev-pc"}`);
+    root.innerHTML = `
+      <header class="ev-head">
+        <div class="ev-navs">
+          <button class="ev-ib ev-prev" aria-label="上個月">‹</button>
+          <button class="ev-ib ev-next" aria-label="下個月">›</button>
+          <button class="ev-btn ghost ev-today">今天</button>
+        </div>
+        <h2 class="ev-title"></h2>
+        <div class="ev-acts">
+          <button class="ev-btn ghost ev-subs">訂閱</button>
+          <button class="ev-btn ev-add">＋ 新增</button>
+        </div>
+      </header>
+      <div class="ev-body">
+        <div class="ev-month">
+          <div class="ev-wd">${WD.map((w, i) => `<span class="${i === 0 || i === 6 ? "we" : ""}">${w}</span>`).join("")}</div>
+          <div class="ev-grid"></div>
+        </div>
+        <aside class="ev-day">
+          <div class="ev-day-head"><b class="ev-day-title"></b><button class="ev-btn ghost small ev-day-add">＋ 新增</button></div>
+          <div class="ev-day-list"></div>
+        </aside>
+      </div>
+      <div class="ev-modal" hidden><div class="ev-dialog" role="dialog" aria-modal="true"></div></div>
+      <div class="ev-toast" role="status"></div>`;
+    el.replaceChildren(root);
+    const $ = (s) => root.querySelector(s);
+    const grid = $(".ev-grid");
+    const modal = $(".ev-modal");
+    const dlg = $(".ev-dialog");
+
+    const today = () => ymd(new Date());
+    let month = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    let selected = today();
+    let data = { items: [], todos: [], subs: [] };
+    let byDay = new Map();
+    let closed = false;
+    let seq = 0;
+
+    let toastTimer = null;
+    function toast(msg, ok = true) {
+      const t = $(".ev-toast");
+      t.textContent = msg;
+      t.dataset.ok = ok;
+      t.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+    }
+
+    async function req(url, opts) {
+      const r = await fetch(url, { cache: "no-store", ...opts });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      return d;
+    }
+    const send = (method, url, body) => req(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+    // ---- 資料 ----
+    const firstCell = () => addDays(month, -month.getDay());
+    const subColor = (name) => {
+      const i = data.subs.findIndex((s) => s.name === name);
+      return SUB_COLORS[(i < 0 ? 0 : i) % SUB_COLORS.length];
+    };
+    function colorOf(e) {
+      if (e.kind === "todo") return "var(--ev-todo)";
+      if (e.holiday) return "var(--ev-holiday)";
+      if (e.source === "local") return "var(--ev-accent)";
+      return subColor(e.source);
+    }
+
+    async function load() {
+      const my = ++seq;
+      const from = firstCell();
+      const to = addDays(from, 41);
+      try {
+        const d = await req(`/api/calendar?from=${ymd(from)}&to=${ymd(to)}`);
+        if (closed || my !== seq) return;
+        data = d;
+        index(from, to);
+        render();
+      } catch (e) {
+        if (my === seq) toast(`讀取失敗: ${e.message}`, false);
+      }
+    }
+
+    /** 每天有哪些(跨天的行程每一天都放) */
+    function index(from, to) {
+      byDay = new Map();
+      const add = (day, e) => {
+        if (!byDay.has(day)) byDay.set(day, []);
+        byDay.get(day).push(e);
+      };
+      for (const o of data.items) {
+        const s = parseYmd(o.start);
+        const e = o.end ? parseYmd(o.end) : s;
+        for (let d = s < from ? from : s; d <= e && d <= to; d = addDays(d, 1)) add(ymd(d), { ...o, kind: "event", first: ymd(d) === o.start.slice(0, 10) });
+      }
+      for (const t of data.todos) add(t.due.slice(0, 10), { kind: "todo", id: t.id, title: t.title, start: t.due, all_day: t.due.length <= 10, source: "todo" });
+    }
+
+    // ---- 月曆 ----
+    function render() {
+      $(".ev-title").textContent = `${month.getFullYear()} 年 ${month.getMonth() + 1} 月`;
+      grid.replaceChildren();
+      const start = firstCell();
+      const t = today();
+      for (let i = 0; i < 42; i++) {
+        const d = addDays(start, i);
+        const key = ymd(d);
+        const list = byDay.get(key) || [];
+        const holiday = list.some((e) => e.holiday);
+        const c = h("button", "ev-cell");
+        c.classList.toggle("other", d.getMonth() !== month.getMonth());
+        c.classList.toggle("today", key === t);
+        c.classList.toggle("sel", key === selected);
+        c.classList.toggle("we", d.getDay() === 0 || d.getDay() === 6);
+        c.classList.toggle("holiday", holiday);
+        c.append(h("span", "ev-num", String(d.getDate())));
+        if (mobile) {
+          const dots = h("span", "ev-dots");
+          for (const e of list.slice(0, 4)) {
+            const dot = h("i");
+            dot.style.background = colorOf(e);
+            dots.append(dot);
+          }
+          c.append(dots);
+        } else {
+          const max = 3;
+          for (const e of list.slice(0, list.length > max ? max - 1 : max)) {
+            const chip = h("span", `ev-chip ${e.all_day ? "allday" : ""} ${e.kind === "todo" ? "todo" : ""}`);
+            chip.style.setProperty("--c", colorOf(e));
+            const time = !e.all_day && e.first !== false ? `${e.start.slice(11, 16)} ` : "";
+            chip.textContent = `${time}${e.title}`;
+            chip.title = `${time}${e.title}`;
+            c.append(chip);
+          }
+          if (list.length > max) c.append(h("span", "ev-more", `還有 ${list.length - (max - 1)} 項`));
+        }
+        c.onclick = () => {
+          selected = key;
+          if (d.getMonth() !== month.getMonth()) {
+            month = new Date(d.getFullYear(), d.getMonth(), 1);
+            load();
+          } else render();
+        };
+        c.ondblclick = () => !mobile && editEvent(null, key);
+        grid.append(c);
+      }
+      renderDay();
+    }
+
+    function renderDay() {
+      const d = parseYmd(selected);
+      const list = byDay.get(selected) || [];
+      const isToday = selected === today();
+      $(".ev-day-title").textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${WD[d.getDay()]}${isToday ? " · 今天" : ""}`;
+      const box = $(".ev-day-list");
+      box.replaceChildren();
+      if (!list.length) box.append(h("div", "ev-empty", "沒有行程"));
+      for (const e of list) {
+        const row = h("button", "ev-item");
+        row.style.setProperty("--c", colorOf(e));
+        const time = h("div", "ev-item-time");
+        if (e.all_day) time.textContent = e.kind === "todo" ? "待辦" : "整天";
+        else if (e.first === false) time.textContent = "(續)";
+        else {
+          time.append(h("b", null, e.start.slice(11, 16)));
+          if (e.end && e.end.slice(0, 10) === e.start.slice(0, 10)) time.append(h("span", null, e.end.slice(11, 16)));
+        }
+        const txt = h("div", "ev-item-text");
+        txt.append(h("div", "ev-item-title", e.title));
+        const sub = [];
+        if (e.kind === "todo") sub.push(e.all_day ? "待辦到期" : `待辦 ${e.start.slice(11, 16)} 到期`);
+        if (e.location) sub.push(e.location);
+        if (e.repeat) sub.push(`↻ ${repeatLabel(e.repeat)}`);
+        if (e.remind != null) sub.push(`提醒: ${(REMINDS.find((r) => r[0] === e.remind) || [0, `${e.remind} 分鐘前`])[1]}`);
+        if (e.kind === "event" && e.source !== "local") sub.push(e.source);
+        if (e.end && e.all_day && e.end !== e.start) sub.push(`到 ${parseYmd(e.end).getMonth() + 1}/${parseYmd(e.end).getDate()}`);
+        if (sub.length) txt.append(h("div", "ev-item-sub", sub.join(" · ")));
+        row.append(time, txt);
+        row.onclick = () => {
+          if (e.kind === "todo") return openApp("todo");
+          if (e.source === "local") return editEvent(data.items.find((x) => x.id === e.id && x.start === e.start) || e);
+          showDetail(e);
+        };
+        box.append(row);
+      }
+    }
+
+    function openApp(name) {
+      if (window.DeskNav) DeskNav.openApp(name);
+      else if (window.MobileNav) MobileNav.openApp(name);
+      else if (typeof openAppByName === "function") openAppByName(name);
+    }
+
+    // ---- 對話框 ----
+    function showModal(onClose) {
+      modal.hidden = false;
+      // 只在點到遮罩時關閉; 不能寫成 e.target === modal && …: onclick 回傳 false 會取消點擊(表單送不出去、勾選框勾不起來)
+      modal.onclick = (e) => {
+        if (e.target === modal) onClose();
+      };
+      dlg.onkeydown = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      };
+    }
+    const closeModal = () => {
+      modal.hidden = true;
+      dlg.replaceChildren();
+    };
+
+    /** 訂閱的行程: 唯讀 */
+    function showDetail(e) {
+      dlg.replaceChildren();
+      dlg.append(h("h3", null, e.title));
+      const when = e.all_day
+        ? `${e.start}${e.end && e.end !== e.start ? ` – ${e.end}` : ""} 整天`
+        : `${e.start}${e.end ? ` – ${e.end.slice(0, 10) === e.start.slice(0, 10) ? e.end.slice(11) : e.end}` : ""}`;
+      dlg.append(h("p", "ev-detail", when));
+      if (e.location) dlg.append(h("p", "ev-detail", `地點: ${e.location}`));
+      if (e.notes) dlg.append(h("p", "ev-detail notes", e.notes));
+      dlg.append(h("p", "ev-detail muted", `來自訂閱「${e.source}」(唯讀; 要改請到原本的行事曆)`));
+      const btns = h("div", "ev-dlg-btns");
+      const ok = h("button", "ev-btn", "關閉");
+      ok.onclick = closeModal;
+      btns.append(ok);
+      dlg.append(btns);
+      showModal(closeModal);
+      ok.focus();
+    }
+
+    /** 新增或編輯自己的行程; ev 是 null 時新增在 day 那天 */
+    function editEvent(ev, day = selected) {
+      const isNew = !ev;
+      // 重複的行程: 編輯的是整個系列(用系列原本的開始/結束)
+      const series = !!(ev && ev.origin);
+      if (series) ev = { ...ev, start: ev.origin[0], end: ev.origin[1] };
+      const now = new Date();
+      const nextHour = `${pad(Math.min(23, now.getHours() + 1))}:00`;
+      const startDate = ev ? ev.start.slice(0, 10) : day;
+      const allDay0 = ev ? ev.all_day : false;
+      const startTime = ev && !ev.all_day ? ev.start.slice(11, 16) : nextHour;
+      const endDate = ev && ev.end ? ev.end.slice(0, 10) : startDate;
+      const endTime = ev && ev.end && !ev.all_day ? ev.end.slice(11, 16) : `${pad(Math.min(23, +startTime.slice(0, 2) + 1))}:${startTime.slice(3)}`;
+
+      dlg.replaceChildren();
+      const f = h("form", "ev-form");
+      f.innerHTML = `
+        <h3>${isNew ? "新增行程" : "編輯行程"}</h3>
+        <input class="ev-in ev-f-title" placeholder="標題" maxlength="300" required>
+        <label class="ev-check"><input type="checkbox" class="ev-f-allday"> 整天</label>
+        <div class="ev-row"><span>開始</span><input type="date" class="ev-in ev-f-sd" required><input type="time" class="ev-in ev-f-st"></div>
+        <div class="ev-row"><span>結束</span><input type="date" class="ev-in ev-f-ed"><input type="time" class="ev-in ev-f-et"></div>
+        <div class="ev-row"><span>重複</span><select class="ev-in ev-f-rep"></select></div>
+        <div class="ev-row"><span>提醒</span><select class="ev-in ev-f-rem"></select></div>
+        <input class="ev-in ev-f-loc" placeholder="地點(選填)" maxlength="300">
+        <textarea class="ev-in ev-f-notes" rows="3" placeholder="備註(選填)"></textarea>
+        <div class="ev-f-note"></div>
+        <div class="ev-dlg-btns">
+          <button type="button" class="ev-btn ghost danger ev-f-del">刪除</button>
+          <span class="ev-flex"></span>
+          <button type="button" class="ev-btn ghost ev-f-cancel">取消</button>
+          <button type="submit" class="ev-btn">儲存</button>
+        </div>`;
+      dlg.append(f);
+      const q = (s) => f.querySelector(s);
+      q(".ev-f-title").value = ev ? ev.title : "";
+      q(".ev-f-allday").checked = allDay0;
+      q(".ev-f-sd").value = startDate;
+      q(".ev-f-st").value = startTime;
+      q(".ev-f-ed").value = ev && ev.end ? endDate : "";
+      q(".ev-f-et").value = ev && ev.end ? endTime : isNew ? endTime : "";
+      q(".ev-f-loc").value = ev ? ev.location || "" : "";
+      q(".ev-f-notes").value = ev ? ev.notes || "" : "";
+      q(".ev-f-del").hidden = isNew;
+      const rem = q(".ev-f-rem");
+      for (const [v, label] of REMINDS) {
+        const o = h("option", null, label);
+        o.value = v;
+        rem.append(o);
+      }
+      rem.value = ev ? (ev.remind == null ? -1 : ev.remind) : 10;
+      if (rem.value === "" && ev) {
+        const o = h("option", null, `${ev.remind} 分鐘前`);
+        o.value = ev.remind;
+        rem.append(o);
+        rem.value = ev.remind;
+      }
+      const rep = q(".ev-f-rep");
+      const fillRepeat = (rule) => {
+        const opts = repeatOptions(q(".ev-f-sd").value);
+        if (rule && !opts.includes(rule)) opts.push(rule);
+        rep.replaceChildren(
+          ...opts.map((r) => {
+            const o = h("option", null, r ? `↻ ${repeatLabel(r)}` : "不重複");
+            o.value = r;
+            return o;
+          }),
+        );
+        rep.value = rule || "";
+      };
+      fillRepeat(ev ? ev.repeat : "");
+      if (series) q(".ev-f-note").textContent = `這是重複的行程(從 ${startDate} 開始), 修改會套用到每一次`;
+      const paintAllDay = () => {
+        const a = q(".ev-f-allday").checked;
+        q(".ev-f-st").hidden = a;
+        q(".ev-f-et").hidden = a;
+      };
+      paintAllDay();
+      q(".ev-f-allday").onchange = paintAllDay;
+      // 換開始日期: 結束日期跟著移; 每週幾、每月幾號跟著變
+      let prevSd = q(".ev-f-sd").value;
+      q(".ev-f-sd").onchange = () => {
+        const sd = q(".ev-f-sd").value;
+        const ed = q(".ev-f-ed").value;
+        if (ed && prevSd && sd) q(".ev-f-ed").value = ymd(addDays(parseYmd(ed), Math.round((parseYmd(sd) - parseYmd(prevSd)) / 86400000)));
+        prevSd = sd;
+        const k = rep.value.split(":")[0];
+        const follow = ["weekly", "monthly", "yearly"].includes(k) && !rep.value.includes(",");
+        fillRepeat(follow ? repeatOptions(sd).find((r) => r.startsWith(k)) : rep.value);
+      };
+      q(".ev-f-cancel").onclick = closeModal;
+      q(".ev-f-del").onclick = async () => {
+        if (!confirm(`刪除「${ev.title}」?${ev.repeat ? "\n這是重複的行程, 每一次都會刪除。" : ""}`)) return;
+        try {
+          await send("DELETE", `/api/calendar/${ev.id}`);
+          closeModal();
+          toast("已刪除");
+          load();
+        } catch (e) {
+          toast(e.message, false);
+        }
+      };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const allDay = q(".ev-f-allday").checked;
+        const sd = q(".ev-f-sd").value;
+        const ed = q(".ev-f-ed").value;
+        const st = q(".ev-f-st").value;
+        const et = q(".ev-f-et").value;
+        let start = allDay || !st ? sd : `${sd} ${st}`;
+        let end = "";
+        if (allDay || !st) end = ed && ed !== sd ? ed : "";
+        else if (et) end = `${ed || sd} ${et}`;
+        const body = {
+          title: q(".ev-f-title").value.trim(),
+          start,
+          end,
+          location: q(".ev-f-loc").value.trim(),
+          notes: q(".ev-f-notes").value,
+          remind: Number(rem.value),
+          repeat: rep.value,
+        };
+        try {
+          if (isNew) await send("POST", "/api/calendar", body);
+          else await send("PUT", `/api/calendar/${ev.id}`, body);
+          closeModal();
+          toast(isNew ? "已新增" : "已儲存");
+          // 新的或改了日期的: 跳到那一天(重複的留在原地)
+          if (!series) {
+            selected = sd;
+            month = new Date(parseYmd(sd).getFullYear(), parseYmd(sd).getMonth(), 1);
+          }
+          load();
+        } catch (err) {
+          q(".ev-f-note").textContent = err.message;
+        }
+      };
+      showModal(closeModal);
+      setTimeout(() => q(".ev-f-title").focus(), 30);
+    }
+
+    // ---- 訂閱 ----
+    function showSubs() {
+      dlg.replaceChildren();
+      // 標題列: 立即更新(不必等 30 分鐘)
+      const head = h("div", "ev-subs-head");
+      const refresh = h("button", "ev-btn ghost small ev-s-refresh", "立即更新");
+      refresh.type = "button";
+      refresh.title = "馬上重新下載所有訂閱的行事曆(平常每 30 分鐘自動更新)";
+      head.append(h("h3", null, "訂閱的行事曆"), refresh);
+      dlg.append(head);
+      const list = h("div", "ev-subs");
+      refresh.onclick = async () => {
+        refresh.disabled = true;
+        refresh.textContent = "更新中…";
+        try {
+          const d = await send("POST", "/api/calendar/refresh");
+          data.subs = d.subs;
+          paint();
+          await load();
+          const bad = d.subs.filter((x) => x.error);
+          if (bad.length) toast(`${bad.map((x) => x.name).join("、")} 更新失敗`, false);
+          else toast("已更新(Google 那邊改的行程有時要過一陣子才會出現)");
+        } catch (e) {
+          toast(`更新失敗: ${e.message}`, false);
+        } finally {
+          refresh.disabled = false;
+          refresh.textContent = "立即更新";
+        }
+      };
+      const paint = () => {
+        refresh.hidden = !data.subs.length;
+        const tw = dlg.querySelector(".ev-s-tw");
+        if (tw) tw.hidden = data.subs.some((x) => x.name === "台灣國定假日");
+        list.replaceChildren();
+        if (!data.subs.length) list.append(h("div", "ev-empty", "還沒有訂閱"));
+        for (const s of data.subs) {
+          const row = h("div", "ev-sub");
+          const dot = h("i", "ev-sub-dot");
+          dot.style.background = s.name === "台灣國定假日" ? "var(--ev-holiday)" : subColor(s.name);
+          const txt = h("div", "ev-sub-text");
+          txt.append(h("b", null, s.name));
+          const info = s.error ? `錯誤: ${s.error}` : s.updated ? `${s.events} 個行程 · 更新於 ${new Date(s.updated * 1000).toLocaleString("zh-TW", { hour12: false })}` : "還沒下載";
+          txt.append(h("span", s.error ? "err" : "", info));
+          const del = h("button", "ev-btn ghost small danger", "移除");
+          del.onclick = async () => {
+            if (!confirm(`移除訂閱「${s.name}」?`)) return;
+            try {
+              await send("DELETE", `/api/calendar/subs/${encodeURIComponent(s.name)}`);
+              data.subs = data.subs.filter((x) => x.name !== s.name);
+              paint();
+              load();
+            } catch (e) {
+              toast(e.message, false);
+            }
+          };
+          row.append(dot, txt, del);
+          list.append(row);
+        }
+      };
+      paint();
+      const f = h("form", "ev-form");
+      f.innerHTML = `
+        <input class="ev-in ev-s-url" placeholder="iCal(.ics)網址" required>
+        <input class="ev-in ev-s-name" placeholder="名稱(選填, 沒填時用行事曆本身的名稱)" maxlength="40">
+        <div class="ev-f-note ev-s-msg"></div>
+        <div class="ev-f-note">Google 日曆: 電腦版的設定 → 點左邊要同步的行事曆 → 「整合日曆」裡的「iCal 格式的私人網址」複製貼上(「公開網址」要行事曆設成公開才能用)。只會讀取, 每 30 分鐘更新。</div>
+        <div class="ev-dlg-btns">
+          <button type="button" class="ev-btn ghost ev-s-tw">加入台灣國定假日</button>
+          <span class="ev-flex"></span>
+          <button type="button" class="ev-btn ghost ev-s-close">關閉</button>
+          <button type="submit" class="ev-btn">訂閱</button>
+        </div>`;
+      const note = f.querySelector(".ev-s-msg");
+      const submit = f.querySelector('button[type="submit"]');
+      const add = async (name, url) => {
+        note.textContent = "下載中…";
+        note.classList.remove("err");
+        submit.disabled = true;
+        submit.textContent = "下載中…";
+        try {
+          const d = await send("POST", "/api/calendar/subs", { name, url });
+          toast(`已訂閱「${d.name}」, ${d.events} 個行程`);
+          f.reset();
+          note.textContent = "";
+          await load();
+          paint();
+        } catch (e) {
+          note.textContent = e.message;
+          note.classList.add("err");
+          toast("沒有訂閱成功", false);
+        } finally {
+          submit.disabled = false;
+          submit.textContent = "訂閱";
+        }
+      };
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        add(f.querySelector(".ev-s-name").value.trim(), f.querySelector(".ev-s-url").value.trim());
+      };
+      const tw = f.querySelector(".ev-s-tw");
+      tw.hidden = data.subs.some((s) => s.name === "台灣國定假日");
+      tw.onclick = () => add("台灣國定假日", data.holidays_url);
+      f.querySelector(".ev-s-close").onclick = closeModal;
+      dlg.append(list, f);
+      showModal(closeModal);
+    }
+
+    // ---- 按鈕 ----
+    const go = (n) => {
+      month = new Date(month.getFullYear(), month.getMonth() + n, 1);
+      const sel = parseYmd(selected);
+      // 選的那天跟著到新的月份(同一個日期, 沒有就是最後一天)
+      const last = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      selected = ymd(new Date(month.getFullYear(), month.getMonth(), Math.min(sel.getDate(), last)));
+      load();
+    };
+    $(".ev-prev").onclick = () => go(-1);
+    $(".ev-next").onclick = () => go(1);
+    $(".ev-today").onclick = () => {
+      month = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+      selected = today();
+      load();
+    };
+    $(".ev-add").onclick = () => editEvent(null, selected);
+    $(".ev-day-add").onclick = () => editEvent(null, selected);
+    $(".ev-subs").onclick = showSubs;
+    // 手機: 月曆左右滑動換月份
+    if (mobile) {
+      let sx = null;
+      let sy = 0;
+      grid.addEventListener("touchstart", (e) => {
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+      }, { passive: true });
+      grid.addEventListener("touchend", (e) => {
+        if (sx == null) return;
+        const dx = e.changedTouches[0].clientX - sx;
+        const dy = e.changedTouches[0].clientY - sy;
+        sx = null;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+      }, { passive: true });
+    }
+
+    const timer = setInterval(() => !document.hidden && modal.hidden && load(), 60000);
+    load();
+
+    return () => {
+      closed = true;
+      clearInterval(timer);
+    };
+  }
+
+  return { mount };
+})();
+
+if (typeof Apps !== "undefined") Apps.registerView("calendar", CalendarApp);

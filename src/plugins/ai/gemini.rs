@@ -119,6 +119,39 @@ fn chat_models(names: &[String]) -> Vec<String> {
     latest.into_iter().chain(versioned.into_iter().map(|(_, n)| n)).collect()
 }
 
+/// 不串流, 一次拿到整個回答; 要求回傳 JSON(例如描述照片)。回傳解析好的 JSON
+pub fn generate_json(key: &str, model: &str, parts: Vec<Value>) -> Result<Value, String> {
+    let body = json!({
+        "contents": [{ "role": "user", "parts": parts }],
+        "generationConfig": { "responseMimeType": "application/json" },
+    });
+    let mut res = agent()
+        .post(format!("{}/models/{model}:generateContent", base()))
+        .header("x-goog-api-key", key)
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .map_err(conn_error)?;
+    let status = res.status().as_u16();
+    let text = res.body_mut().with_config().limit(8 * 1024 * 1024).read_to_string().map_err(|e| format!("連線中斷: {e}"))?;
+    if status != 200 {
+        return Err(api_error(status, &text));
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("Gemini 回應看不懂: {e}"))?;
+    if let Some(r) = v["promptFeedback"]["blockReason"].as_str() {
+        return Err(format!("內容被 Gemini 擋下來了({r})"));
+    }
+    let out: String = v["candidates"][0]["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["thought"].as_bool() != Some(true))
+        .filter_map(|p| p["text"].as_str())
+        .collect();
+    // 有時會包在 ```json … ``` 裡
+    let out = out.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    serde_json::from_str(out).map_err(|_| format!("Gemini 沒有回傳 JSON: {}", out.chars().take(200).collect::<String>()))
+}
+
 /// 一次串流的結果
 pub struct Reply {
     /// 模型這一輪的 parts(連續的文字合併成一段)

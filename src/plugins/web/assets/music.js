@@ -2,7 +2,8 @@
 //
 // - 播放器只有一個(MusicPlayer), 關掉視窗或離開頁面也會繼續播
 //   PC: 選單列顯示正在播放; 手機: 分頁列上方浮出迷你播放列
-// - 歌詞: <名稱>.<語言>.srt|lrc|vtt, 依播放時間同步捲動
+// - 歌詞: <名稱>.<語言>.srt|lrc|vtt, 依播放時間同步捲動; 沒有歌詞的歌播放時自動從網路(LRCLIB)找
+// - 依歌手、專輯瀏覽(歌手沒有標籤時從歌名「歌手 - 歌名」判斷); 依資料夾瀏覽(music 裡的子資料夾)
 // - 下載、刪除、播放清單都執行 music 指令(和 CLI 相同, TUI 的 Message 會留紀錄)
 "use strict";
 
@@ -72,7 +73,34 @@ const MusicPlayer = (() => {
     audio.play().catch(() => {});
     updateSession();
     emit();
+    if (lib.lyrics_auto && !t.lyrics.length) fetchLyrics(t.file, true);
   }
+
+  // ---- 從網路找歌詞 ----
+  const lyricsState = new Map(); // 檔名 → searching | none | error
+  async function fetchLyrics(file, auto = false) {
+    if (lyricsState.get(file) === "searching") return;
+    lyricsState.set(file, "searching");
+    emit();
+    try {
+      const r = await fetch("/api/music/lyrics/fetch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ file, auto }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+      if (d.state === "found") {
+        lyricsState.delete(file);
+        await load().catch(() => {});
+      } else lyricsState.set(file, d.state === "none" ? "none" : auto ? "skip" : "none");
+    } catch (e) {
+      lyricsState.set(file, "error");
+      lyricsError = e.message;
+    }
+    emit();
+  }
+  let lyricsError = "";
 
   /** 播放一個清單, 從 file 開始 */
   function playList(files, file, name) {
@@ -285,6 +313,11 @@ const MusicPlayer = (() => {
   return {
     audio,
     renamed,
+    fetchLyrics,
+    lyricsState: (f) => lyricsState.get(f) || "",
+    get lyricsError() {
+      return lyricsError;
+    },
     setSleep,
     get sleep() {
       return sleep;
@@ -409,7 +442,7 @@ const Lyrics = (() => {
 
     async function setTrack() {
       const t = MusicPlayer.current();
-      const key = t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}` : null;
+      const key = t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}|${MusicPlayer.lyricsState(t.file)}` : null;
       if (key === file) return;
       file = key;
       el.replaceChildren();
@@ -418,8 +451,29 @@ const Lyrics = (() => {
       if (!t || !t.lyrics.length) {
         const e = document.createElement("div");
         e.className = "mu-lyrics-empty";
-        e.textContent = t ? "這首歌沒有歌詞" : "還沒有播放";
+        const st = t ? MusicPlayer.lyricsState(t.file) : "";
+        e.textContent = !t
+          ? "還沒有播放"
+          : st === "searching"
+            ? "正在從網路找歌詞…"
+            : st === "none"
+              ? "網路上找不到這首歌的歌詞"
+              : st === "error"
+                ? `找歌詞失敗: ${MusicPlayer.lyricsError}`
+                : "這首歌沒有歌詞";
         el.appendChild(e);
+        // 手動再找一次(自動找不到的, 改了歌名或歌手之後可以再試)
+        if (t && st !== "searching") {
+          const b = document.createElement("button");
+          b.className = "mu-btn mu-lyrics-find";
+          b.textContent = st === "none" || st === "error" ? "再找一次" : "從網路找歌詞";
+          b.addEventListener("click", () => MusicPlayer.fetchLyrics(t.file, false));
+          el.appendChild(b);
+          const note = document.createElement("div");
+          note.className = "mu-lyrics-note";
+          note.textContent = "用歌名和歌手在 LRCLIB 搜尋有時間軸的歌詞; 找不到時可以先改好歌名、歌手再試";
+          el.appendChild(note);
+        }
         onLang && onLang(t, null);
         return;
       }
@@ -498,6 +552,10 @@ const MusicApp = (() => {
     volume: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>`,
     down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
     download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>`,
+    mic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg>`,
+    disc: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+    back: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>`,
+    folder: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
     edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`,
     clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
     star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4l-5.6 2.9 1.1-6.2L3 9.7l6.2-.9z"/></svg>`,
@@ -651,6 +709,9 @@ const MusicApp = (() => {
       };
       const running = lib.downloads.filter((d) => d.state === "running").length;
       nav.append(item("所有歌曲", lib.tracks.length, { kind: "all" }, "note"));
+      nav.append(item("歌手", null, { kind: "artists" }, "mic"));
+      nav.append(item("專輯", null, { kind: "albums" }, "disc"));
+      if (hasFolders()) nav.append(item("資料夾", null, { kind: "folders", name: "" }, "folder"));
       nav.append(item("最近播放", null, { kind: "recent" }, "clock"));
       nav.append(item("最常聽", null, { kind: "top" }, "star"));
       nav.append(item("下載", running || null, { kind: "downloads" }, "download"));
@@ -664,7 +725,10 @@ const MusicApp = (() => {
       for (const p of lib.playlists) nav.append(item(p.name, p.files.length, { kind: "playlist", name: p.name }));
       if (!lib.playlists.length) nav.append(h("div", "mu-nav-empty", "按 + 建立播放清單"));
     }
-    const sameView = (v) => v.kind === view.kind && v.name === view.name;
+    // 歌手、專輯的清單與單一歌手/專輯都算同一個側欄項目
+    const parentKind = (k) => ({ artist: "artists", album: "albums" })[k] || k;
+    const sameView = (v) =>
+      (v.kind === view.kind && (v.name === view.name || v.kind === "folders")) || (v.kind !== view.kind && v.kind === parentKind(view.kind));
 
     async function createPlaylist({ stay = false } = {}) {
       const name = prompt("播放清單名稱");
@@ -701,7 +765,100 @@ const MusicApp = (() => {
         const p = lib.playlists.find((p) => p.name === view.name);
         return p ? p.files.filter((f) => MusicPlayer.track(f)) : [];
       }
+      if (view.kind === "artist") return lib.tracks.filter((t) => artistOf(t) === view.name).map((t) => t.file);
+      if (view.kind === "folders") return lib.tracks.filter((t) => folderOf(t.file) === view.name).map((t) => t.file);
+      if (view.kind === "album") return lib.tracks.filter((t) => t.album === view.name).map((t) => t.file);
       return lib.tracks.map((t) => t.file);
+    }
+
+    // ---------------------------------------------------------- 資料夾
+    /** 歌曲所在的資料夾(相對於 music 資料夾; 最上層是 "") */
+    const folderOf = (f) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
+    const hasFolders = () => MusicPlayer.lib.tracks.some((t) => t.file.includes("/"));
+    /** dir 底下(含子資料夾)的歌 */
+    const filesUnder = (dir) => MusicPlayer.lib.tracks.map((t) => t.file).filter((f) => !dir || f.startsWith(`${dir}/`));
+    /** dir 裡的子資料夾: [{name, path, count}] */
+    function subFolders(dir) {
+      const m = new Map();
+      for (const t of MusicPlayer.lib.tracks) {
+        const rest = dir ? (t.file.startsWith(`${dir}/`) ? t.file.slice(dir.length + 1) : null) : t.file;
+        if (rest == null || !rest.includes("/")) continue;
+        const name = rest.slice(0, rest.indexOf("/"));
+        m.set(name, (m.get(name) || 0) + 1);
+      }
+      return [...m.entries()].map(([name, count]) => ({ name, path: dir ? `${dir}/${name}` : name, count })).sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
+    }
+    function folderRows(list) {
+      const match = ZhFold.matcher(search.value.trim());
+      for (const d of subFolders(view.name)) {
+        if (match && !match(d.name)) continue;
+        const row = h("button", "mu-row mu-pl-row mu-folder");
+        const ic = h("span", "mu-cover mu-folder-ic");
+        ic.innerHTML = ICON.folder;
+        const txt = h("div", "mu-row-text");
+        txt.append(h("div", "mu-row-title", d.name), h("div", "mu-row-sub", `${d.count} 首`));
+        row.append(ic, txt, h("span", "mu-chev", "›"));
+        row.addEventListener("click", () => {
+          view = { kind: "folders", name: d.path };
+          search.value = "";
+          render();
+        });
+        list.append(row);
+      }
+    }
+
+    // ---------------------------------------------------------- 歌手、專輯
+    const UNKNOWN = "(不明的歌手)";
+    /** 歌手: 標籤; 沒有時從歌名或檔名「歌手 - 歌名」取前面 */
+    function artistOf(t) {
+      if (t.artist) return t.artist.trim();
+      const name = t.title.includes(" - ") ? t.title : t.file.replace(/\.[^.]+$/, "");
+      const i = name.indexOf(" - ");
+      return i > 0 ? name.slice(0, i).trim() : UNKNOWN;
+    }
+    /** 歌手或專輯的清單: [{name, tracks}], 歌曲多的在前 */
+    function groups(kind) {
+      const m = new Map();
+      for (const t of MusicPlayer.lib.tracks) {
+        const k = kind === "artists" ? artistOf(t) : t.album;
+        if (!k) continue;
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(t);
+      }
+      return [...m.entries()]
+        .map(([name, tracks]) => ({ name, tracks }))
+        .sort((a, b) => (a.name === UNKNOWN) - (b.name === UNKNOWN) || b.tracks.length - a.tracks.length || a.name.localeCompare(b.name, "zh-Hant"));
+    }
+    function renderGroups(kind) {
+      const label = kind === "artists" ? "歌手" : "專輯";
+      const all = groups(kind);
+      const match = ZhFold.matcher(search.value.trim());
+      const shown = match ? all.filter((g) => match(g.name, ...g.tracks.map((t) => t.title))) : all;
+      const ht = h("div", "mu-head-text");
+      ht.append(h("h2", null, label), h("span", "mu-head-sub", `${all.length} 個${match ? ` · 找到 ${shown.length} 個` : ""}`));
+      head.append(ht);
+      const list = h("div", "mu-list");
+      for (const g of shown) {
+        const row = h("button", `mu-row mu-pl-row mu-group ${kind === "artists" ? "artist" : ""}`);
+        row.append(coverEl(g.tracks.find((t) => t.cover) || g.tracks[0], "mu-cover"));
+        const txt = h("div", "mu-row-text");
+        const sub = kind === "artists" ? (() => {
+          const albums = new Set(g.tracks.map((t) => t.album).filter(Boolean)).size;
+          return `${g.tracks.length} 首${albums ? ` · ${albums} 張專輯` : ""}`;
+        })() : `${artistOf(g.tracks[0])} · ${g.tracks.length} 首`;
+        txt.append(h("div", "mu-row-title", g.name), h("div", "mu-row-sub", sub));
+        row.append(txt, h("span", "mu-chev", "›"));
+        row.addEventListener("click", () => {
+          view = { kind: kind === "artists" ? "artist" : "album", name: g.name };
+          search.value = "";
+          render();
+        });
+        list.append(row);
+      }
+      if (!shown.length) {
+        list.append(h("div", "mu-empty", match ? `找不到「${search.value}」` : kind === "artists" ? "還沒有歌曲" : "歌曲都沒有專輯資訊(可以在歌曲的 ⋯ → 編輯資訊 填寫)"));
+      }
+      body.append(list);
     }
 
     let renderedView = null; // 上一次畫的是哪個畫面(用來決定要不要保留捲動位置)
@@ -717,6 +874,11 @@ const MusicApp = (() => {
       if (mobile) renderMobileTabs();
       if (view.kind === "downloads") return renderDownloads();
       if (view.kind === "playlists") return renderPlaylistIndex();
+      if (view.kind === "artists" || view.kind === "albums") {
+        renderGroups(view.kind);
+        body.scrollTop = sameView ? keepScroll : 0;
+        return;
+      }
       const lib = MusicPlayer.lib;
       if (view.kind === "playlist" && !lib.playlists.some((p) => p.name === view.name)) view = { kind: "all" };
 
@@ -730,17 +892,32 @@ const MusicApp = (() => {
         const t = MusicPlayer.track(f);
         return match(t.title, t.artist, f);
       });
-      const title = { playlist: view.name, recent: "最近播放", top: "最常聽" }[view.kind] || "所有歌曲";
+      const folderTitle = view.kind === "folders" ? (view.name ? view.name.split("/").pop() : "資料夾") : null;
+      const title = folderTitle || { playlist: view.name, artist: view.name, album: view.name, recent: "最近播放", top: "最常聽" }[view.kind] || "所有歌曲";
 
-      // 標題列
+      // 標題列(單一歌手、專輯、子資料夾: 有回上一層的按鈕)
+      if (view.kind === "artist" || view.kind === "album" || (view.kind === "folders" && view.name)) {
+        const back = h("button", "mu-back");
+        const up = view.kind === "folders" ? folderOf(view.name) : null;
+        back.innerHTML = `${ICON.back}<span>${view.kind === "artist" ? "歌手" : view.kind === "album" ? "專輯" : up ? up.split("/").pop() : "資料夾"}</span>`;
+        back.setAttribute("data-edge-back", "");
+        back.addEventListener("click", () => {
+          view = view.kind === "folders" ? { kind: "folders", name: up } : { kind: parentKind(view.kind) };
+          render();
+        });
+        head.append(back);
+      }
       const ht = h("div", "mu-head-text");
-      ht.append(h("h2", null, title), h("span", "mu-head-sub", `${files.length} 首${q ? ` · 找到 ${shown.length} 首` : ""}`));
+      // 資料夾: 播放這個資料夾裡(含子資料夾)的歌
+      const under = view.kind === "folders" ? filesUnder(view.name) : null;
+      ht.append(h("h2", null, title), h("span", "mu-head-sub", `${under ? under.length : files.length} 首${q ? ` · 找到 ${shown.length} 首` : ""}`));
       head.append(ht);
       const actions = h("div", "mu-head-actions");
       // 搜尋時只播找到的歌(點單首歌則是整個清單)
+      const toPlay = under && !q ? under : shown;
       const playAll = h("button", "mu-btn primary", q ? `播放找到的 ${shown.length} 首` : "播放");
-      playAll.disabled = !shown.length;
-      playAll.addEventListener("click", () => MusicPlayer.playList(shown, null, q ? `${title} · 搜尋「${q}」` : title));
+      playAll.disabled = !toPlay.length;
+      playAll.addEventListener("click", () => MusicPlayer.playList(toPlay, null, q ? `${title} · 搜尋「${q}」` : title));
       actions.append(playAll);
       if (view.kind === "playlist") {
         const more = btn("more", "播放清單選項");
@@ -759,8 +936,9 @@ const MusicApp = (() => {
       }
       head.append(actions);
 
-      // 歌曲
+      // 歌曲(資料夾: 先列子資料夾)
       const list = h("div", "mu-list");
+      if (view.kind === "folders") folderRows(list);
       const cur = MusicPlayer.current();
       shown.forEach((f, i) => {
         const t = MusicPlayer.track(f);
@@ -772,6 +950,8 @@ const MusicApp = (() => {
         txt.append(h("div", "mu-row-title", t.title));
         const sub = h("div", "mu-row-sub");
         if (t.artist) sub.append(document.createTextNode(t.artist));
+        // 子資料夾裡的歌: 標上資料夾(資料夾畫面裡不用)
+        if (view.kind !== "folders" && f.includes("/")) sub.append(h("span", "mu-tag mu-tag-folder", folderOf(f)));
         if (t.lyrics.length) sub.append(h("span", "mu-tag", "歌詞"));
         const pl = (MusicPlayer.lib.plays || {})[f];
         if (pl && (view.kind === "recent" || view.kind === "top")) {
@@ -798,7 +978,7 @@ const MusicApp = (() => {
         });
         list.appendChild(row);
       });
-      if (!shown.length) {
+      if (!shown.length && !(view.kind === "folders" && list.children.length)) {
         list.appendChild(
           h(
             "div",
@@ -892,7 +1072,9 @@ const MusicApp = (() => {
         ["album", "專輯", t.album],
       ];
       const ext = t.file.includes(".") ? t.file.slice(t.file.lastIndexOf(".")) : "";
-      fields.push(["file", "檔名", t.file.slice(0, t.file.length - ext.length)]);
+      // 子資料夾裡的歌: 只改檔名, 留在原本的資料夾
+      const dirPrefix = t.file.includes("/") ? t.file.slice(0, t.file.lastIndexOf("/") + 1) : "";
+      fields.push(["file", "檔名", t.file.slice(dirPrefix.length, t.file.length - ext.length)]);
       const inputs = {};
       for (const [key, label, value] of fields) {
         const row = h("label", "mu-edit-row");
@@ -936,7 +1118,7 @@ const MusicApp = (() => {
         if (!err && fileInp.value.trim() !== fileInp.dataset.orig.trim()) {
           const to = fileInp.value.trim() + ext;
           const r = await Apps.exec(`/music rename ${q(t.file)} ${q(to)}`);
-          if (r.ok) MusicPlayer.renamed(t.file, to);
+          if (r.ok) MusicPlayer.renamed(t.file, dirPrefix + to);
           else err = r.text;
           await MusicPlayer.load().catch(() => {});
         }
@@ -1030,14 +1212,17 @@ const MusicApp = (() => {
       tabs.replaceChildren();
       const kinds = [
         ["all", "歌曲"],
-        ["playlists", "播放清單"],
+        ["artists", "歌手"],
+        ["albums", "專輯"],
+        ...(hasFolders() ? [["folders", "資料夾"]] : []),
+        ["playlists", "清單"],
         ["downloads", "下載"],
       ];
       for (const [k, label] of kinds) {
-        const on = view.kind === k || (k === "playlists" && ["playlist", "recent", "top"].includes(view.kind));
+        const on = view.kind === k || parentKind(view.kind) === k || (k === "playlists" && ["playlist", "recent", "top"].includes(view.kind));
         const b = h("button", on ? "on" : "", label);
         b.addEventListener("click", () => {
-          view = { kind: k };
+          view = k === "folders" ? { kind: k, name: "" } : { kind: k };
           render();
         });
         tabs.appendChild(b);

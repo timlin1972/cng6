@@ -5,6 +5,7 @@
 // - 未完成依優先順序排, 點圓圈完成; 點內容展開編輯(內容、優先順序、到期日、備註、刪除)
 // - 已完成的收在最下面, 可以一次清掉
 // - 別台改的會同步過來: 定時重新讀取(編輯中不打斷)
+// - 重複: 每天、平日、每週幾、每月幾號、每年(依到期日決定星期幾、幾號); 完成時移到下一次, 可以復原
 "use strict";
 
 const TodoApp = (() => {
@@ -47,6 +48,58 @@ const TodoApp = (() => {
       s = y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
     }
     return time ? `${s} ${time}` : s;
+  }
+
+  // ---- 重複 ----
+  const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+  function repeatLabel(rule) {
+    if (!rule) return "";
+    const [kind, v = ""] = rule.split(":");
+    if (kind === "daily") return "每天";
+    if (kind === "weekdays") return "平日";
+    if (kind === "weekly") return `每週${v.split(",").map((d) => WEEK[+d - 1] || "").join("")}`;
+    if (kind === "monthly") return v === "31" ? "每月最後一天" : `每月 ${v} 號`;
+    if (kind === "yearly") {
+      const [m, d] = v.split("-").map(Number);
+      return `每年 ${m}/${d}`;
+    }
+    return rule;
+  }
+  /** 依日期產生可以選的規則(每週幾、每月幾號、每年幾月幾號跟著日期) */
+  function repeatOptions(date) {
+    const d = date ? new Date(`${date}T00:00:00`) : new Date();
+    const dow = ((d.getDay() + 6) % 7) + 1;
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return ["", "daily", "weekdays", `weekly:${dow}`, `monthly:${d.getDate()}`, `yearly:${mm}-${dd}`];
+  }
+  const kindOf = (rule) => (rule || "").split(":")[0];
+  /** 換了日期: 每週、每月、每年的規則跟著新日期 */
+  function followDate(rule, date) {
+    const k = kindOf(rule);
+    return ["weekly", "monthly", "yearly"].includes(k) && !(k === "weekly" && rule.includes(",")) ? repeatOptions(date).find((r) => kindOf(r) === k) : rule;
+  }
+  /** 重複的下拉選單 */
+  function repeatSelect(rule, date, onChange) {
+    const sel = h("select", "td-repeat");
+    sel.title = "重複";
+    const fill = (rule, date) => {
+      const opts = repeatOptions(date);
+      if (rule && !opts.includes(rule)) opts.push(rule);
+      sel.replaceChildren(...opts.map((r) => {
+        const o = h("option", null, r ? `↻ ${repeatLabel(r)}` : "不重複");
+        o.value = r;
+        return o;
+      }));
+      sel.value = rule || "";
+      sel.classList.toggle("on", !!rule);
+    };
+    fill(rule, date);
+    sel.onchange = () => {
+      sel.classList.toggle("on", !!sel.value);
+      if (onChange) onChange(sel.value);
+    };
+    return { el: sel, value: () => sel.value, fill };
   }
 
   /** 日期 + 時間兩個輸入框 */
@@ -92,8 +145,11 @@ const TodoApp = (() => {
     const $ = (s) => root.querySelector(s);
     const form = $(".td-add");
     const titleIn = $(".td-title");
+    const repIn = repeatSelect("", "");
     const dueIn = dueInputs("");
-    $(".td-due-slot").replaceWith(...dueIn.els);
+    // 換日期時, 重複的選項跟著變(每週幾、每月幾號)
+    dueIn.els[0].addEventListener("change", () => repIn.fill(followDate(repIn.value(), dueIn.els[0].value), dueIn.els[0].value));
+    $(".td-due-slot").replaceWith(...dueIn.els, repIn.el);
     const listEl = $(".td-list");
 
     async function req(url, opts) {
@@ -109,13 +165,23 @@ const TodoApp = (() => {
       req(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
     let toastTimer = null;
-    function toast(text, ok = true) {
+    /** 提示; action: {text, run} 時多一個按鈕(例如復原) */
+    function toast(text, ok = true, action = null) {
       const t = $(".td-toast");
-      t.textContent = text;
+      t.replaceChildren(h("span", null, text));
+      if (action) {
+        const b = h("button", "td-toast-btn", action.text);
+        b.onclick = () => {
+          t.classList.remove("show");
+          action.run();
+        };
+        t.append(b);
+      }
       t.dataset.ok = ok;
+      t.classList.toggle("has-action", !!action);
       t.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+      toastTimer = setTimeout(() => t.classList.remove("show"), action ? 6000 : 2200);
     }
 
     // ---- 新增 ----
@@ -142,10 +208,11 @@ const TodoApp = (() => {
       const title = titleIn.value.trim();
       if (!title) return titleIn.focus();
       try {
-        const it = await send("POST", "/api/todo", { title, priority: newPri, due: dueIn.value() || null });
+        const it = await send("POST", "/api/todo", { title, priority: newPri, due: dueIn.value() || null, repeat: repIn.value() || null });
         items.push(it);
         titleIn.value = "";
         dueIn.clear();
+        repIn.fill("", "");
         render();
         titleIn.focus();
       } catch (err) {
@@ -199,6 +266,22 @@ const TodoApp = (() => {
       }
     }
 
+    /** 重複的待辦完成: 伺服器把到期日移到下一次; 可以復原 */
+    async function doneRepeat(it) {
+      const old = { due: it.due, done_at: it.done_at };
+      try {
+        const n = await send("PUT", `/api/todo/${it.id}`, { done: true });
+        Object.assign(it, n);
+        render();
+        toast(`完成「${it.title}」, 下次 ${dueText(it.due)}`, true, {
+          text: "復原",
+          run: () => patch(it, { due: old.due || "" }),
+        });
+      } catch (err) {
+        toast(err.message, false);
+      }
+    }
+
     async function patch(it, p) {
       const old = { ...it };
       Object.assign(it, p);
@@ -221,7 +304,7 @@ const TodoApp = (() => {
       const check = h("button", "td-check");
       check.title = it.done ? "標成未完成" : "完成";
       check.setAttribute("aria-label", check.title);
-      check.onclick = () => patch(it, { done: !it.done });
+      check.onclick = () => (it.repeat && !it.done ? doneRepeat(it) : patch(it, { done: !it.done }));
       const main = h("div", "td-main");
       const title = h("div", "td-item-title", it.title);
       const meta = h("div", "td-meta");
@@ -231,6 +314,7 @@ const TodoApp = (() => {
         const d = h("span", `td-due-text${overdue ? " overdue" : splitDue(it.due)[0] === today() ? " soon" : ""}`, `${overdue ? "已過期 · " : ""}${dueText(it.due)}`);
         meta.append(d);
       }
+      if (it.repeat) meta.append(h("span", "td-repeat-text", `↻ ${repeatLabel(it.repeat)}`));
       if (it.notes) {
         const n = h("span", "td-note-mark");
         n.title = "有備註";
@@ -257,15 +341,22 @@ const TodoApp = (() => {
       const row1 = h("div", "td-edit-row");
       const pri = h("div", "td-pri");
       priButtons(pri, it.priority, (p) => patch(it, { priority: p }));
-      const due = dueInputs(it.due, (v) => v !== (it.due || "") && patch(it, { due: v }));
-      row1.append(pri, ...due.els);
+      const rep = repeatSelect(it.repeat, splitDue(it.due)[0], (r) => patch(it, { repeat: r }));
+      const due = dueInputs(it.due, (v) => {
+        if (v === (it.due || "")) return;
+        // 每週幾、每月幾號跟著新的日期
+        const r = it.repeat && followDate(it.repeat, v.slice(0, 10));
+        patch(it, r && r !== it.repeat ? { due: v, repeat: r } : { due: v });
+      });
+      row1.append(pri, ...due.els, rep.el);
       const notes = h("textarea", "td-edit-notes");
       notes.placeholder = "備註";
       notes.rows = 3;
       notes.value = it.notes || "";
       notes.onchange = () => notes.value !== (it.notes || "") && patch(it, { notes: notes.value });
       const row2 = h("div", "td-edit-row");
-      const info = h("span", "td-edit-info", it.by ? `最後修改: ${it.by}` : "");
+      const last = it.repeat && it.done_at ? ` · 上次完成 ${new Date(it.done_at * 1000).toLocaleDateString()}` : "";
+      const info = h("span", "td-edit-info", `${it.by ? `最後修改: ${it.by}` : ""}${last}`);
       const del = h("button", "td-link danger", "刪除");
       del.onclick = async () => {
         try {

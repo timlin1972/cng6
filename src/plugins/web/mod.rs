@@ -23,6 +23,8 @@ pub mod server;
 mod sysmon;
 mod term_api;
 mod todo_api;
+mod calendar_api;
+mod drop_api;
 mod wallpaper_api;
 mod weather_api;
 mod worldclock_api;

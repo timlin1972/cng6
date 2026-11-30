@@ -29,6 +29,8 @@ const Apps = (() => {
     ai: `<path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
     todo: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 14l1.5 1.5L12 13M14 8.5h3M14 14.5h3"/>`,
     invoice: `<path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/>`,
+    drop: `<path d="M7 7h10l-3-3M17 17H7l3 3"/><rect x="2" y="9" width="7" height="12" rx="1.5"/><rect x="15" y="3" width="7" height="12" rx="1.5"/>`,
+    calendar: `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h2M11 14h2M14.5 14h2M7.5 17.5h2M11 17.5h2"/>`,
     note: `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>`,
     photo: `<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>`,
     search: `<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>`,
@@ -408,6 +410,8 @@ window.CNG6Push = (() => {
     window.addEventListener("load", () => setTimeout(() => openMail(a, id), 300));
   } else if (q.get("app")) {
     const app = q.get("app");
+    // 從分享選單進來的照片(service worker 存起來了, 相簿打開時上傳)
+    if (q.get("share")) window.CNG6Share = true;
     history.replaceState(null, "", location.pathname);
     window.addEventListener("load", () => setTimeout(() => openAppByName(app), 300));
   }
@@ -444,6 +448,17 @@ window.CNG6Push = (() => {
   }
 
   return {
+    // 這台裝置的名稱(例如「iPhone App」、「Windows Chrome」)
+    label,
+    // 這台裝置的推播 endpoint(沒訂閱是 "")
+    async endpoint() {
+      try {
+        const sub = await current();
+        return sub ? sub.endpoint : "";
+      } catch {
+        return "";
+      }
+    },
     // 不能用的原因; 可以用時是空字串
     async unsupported() {
       if (!window.isSecureContext || !swOk) return "需要受信任的 HTTPS 連線(例如 Tailscale 的網址), 自簽憑證不能用推播";

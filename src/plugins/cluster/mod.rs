@@ -176,6 +176,7 @@ impl Cluster {
         music: music::Shared,
         wallpaper: wallpaper::Shared,
         todo: crate::plugins::todo::Shared,
+        calendar: crate::plugins::calendar::Shared,
     ) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (log_tx, log) = mpsc::channel();
@@ -188,6 +189,7 @@ impl Cluster {
                 music,
                 wallpaper,
                 todo,
+                calendar,
                 remote,
                 settings: shared.settings.clone(),
             },
