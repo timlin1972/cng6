@@ -61,7 +61,7 @@ const activeLabel = document.querySelector("#menubar .active-app");
 const STORE_KEY = "cng6.windows.v2";
 let zTop = 10;
 let openCount = 0;
-/** id -> { app, el, dockItem, minimized, maximized, restore: {x,y,w,h} } */
+/** id -> { app, el, minimized, maximized, restore: {x,y,w,h} } */
 const wins = new Map();
 
 // ---- 視窗位置記憶(只存在這個瀏覽器, 讀寫失敗就用預設) ----
@@ -182,14 +182,15 @@ function openApp(app) {
   const unmount = app.content(el.querySelector(".content"));
   desktop.appendChild(el);
 
-  const w = { app, el, dockItem: dock.querySelector(`[data-app="${app.id}"]`), minimized: false, maximized: false, unmount };
+  const w = { app, el, minimized: false, maximized: false, unmount };
   wins.set(app.id, w);
+  if (!dockItemOf(app.id)) buildDock();
   w.restore = clamp(saved ? saved : defaultRect(app));
   place(el, w.restore);
   openCount++;
   if (saved && saved.maximized) setMaximized(w, true, false);
 
-  w.dockItem.classList.add("running");
+  dockItemOf(app.id)?.classList.add("running");
   focusWin(app.id);
   requestAnimationFrame(() => el.classList.remove("opening"));
 
@@ -211,8 +212,8 @@ function closeApp(w) {
   saveGeom();
   if (typeof w.unmount === "function") w.unmount();
   w.el.classList.add("animating", "opening");
-  w.dockItem.classList.remove("running");
   wins.delete(w.app.id);
+  buildDock();
   setTimeout(() => w.el.remove(), 200);
   focusWin(topVisible());
 }
@@ -220,7 +221,7 @@ function closeApp(w) {
 /** 縮到 Dock 圖示的位置 */
 function minimize(w) {
   const r = rectOf(w.el);
-  const icon = w.dockItem.getBoundingClientRect();
+  const icon = (dockItemOf(w.app.id) || dock).getBoundingClientRect();
   const d = desktop.getBoundingClientRect();
   const dx = icon.left + icon.width / 2 - d.left - (r.x + r.w / 2);
   const dy = icon.top - d.top - (r.y + r.h / 2);
@@ -470,29 +471,184 @@ window.Desktop = {
 };
 
 // ---- Dock(從 plugin 清單產生) ----
+// App 太多時: 圖示自動縮小; 縮到最小還放不下, 其餘收進「所有 App」面板。
+// 使用者可以在面板裡選哪些 App 放在 Dock(存在這台瀏覽器)。
+const DOCK_KEY = "cng6.dock.hidden";
+const DOCK_MAX = 52;
+const DOCK_MIN = 38;
+let dockHidden = new Set();
+try {
+  dockHidden = new Set(JSON.parse(localStorage.getItem(DOCK_KEY) || "[]"));
+} catch {}
+
+function saveDockHidden() {
+  try {
+    localStorage.setItem(DOCK_KEY, JSON.stringify([...dockHidden]));
+  } catch {}
+}
+
+function dockItemOf(id) {
+  return dock.querySelector(`.dock-item[data-app="${CSS.escape(id)}"]`);
+}
+
+function dockClick(app) {
+  const w = wins.get(app.id);
+  if (!w) openApp(app);
+  else if (w.minimized) unminimize(w);
+  else if (topVisible() === app.id) minimize(w);
+  else focusWin(app.id);
+}
+
+function dockButton(id, title, iconEl, onClick) {
+  const item = document.createElement("button");
+  item.className = "dock-item";
+  item.dataset.app = id;
+  item.setAttribute("aria-label", title);
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = title;
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  item.append(label, iconEl, dot);
+  item.addEventListener("click", onClick);
+  return item;
+}
+
+/** 決定 Dock 上放哪些 App 與圖示大小 */
+function dockLayout() {
+  const want = APPS.filter((a) => !dockHidden.has(a.id) || wins.has(a.id));
+  const avail = window.innerWidth - 28; // Dock 左右留白 + 內距
+  const slot = (size) => size * 1.2; // 圖示 + 間距
+  const n = want.length + 1; // + 「所有 App」
+  const size = Math.max(DOCK_MIN, Math.min(DOCK_MAX, Math.floor(avail / n / 1.2)));
+  const cap = Math.max(1, Math.floor(avail / slot(size)) - 1);
+  if (want.length <= cap) return { size, shown: want };
+  // 放不下: 執行中的優先, 其餘依原本順序補滿
+  const keep = new Set(want.filter((a) => wins.has(a.id)).slice(0, cap).map((a) => a.id));
+  for (const a of want) {
+    if (keep.size >= cap) break;
+    keep.add(a.id);
+  }
+  return { size, shown: want.filter((a) => keep.has(a.id)) };
+}
+
 function buildDock() {
+  const { size, shown } = dockLayout();
+  dock.style.setProperty("--dock-icon", `${size}px`);
   dock.replaceChildren();
-  for (const app of APPS) {
-    const item = document.createElement("button");
-    item.className = "dock-item";
-    item.dataset.app = app.id;
-    const label = document.createElement("span");
-    label.className = "label";
-    label.textContent = app.title;
-    const dot = document.createElement("span");
-    dot.className = "dot";
-    item.append(label, Apps.icon(app.icon, app.color), dot);
+  for (const app of shown) {
+    const item = dockButton(app.id, app.title, Apps.icon(app.icon, app.color), () => dockClick(app));
     if (wins.has(app.id)) item.classList.add("running");
-    item.addEventListener("click", () => {
-      const w = wins.get(app.id);
-      if (!w) openApp(app);
-      else if (w.minimized) unminimize(w);
-      else if (topVisible() === app.id) minimize(w);
-      else focusWin(app.id);
-    });
     dock.appendChild(item);
   }
+  const all = document.createElement("span");
+  all.className = "app-icon dock-all-icon";
+  all.innerHTML = `<svg viewBox="0 0 24 24" fill="#fff"><circle cx="6" cy="6" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>`;
+  const allBtn = dockButton("__all", "所有 App", all, (e) => {
+    e.stopPropagation();
+    toggleLauncher();
+  });
+  allBtn.classList.add("dock-all");
+  dock.appendChild(allBtn);
+  if (launcher && !launcher.hidden) paintLauncher();
 }
+
+// ---- 所有 App 面板 ----
+let launcher = null;
+let launcherEdit = false;
+
+function toggleLauncher(open) {
+  if (!launcher) makeLauncher();
+  const show = open ?? launcher.hidden;
+  launcher.hidden = !show;
+  dockItemOf("__all")?.classList.toggle("running", show);
+  if (show) {
+    launcherEdit = false;
+    launcher.querySelector(".lp-search").value = "";
+    paintLauncher();
+    if (matchMedia("(hover: hover)").matches) launcher.querySelector(".lp-search").focus();
+  }
+}
+
+function makeLauncher() {
+  launcher = document.createElement("div");
+  launcher.id = "launcher";
+  launcher.hidden = true;
+  launcher.innerHTML = `
+    <div class="lp-head">
+      <input class="lp-search" type="search" placeholder="搜尋 App" autocomplete="off">
+      <button class="lp-edit" type="button">編輯 Dock</button>
+    </div>
+    <div class="lp-hint" hidden>點選 App 決定要不要放在 Dock(打勾的會顯示)。執行中的 App 一定會出現在 Dock。</div>
+    <div class="lp-grid"></div>`;
+  document.body.appendChild(launcher);
+  const search = launcher.querySelector(".lp-search");
+  search.addEventListener("input", paintLauncher);
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") launcher.querySelector(".lp-tile")?.click();
+  });
+  launcher.querySelector(".lp-edit").addEventListener("click", () => {
+    launcherEdit = !launcherEdit;
+    paintLauncher();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!launcher.hidden && !launcher.contains(e.target) && !e.target.closest(".dock-all")) toggleLauncher(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !launcher.hidden) toggleLauncher(false);
+  });
+}
+
+function paintLauncher() {
+  const q = launcher.querySelector(".lp-search").value.trim().toLowerCase();
+  launcher.classList.toggle("editing", launcherEdit);
+  launcher.querySelector(".lp-edit").textContent = launcherEdit ? "完成" : "編輯 Dock";
+  launcher.querySelector(".lp-hint").hidden = !launcherEdit;
+  const grid = launcher.querySelector(".lp-grid");
+  grid.replaceChildren();
+  for (const app of APPS) {
+    if (q && !app.title.toLowerCase().includes(q) && !app.id.includes(q)) continue;
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "lp-tile";
+    const name = document.createElement("span");
+    name.className = "lp-name";
+    name.textContent = app.title;
+    tile.append(Apps.icon(app.icon, app.color), name);
+    if (wins.has(app.id)) tile.classList.add("running");
+    if (launcherEdit) {
+      const pinned = !dockHidden.has(app.id);
+      const mark = document.createElement("span");
+      mark.className = "lp-mark" + (pinned ? " on" : "");
+      mark.textContent = pinned ? "✓" : "";
+      tile.appendChild(mark);
+    }
+    tile.addEventListener("click", () => {
+      if (launcherEdit) {
+        if (dockHidden.has(app.id)) dockHidden.delete(app.id);
+        else dockHidden.add(app.id);
+        saveDockHidden();
+        buildDock();
+        return;
+      }
+      toggleLauncher(false);
+      window.DeskNav.openApp(app.id);
+    });
+    grid.appendChild(tile);
+  }
+  if (!grid.children.length) {
+    const empty = document.createElement("div");
+    empty.className = "lp-empty";
+    empty.textContent = "找不到 App";
+    grid.appendChild(empty);
+  }
+}
+
+let dockResizeTimer = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(dockResizeTimer);
+  dockResizeTimer = setTimeout(buildDock, 120);
+});
 
 APPS = buildApps([]);
 buildDock();

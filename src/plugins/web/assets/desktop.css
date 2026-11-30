@@ -701,7 +701,8 @@ body.dragging * {
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  gap: calc(var(--dock-icon, 52px) * 0.19);
+  max-width: calc(100vw - 16px);
   padding: 8px 12px 6px;
   background: var(--dock-bg);
   border: 1px solid var(--dock-border);
@@ -724,9 +725,9 @@ body.dragging * {
 }
 
 .dock-item .app-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
+  width: var(--dock-icon, 52px);
+  height: var(--dock-icon, 52px);
+  border-radius: calc(var(--dock-icon, 52px) * 0.23);
   display: grid;
   place-items: center;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
@@ -743,8 +744,195 @@ body.dragging * {
 }
 
 .dock-item .app-icon svg {
+  width: calc(var(--dock-icon, 52px) * 0.58);
+  height: calc(var(--dock-icon, 52px) * 0.58);
+}
+
+/* 「所有 App」按鈕: 和其他 App 之間隔一條線 */
+.dock-item.dock-all {
+  margin-left: 2px;
+  padding-left: calc(var(--dock-icon, 52px) * 0.19);
+  border-left: 1px solid var(--dock-border);
+}
+
+.dock-all-icon {
+  background: linear-gradient(180deg, #8e8e93, #636366);
+}
+
+/* 觸控螢幕沒有 hover: 不放大、不顯示名稱 */
+@media (hover: none) {
+  .dock-item:hover .app-icon {
+    transform: none;
+  }
+
+  .dock-item:hover .label {
+    opacity: 0;
+  }
+}
+
+/* ---- 所有 App 面板 ---- */
+#launcher {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--dock-gap) + var(--dock-icon, 52px) + 34px);
+  z-index: 100001;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - var(--menubar-h) - 140px));
+  padding: 14px;
+  border: 1px solid var(--dock-border);
+  border-radius: 18px;
+  background: var(--menu-bg);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%);
+}
+
+#launcher[hidden] {
+  display: none;
+}
+
+.lp-head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lp-search {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--win-border);
+  border-radius: 9px;
+  background: var(--win-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.lp-search:focus {
+  border-color: var(--accent);
+}
+
+.lp-edit {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--btn-hover);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#launcher.editing .lp-edit {
+  background: var(--accent);
+  color: #fff;
+}
+
+.lp-hint {
+  flex: none;
+  margin: -2px 2px 10px;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lp-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lp-tile:hover {
+  background: var(--btn-hover);
+}
+
+.lp-tile .app-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+}
+
+.lp-tile .app-icon svg {
   width: 30px;
   height: 30px;
+}
+
+.lp-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lp-tile.running .lp-name::after {
+  content: " ·";
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.lp-mark {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 34px);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--text-dim);
+  border-radius: 50%;
+  background: var(--menu-bg);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.lp-mark.on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+#launcher.editing .lp-tile .app-icon {
+  opacity: 0.55;
+}
+
+#launcher.editing .lp-tile:has(.lp-mark.on) .app-icon {
+  opacity: 1;
+}
+
+.lp-empty {
+  grid-column: 1 / -1;
+  padding: 24px;
+  color: var(--text-dim);
+  text-align: center;
 }
 
 .dock-item .label {
