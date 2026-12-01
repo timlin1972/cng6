@@ -97,6 +97,8 @@ const NOTES_CSS: &str = include_str!("assets/notes.css");
 const CALENDAR_CSS: &str = include_str!("assets/calendar.css");
 const DROP_CSS: &str = include_str!("assets/drop.css");
 const DROP_JS: &str = include_str!("assets/drop.js");
+const OLDPLACE_CSS: &str = include_str!("assets/oldplace.css");
+const OLDPLACE_JS: &str = include_str!("assets/oldplace.js");
 const CALENDAR_JS: &str = include_str!("assets/calendar.js");
 const NOTES_JS: &str = include_str!("assets/notes.js");
 /// 相簿(PC 與手機共用)
@@ -162,6 +164,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*CALENDARJS*/", CALENDAR_JS, 1)
             .replacen("/*DROPCSS*/", DROP_CSS, 1)
             .replacen("/*DROPJS*/", DROP_JS, 1)
+            .replacen("/*OLDPLACECSS*/", OLDPLACE_CSS, 1)
+            .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
@@ -203,6 +207,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*CALENDARJS*/", CALENDAR_JS, 1)
             .replacen("/*DROPCSS*/", DROP_CSS, 1)
             .replacen("/*DROPJS*/", DROP_JS, 1)
+            .replacen("/*OLDPLACECSS*/", OLDPLACE_CSS, 1)
+            .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)

@@ -43,7 +43,7 @@ pub fn router(ai: Shared) -> Router {
 }
 
 /// 在這台處理, 或轉給放 API key 的那台
-async fn dispatch(State(ai): State<Shared>, req: Request, next: axum::middleware::Next) -> Response {
+pub(super) async fn dispatch(State(ai): State<Shared>, req: Request, next: axum::middleware::Next) -> Response {
     let hop = req.headers().contains_key(ai::HOP_HEADER);
     let key_route = req.uri().path() == "/api/ai/key";
     match ai.remote() {

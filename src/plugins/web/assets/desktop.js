@@ -19,7 +19,7 @@ const CORE = {
   },
 };
 // 自訂畫面的預設大小
-const VIEW_SIZE = { system: [980, 720], music: [1040, 700], weather: [820, 720], worldclock: [820, 620], books: [1040, 760], files: [1000, 660], cluster: [900, 640], mail: [1080, 700], terminal: [900, 560], todo: [560, 680], calendar: [1040, 720], drop: [620, 720], notes: [960, 680], photos: [1000, 720], invoice: [860, 680], ai: [940, 720] };
+const VIEW_SIZE = { system: [980, 720], music: [1040, 700], weather: [820, 720], worldclock: [820, 620], books: [1040, 760], files: [1000, 660], cluster: [900, 640], mail: [1080, 700], terminal: [900, 560], todo: [560, 680], calendar: [1040, 720], drop: [620, 720], notes: [960, 680], photos: [1000, 720], invoice: [860, 680], ai: [940, 720], oldplace: [1060, 720] };
 
 let APPS = [];
 

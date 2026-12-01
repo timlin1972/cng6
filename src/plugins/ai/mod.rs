@@ -269,6 +269,26 @@ impl Shared {
         self.0.model.read().unwrap().clone()
     }
 
+    /// 單次問答, 要求回傳 JSON(給其他 plugin 用, 例如古地名)。會花幾秒, 不要在 async 裡直接呼叫
+    pub fn ask_json(&self, prompt: &str) -> Result<Value, String> {
+        let key = self.0.key.read().unwrap().clone();
+        if key.is_empty() {
+            return Err("還沒有設定 AI 的 API key(到 AI app 設定)".into());
+        }
+        let parts = vec![json!({ "text": prompt })];
+        let model = self.model();
+        let mut tries = 0;
+        loop {
+            match gemini::generate_json(&key, &model, parts.clone()) {
+                Err(e) if tries < 1 && (e.contains("太忙") || e.contains("沒有回應")) => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                r => return r,
+            }
+        }
+    }
+
     pub fn me(&self) -> String {
         self.0.deps.cluster.name()
     }

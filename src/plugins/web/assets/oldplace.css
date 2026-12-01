@@ -1,0 +1,446 @@
+/* cng6 古地名(PC 視窗與手機共用) */
+
+.gp-root {
+  --gp-bg: #ffffff;
+  --gp-side: #f5f5f7;
+  --gp-card: #ffffff;
+  --gp-line: rgba(0, 0, 0, 0.09);
+  --gp-text: #1d1d1f;
+  --gp-text-2: #6e6e73;
+  --gp-text-3: #a1a1a6;
+  --gp-accent: #e07800;
+  --gp-danger: #d03b3b;
+
+  display: flex;
+  height: 100%;
+  background: var(--gp-bg);
+  color: var(--gp-text);
+  font-size: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .gp-root {
+    --gp-bg: #1e1e20;
+    --gp-side: #232326;
+    --gp-card: #2c2c2f;
+    --gp-line: rgba(255, 255, 255, 0.09);
+    --gp-text: #f5f5f7;
+    --gp-text-2: #a1a1a6;
+    --gp-text-3: #6e6e73;
+    --gp-accent: #ff9f0a;
+    --gp-danger: #ff6b6b;
+  }
+}
+
+:root[data-theme="dark"] .gp-root {
+  --gp-bg: #1e1e20;
+  --gp-side: #232326;
+  --gp-card: #2c2c2f;
+  --gp-line: rgba(255, 255, 255, 0.09);
+  --gp-text: #f5f5f7;
+  --gp-text-2: #a1a1a6;
+  --gp-text-3: #6e6e73;
+  --gp-accent: #ff9f0a;
+  --gp-danger: #ff6b6b;
+}
+
+.gp-root button,
+.gp-root input {
+  font: inherit;
+  color: inherit;
+}
+
+.gp-root [hidden] {
+  display: none !important;
+}
+
+/* ---- 版面: PC 左邊清單、右邊地圖; 手機上面地圖、下面清單 ---- */
+.gp-pc {
+  flex-direction: row-reverse;
+}
+
+.gp-pc .gp-side {
+  flex: none;
+  width: 360px;
+  overflow-y: auto;
+  border-right: 1px solid var(--gp-line);
+}
+
+.gp-pc .gp-mapwrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.gp-mobile {
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.gp-mobile .gp-mapwrap {
+  flex: none;
+  height: 46vh;
+}
+
+.gp-mapwrap {
+  position: relative;
+  isolation: isolate;
+}
+
+.gp-map {
+  position: absolute;
+  inset: 0;
+  background: #dfe7ec;
+}
+
+.gp-map-note {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 500;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(30, 30, 32, 0.85);
+  color: #fff;
+  transform: translateX(-50%);
+}
+
+.gp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: var(--gp-side);
+}
+
+/* ---- 查詢 ---- */
+.gp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gp-row {
+  display: flex;
+  gap: 8px;
+}
+
+.gp-q,
+.gp-hint {
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--gp-line);
+  border-radius: 10px;
+  background: var(--gp-card);
+  outline: none;
+}
+
+.gp-q {
+  flex: 1;
+  font-size: 16px !important;
+}
+
+.gp-hint {
+  font-size: 13px !important;
+}
+
+.gp-q:focus,
+.gp-hint:focus {
+  border-color: var(--gp-accent);
+}
+
+.gp-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--gp-accent);
+  color: #fff !important;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gp-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gp-link {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--gp-accent) !important;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.gp-link.danger {
+  color: var(--gp-danger) !important;
+}
+
+.gp-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--gp-text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.gp-spin {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--gp-line);
+  border-top-color: var(--gp-accent);
+  border-radius: 50%;
+  animation: gp-spin 0.8s linear infinite;
+}
+
+@keyframes gp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gp-err {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--gp-danger) 14%, transparent);
+  color: var(--gp-danger);
+  font-size: 13px;
+}
+
+/* ---- 結果 ---- */
+.gp-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gp-res-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.gp-res-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 22px;
+}
+
+.gp-res-head small {
+  margin-left: 8px;
+  color: var(--gp-text-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.gp-res-acts {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.gp-summary {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.gp-none {
+  margin: 0;
+  color: var(--gp-text-2);
+}
+
+.gp-spot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--gp-line);
+  border-left: 4px solid var(--c);
+  border-radius: 10px;
+  background: var(--gp-card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gp-spot:hover {
+  border-color: var(--c);
+}
+
+.gp-spot-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gp-sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.gp-era {
+  color: var(--gp-text-2);
+  font-size: 13px;
+}
+
+.gp-kind {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  color: var(--c);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gp-modern {
+  font-weight: 600;
+}
+
+.gp-line,
+.gp-note {
+  color: var(--gp-text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.gp-approx {
+  color: var(--gp-text-3);
+  font-size: 12px;
+}
+
+.gp-related {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--gp-text-2);
+  font-size: 13px;
+}
+
+.gp-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--gp-line);
+  border-radius: 999px;
+  background: var(--gp-card);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.gp-chip:hover {
+  border-color: var(--gp-accent);
+}
+
+/* ---- 紀錄 ---- */
+.gp-hist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--gp-line);
+}
+
+.gp-hist-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.gp-hist-head b {
+  flex: 1;
+}
+
+.gp-all-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--gp-text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.gp-empty {
+  padding: 12px 0;
+  color: var(--gp-text-3);
+  line-height: 1.6;
+}
+
+.gp-hrow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gp-hrow:hover {
+  background: var(--gp-line);
+}
+
+.gp-hrow.on {
+  background: color-mix(in srgb, var(--gp-accent) 16%, transparent);
+}
+
+.gp-hrow b {
+  flex: none;
+}
+
+.gp-hrow span {
+  overflow: hidden;
+  color: var(--gp-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- 地圖上的點與名稱 ---- */
+.gp-pin {
+  overflow: visible;
+}
+
+.gp-dot {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-sizing: border-box;
+}
+
+.gp-tag {
+  position: absolute;
+  top: -4px;
+  left: 18px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1d1d1f;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.gp-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}

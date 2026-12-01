@@ -93,6 +93,29 @@ pub fn name(lat: f64, lng: f64) -> Option<&'static str> {
     district.or(big).or(near).map(|(_, p)| p.name)
 }
 
+/// 依名稱找地點(繁簡、大小寫不分; 會去掉「市、縣、區」等字尾再比), 回傳離 `near` 最近的那個與距離(公里)
+pub fn find_near(name: &str, near: (f64, f64)) -> Option<(&'static str, f64, f64, f64)> {
+    let want = strip_suffix(&crate::zhfold::fold(name.trim()));
+    if want.chars().count() < 2 {
+        return None;
+    }
+    index()
+        .places
+        .iter()
+        .filter(|p| strip_suffix(&crate::zhfold::fold(p.name)) == want)
+        .map(|p| (p.name, p.lat, p.lng, km(near, (p.lat, p.lng))))
+        .min_by(|a, b| a.3.total_cmp(&b.3))
+}
+
+fn strip_suffix(s: &str) -> String {
+    for suf in ["自治州", "自治县", "地区", "市", "县", "区", "镇", "乡", "州"] {
+        if let Some(t) = s.strip_suffix(suf).filter(|t| t.chars().count() >= 2) {
+            return t.to_string();
+        }
+    }
+    s.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +134,11 @@ mod tests {
         assert_eq!(name(34.6500, 135.5100), Some("大阪"));
         assert_eq!(name(20.0, 140.0), None);
         assert!((km((25.0, 121.0), (26.0, 121.0)) - 111.2).abs() < 0.5);
+        // 依名稱找(繁簡不分、去掉市)
+        let (n, lat, _, _) = find_near("開封市", (34.8, 114.3)).unwrap();
+        assert_eq!(n, "开封");
+        assert!((lat - 34.8).abs() < 0.1);
+        assert!(find_near("武威", (37.9, 102.6)).unwrap().3 < 20.0);
+        assert!(find_near("不存在的地方", (0.0, 0.0)).is_none());
     }
 }
