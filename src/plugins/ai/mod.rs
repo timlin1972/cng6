@@ -271,11 +271,15 @@ impl Shared {
 
     /// 單次問答, 要求回傳 JSON(給其他 plugin 用, 例如古地名)。會花幾秒, 不要在 async 裡直接呼叫
     pub fn ask_json(&self, prompt: &str) -> Result<Value, String> {
+        self.ask_json_parts(vec![json!({ "text": prompt })])
+    }
+
+    /// 同 `ask_json`, 可以帶圖片(例如讀截圖)
+    pub fn ask_json_parts(&self, parts: Vec<Value>) -> Result<Value, String> {
         let key = self.0.key.read().unwrap().clone();
         if key.is_empty() {
             return Err("還沒有設定 AI 的 API key(到 AI app 設定)".into());
         }
-        let parts = vec![json!({ "text": prompt })];
         let model = self.model();
         let mut tries = 0;
         loop {
@@ -1067,7 +1071,7 @@ impl Shared {
 }
 
 /// 標準的 base64(有補 =)
-fn b64(data: &[u8]) -> String {
+pub fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {

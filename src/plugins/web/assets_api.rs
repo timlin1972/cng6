@@ -1,0 +1,131 @@
+//! 資產 API(只存一台: AI 在別台時整組轉給那台)
+//!
+//! - GET    /api/assets                         帳戶、各幣別餘額與對帳、總資產、匯率、分類
+//! - POST   /api/assets/accounts                新增帳戶 {name, bank, last4, note, wallets:[{cur, start_date, start_balance}]}
+//! - PUT    /api/assets/accounts/{id}           修改帳戶
+//! - DELETE /api/assets/accounts/{id}           刪除帳戶(連同交易)
+//! - GET    /api/assets/accounts/{id}/txns      交易(依時間先後, 含算出來的餘額)與對帳點
+//! - POST   /api/assets/accounts/{id}/txns      手動新增一筆
+//! - PUT    /api/assets/txns/{id}               修改一筆; DELETE 刪除
+//! - POST   /api/assets/accounts/{id}/checkpoints  新增對帳點; DELETE /api/assets/checkpoints/{id}
+//! - PUT    /api/assets/categories              換整個分類清單
+//! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
+//! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
+//! - POST   /api/assets/import                  確認匯入
+
+use axum::Json;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::plugins::assets::{AccountInput, Category, CheckpointInput, ImportReq, Shared, TxnInput};
+
+/// 截圖最大(手機截圖通常 1~5 MB)
+const MAX_IMAGE: usize = 20 * 1024 * 1024;
+
+pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
+    Router::new()
+        .route("/api/assets", get(overview))
+        .route("/api/assets/accounts", post(add_account))
+        .route("/api/assets/accounts/{id}", put(update_account).delete(delete_account))
+        .route("/api/assets/accounts/{id}/txns", get(txns).post(add_txn))
+        .route("/api/assets/accounts/{id}/checkpoints", post(add_checkpoint))
+        .route("/api/assets/txns/{id}", put(update_txn).delete(delete_txn))
+        .route("/api/assets/checkpoints/{id}", delete(delete_checkpoint))
+        .route("/api/assets/categories", put(set_categories))
+        .route("/api/assets/scan", put(scan))
+        .route("/api/assets/preview", post(preview))
+        .route("/api/assets/import", post(import))
+        .route_layer(axum::middleware::from_fn_with_state(ai, super::ai_api::dispatch))
+        .layer(DefaultBodyLimit::max(MAX_IMAGE))
+        .with_state(s)
+}
+
+fn err(msg: impl Into<String>) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": msg.into() }))).into_response()
+}
+
+fn reply<T: serde::Serialize>(r: Result<T, String>) -> Response {
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(e),
+    }
+}
+
+/// 會寫檔或花時間的放到 blocking thread
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+async fn overview(State(s): State<Shared>) -> Response {
+    Json(s.overview()).into_response()
+}
+
+async fn add_account(State(s): State<Shared>, Json(a): Json<AccountInput>) -> Response {
+    reply(blocking(move || s.add_account(&a)).await)
+}
+
+async fn update_account(State(s): State<Shared>, Path(id): Path<String>, Json(a): Json<AccountInput>) -> Response {
+    reply(blocking(move || s.update_account(&id, &a)).await)
+}
+
+async fn delete_account(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.delete_account(&id).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn txns(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(s.txns(&id).map(|(txns, checkpoints)| json!({ "txns": txns, "checkpoints": checkpoints })))
+}
+
+async fn add_txn(State(s): State<Shared>, Path(id): Path<String>, Json(t): Json<TxnInput>) -> Response {
+    reply(blocking(move || s.add_txn(&id, &t)).await)
+}
+
+async fn update_txn(State(s): State<Shared>, Path(id): Path<String>, Json(t): Json<TxnInput>) -> Response {
+    reply(blocking(move || s.update_txn(&id, &t)).await)
+}
+
+async fn delete_txn(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.delete_txn(&id).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn add_checkpoint(State(s): State<Shared>, Path(id): Path<String>, Json(c): Json<CheckpointInput>) -> Response {
+    reply(blocking(move || s.add_checkpoint(&id, &c)).await)
+}
+
+async fn delete_checkpoint(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.delete_checkpoint(&id).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn set_categories(State(s): State<Shared>, Json(list): Json<Vec<Category>>) -> Response {
+    reply(blocking(move || s.set_categories(&list)).await)
+}
+
+#[derive(Deserialize)]
+struct ScanQ {
+    account: String,
+}
+
+async fn scan(State(s): State<Shared>, Query(q): Query<ScanQ>, headers: HeaderMap, body: Bytes) -> Response {
+    let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif") {
+        return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)");
+    }
+    if body.is_empty() {
+        return err("沒有收到圖片");
+    }
+    reply(blocking(move || s.scan(&q.account, &body, &mime)).await)
+}
+
+async fn preview(State(s): State<Shared>, Json(r): Json<ImportReq>) -> Response {
+    reply(s.preview(&r).map(|w| json!({ "wallets": w })))
+}
+
+async fn import(State(s): State<Shared>, Json(r): Json<ImportReq>) -> Response {
+    reply(blocking(move || s.import(&r).map(|n| json!({ "ok": true, "added": n }))).await)
+}

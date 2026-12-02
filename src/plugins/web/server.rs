@@ -138,6 +138,7 @@ pub struct Services {
     pub push: super::push::Shared,
     pub ai: crate::plugins::ai::Shared,
     pub oldplace: crate::plugins::oldplace::Shared,
+    pub assets: crate::plugins::assets::Shared,
 }
 
 /// 啟動伺服器。成功時回傳 handle 與要顯示的提示訊息。
@@ -416,6 +417,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(push)
         .merge(super::ai_api::router(state.services.ai.clone()))
         .merge(super::oldplace_api::router(state.services.oldplace.clone(), state.services.ai.clone()))
+        .merge(super::assets_api::router(state.services.assets.clone(), state.services.ai.clone()))
         .merge(books)
         .merge(files)
 }

@@ -5,6 +5,7 @@
 //! - 請求紀錄透過 channel 傳回, 在 `on_tick` 時輸出到 Message
 
 mod ai_api;
+mod assets_api;
 mod books_api;
 mod cli_api;
 mod cluster_api;

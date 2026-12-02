@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod assets;
 pub mod books;
 pub mod calendar;
 pub mod cluster;

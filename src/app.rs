@@ -243,6 +243,9 @@ impl App {
         // 古地名: 用 AI 查舊地名在今天的哪裡, 標在地圖上
         let oldplace = crate::plugins::oldplace::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::oldplace::Oldplace::new(oldplace.clone())));
+        // 資產: 銀行帳戶(截圖給 AI 讀交易), 只存一台(和 AI 同一台)
+        let assets = crate::plugins::assets::Shared::new(ai.clone());
+        app.register(Box::new(crate::plugins::assets::Assets::new(assets.clone())));
         // 終端機: 網頁上的 shell(cluster 也能開別台的)
         let terminal = terminal::Shared::new();
         app.register(Box::new(Terminal::new(terminal.clone())));
@@ -365,6 +368,7 @@ impl App {
                 push,
                 ai,
                 oldplace,
+                assets,
             },
         )));
         app

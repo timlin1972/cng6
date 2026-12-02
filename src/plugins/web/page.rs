@@ -97,6 +97,8 @@ const NOTES_CSS: &str = include_str!("assets/notes.css");
 const CALENDAR_CSS: &str = include_str!("assets/calendar.css");
 const DROP_CSS: &str = include_str!("assets/drop.css");
 const DROP_JS: &str = include_str!("assets/drop.js");
+const ASSETS_CSS: &str = include_str!("assets/assets.css");
+const ASSETS_JS: &str = include_str!("assets/assets.js");
 const OLDPLACE_CSS: &str = include_str!("assets/oldplace.css");
 const OLDPLACE_JS: &str = include_str!("assets/oldplace.js");
 const CALENDAR_JS: &str = include_str!("assets/calendar.js");
@@ -165,6 +167,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*DROPCSS*/", DROP_CSS, 1)
             .replacen("/*DROPJS*/", DROP_JS, 1)
             .replacen("/*OLDPLACECSS*/", OLDPLACE_CSS, 1)
+            .replacen("/*ASSETSCSS*/", ASSETS_CSS, 1)
+            .replacen("/*ASSETSJS*/", ASSETS_JS, 1)
             .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
@@ -208,6 +212,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*DROPCSS*/", DROP_CSS, 1)
             .replacen("/*DROPJS*/", DROP_JS, 1)
             .replacen("/*OLDPLACECSS*/", OLDPLACE_CSS, 1)
+            .replacen("/*ASSETSCSS*/", ASSETS_CSS, 1)
+            .replacen("/*ASSETSJS*/", ASSETS_JS, 1)
             .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
