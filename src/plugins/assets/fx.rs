@@ -3,6 +3,8 @@
 //!
 //! - 讀的時候發現超過 12 小時沒更新, 就在背景抓(不會卡住畫面)
 //! - 存在 `assets-fx.json`, 重新啟動或連不上網路時用上次的
+//! - 每天的匯率另外留一份(`assets-fx-history.json`), 統計過去的月份時用當時的匯率;
+//!   開始記錄之前的日子用最早的那份
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -32,9 +34,13 @@ pub struct Rates {
     pub error: String,
 }
 
+/// 日期 → (幣別 → 台幣)
+pub type History = BTreeMap<String, BTreeMap<String, f64>>;
+
 struct Inner {
     file: Mutex<PathBuf>,
     rates: Mutex<Rates>,
+    history: Mutex<History>,
     busy: AtomicBool,
     last_try: Mutex<i64>,
 }
@@ -78,14 +84,46 @@ fn fetch() -> Result<Rates, String> {
     parse(&v)
 }
 
+fn history_path(p: &std::path::Path) -> PathBuf {
+    p.with_file_name("assets-fx-history.json")
+}
+
+/// 某天的匯率: 那天或之前最近的一份; 都比那天晚就用最早的; 都沒有就用 `now`
+pub fn rate_on(h: &History, now: &BTreeMap<String, f64>, date: &str, cur: &str) -> Option<f64> {
+    if cur == "TWD" {
+        return Some(1.0);
+    }
+    h.range(..=date.to_string())
+        .rev()
+        .find_map(|(_, r)| r.get(cur).copied())
+        .or_else(|| h.values().find_map(|r| r.get(cur).copied()))
+        .or_else(|| now.get(cur).copied())
+}
+
 impl Fx {
+    /// 每天的匯率紀錄
+    pub fn history(&self) -> History {
+        self.0.history.lock().unwrap().clone()
+    }
+
     pub fn new() -> Self {
-        Self(Arc::new(Inner { file: Mutex::new(PathBuf::from("assets-fx.json")), rates: Mutex::new(Rates::default()), busy: AtomicBool::new(false), last_try: Mutex::new(0) }))
+        Self(Arc::new(Inner {
+            file: Mutex::new(PathBuf::from("assets-fx.json")),
+            rates: Mutex::new(Rates::default()),
+            history: Mutex::new(History::new()),
+            busy: AtomicBool::new(false),
+            last_try: Mutex::new(0),
+        }))
     }
 
     pub fn set_file(&self, path: PathBuf) {
         let r: Rates = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut h: History = std::fs::read(history_path(&path)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if !r.date.is_empty() && !r.rates.is_empty() {
+            h.entry(r.date.clone()).or_insert_with(|| r.rates.clone());
+        }
         *self.0.rates.lock().unwrap() = r;
+        *self.0.history.lock().unwrap() = h;
         *self.0.file.lock().unwrap() = path;
     }
 
@@ -102,6 +140,11 @@ impl Fx {
                     Ok(new) => {
                         let path = me.0.file.lock().unwrap().clone();
                         let _ = std::fs::write(&path, serde_json::to_vec_pretty(&new).unwrap_or_default());
+                        if !new.date.is_empty() {
+                            let mut h = me.0.history.lock().unwrap();
+                            h.insert(new.date.clone(), new.rates.clone());
+                            let _ = std::fs::write(history_path(&path), serde_json::to_vec(&*h).unwrap_or_default());
+                        }
                         *me.0.rates.lock().unwrap() = new;
                     }
                     Err(e) => me.0.rates.lock().unwrap().error = e,
@@ -126,5 +169,15 @@ mod tests {
         assert!(!r.rates.contains_key("TWD") && !r.rates.contains_key("BAD"));
         assert!(r.date.starts_with("2026-"));
         assert!(parse(&json!({ "result": "error", "error-type": "x" })).is_err());
+        let mut h = History::new();
+        h.insert("2026-11-10".into(), BTreeMap::from([("USD".to_string(), 32.0)]));
+        h.insert("2026-11-20".into(), BTreeMap::from([("USD".to_string(), 33.0)]));
+        let now = BTreeMap::from([("USD".to_string(), 34.0), ("JPY".to_string(), 0.2)]);
+        assert_eq!(rate_on(&h, &now, "2026-11-15", "USD"), Some(32.0));
+        assert_eq!(rate_on(&h, &now, "2026-12-01", "USD"), Some(33.0));
+        assert_eq!(rate_on(&h, &now, "2026-01-01", "USD"), Some(32.0));
+        assert_eq!(rate_on(&h, &now, "2026-01-01", "JPY"), Some(0.2));
+        assert_eq!(rate_on(&h, &now, "2026-01-01", "TWD"), Some(1.0));
+        assert_eq!(rate_on(&h, &now, "2026-01-01", "XYZ"), None);
     }
 }

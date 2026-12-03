@@ -7,6 +7,7 @@
 //! - 分類: AI 先建議; 匯入時記住「摘要 → 分類」, 下次同樣的摘要直接套用
 //! - 轉帳(`transfer`): 自己的帳戶之間(或同一帳戶的不同幣別: 換匯), 兩邊各一筆交易, 用 link 連在一起
 //! - 匯率(`fx`): 每天抓一次, 外幣換成台幣算總資產
+//! - 統計(`report`): 每月收支(依分類)、總資產走勢
 //! - 全部存在 `assets.json`, 只存一台(和 AI 同一台, 網頁的請求會轉過去)
 
 use std::collections::BTreeMap;
@@ -22,6 +23,7 @@ use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 
 pub mod fx;
+pub mod report;
 pub mod scan;
 pub mod transfer;
 
@@ -734,6 +736,22 @@ impl Shared {
         apply_import(&mut copy, req)?;
         let acc = copy.accounts.iter().find(|a| a.id == req.account).unwrap();
         Ok(account_view(&copy, acc, &fx.rates).views)
+    }
+
+    /// 統計: 每月收支與總資產走勢(account 空字串 = 全部帳戶; months 0 = 全部)
+    pub fn report(&self, account: &str, months: u32) -> report::Report {
+        let now = self.0.fx.get().rates;
+        let hist = self.0.fx.history();
+        let st = self.0.store.lock().unwrap();
+        report::build(&st, &hist, &now, account, months, &today())
+    }
+
+    /// 統計裡某個分類的交易(month 空字串 = 從 from 到今天)
+    pub fn report_rows(&self, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<report::Row> {
+        let now = self.0.fx.get().rates;
+        let hist = self.0.fx.history();
+        let st = self.0.store.lock().unwrap();
+        report::rows(&st, &hist, &now, account, month, from, cat, income)
     }
 
     pub fn import(&self, req: &ImportReq) -> Result<usize, String> {

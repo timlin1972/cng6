@@ -14,6 +14,8 @@
 //! - POST   /api/assets/transfers/{link}/unlink 取消配對(兩邊變回一般交易)
 //! - GET    /api/assets/txns/{id}/candidates    可以和這筆配對成轉帳的交易
 //! - POST   /api/assets/pair                    {a, b} 把兩筆配對成轉帳
+//! - GET    /api/assets/report?account=&months=12          每月收支、總資產走勢
+//! - GET    /api/assets/report/rows?account=&month=&from=&cat=&kind=in|out  某個分類的交易
 //! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
 //! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
 //! - POST   /api/assets/import                  確認匯入
@@ -49,6 +51,8 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
         .route("/api/assets/transfers/{link}/unlink", post(unlink_transfer))
         .route("/api/assets/txns/{id}/candidates", get(candidates))
         .route("/api/assets/pair", post(pair))
+        .route("/api/assets/report", get(report))
+        .route("/api/assets/report/rows", get(report_rows))
         .route("/api/assets/scan", put(scan))
         .route("/api/assets/preview", post(preview))
         .route("/api/assets/import", post(import))
@@ -173,4 +177,33 @@ struct PairReq {
 
 async fn pair(State(s): State<Shared>, Json(r): Json<PairReq>) -> Response {
     reply(blocking(move || s.pair(&r.a, &r.b).map(|link| json!({ "link": link }))).await)
+}
+
+#[derive(Deserialize)]
+struct ReportQ {
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    months: Option<u32>,
+}
+
+async fn report(State(s): State<Shared>, Query(q): Query<ReportQ>) -> Response {
+    let months = q.months.unwrap_or(12).min(600);
+    reply(blocking(move || Ok(s.report(&q.account, months))).await)
+}
+
+#[derive(Deserialize)]
+struct RowsQ {
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    month: String,
+    #[serde(default)]
+    from: String,
+    cat: String,
+    kind: String,
+}
+
+async fn report_rows(State(s): State<Shared>, Query(q): Query<RowsQ>) -> Response {
+    reply(Ok::<_, String>(s.report_rows(&q.account, &q.month, &q.from, &q.cat, q.kind == "in")))
 }
