@@ -428,7 +428,7 @@ html {
   border: 0.5px solid var(--win-border);
   border-radius: var(--radius);
   box-shadow: var(--win-shadow);
-  overflow: hidden;
+  /* 不在這裡裁切: 改大小的把手要能伸出視窗外面(平板上手指才按得到); 圓角由標題列和內容自己裁 */
   transition:
     opacity 0.18s ease,
     transform 0.22s ease;
@@ -591,6 +591,16 @@ html {
 /* 視窗內容自成一層: app 裡的覆蓋層(z-index)不會蓋到視窗的邊框把手 */
 .window .content {
   isolation: isolate;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.window .titlebar {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.window.maximized .titlebar,
+.window.maximized .content {
+  border-radius: 0;
 }
 
 /* 改變大小的邊框把手 */
@@ -639,39 +649,51 @@ html {
   touch-action: none;
 }
 
-/* 平板: 手指比滑鼠粗, 改大小的邊框加寬 */
-@media (pointer: coarse) {
+/* 平板: 手指比滑鼠粗, 改大小的邊框加寬(一半在視窗外、一半在裡面) */
+@media (pointer: coarse), (any-pointer: coarse) {
   .resize.n,
   .resize.s {
-    left: 16px;
-    right: 16px;
-    height: 16px;
+    left: 20px;
+    right: 20px;
+    height: 24px;
   }
 
   .resize.e,
   .resize.w {
-    top: 16px;
-    bottom: 16px;
-    width: 16px;
+    top: 20px;
+    bottom: 20px;
+    width: 24px;
   }
 
-  .resize.n { top: -8px; }
-  .resize.s { bottom: -8px; }
-  .resize.e { right: -8px; }
-  .resize.w { left: -8px; }
+  .resize.n { top: -12px; }
+  .resize.s { bottom: -12px; }
+  .resize.e { right: -12px; }
+  .resize.w { left: -12px; }
 
   .resize.ne,
   .resize.nw,
   .resize.se,
   .resize.sw {
-    width: 28px;
-    height: 28px;
+    width: 40px;
+    height: 40px;
   }
 
-  .resize.ne { top: -8px; right: -8px; }
-  .resize.sw { bottom: -8px; left: -8px; }
-  .resize.nw { top: -8px; left: -8px; }
-  .resize.se { bottom: -8px; right: -8px; }
+  .resize.ne { top: -14px; right: -14px; }
+  .resize.sw { bottom: -14px; left: -14px; }
+  .resize.nw { top: -14px; left: -14px; }
+  .resize.se { bottom: -14px; right: -14px; }
+
+  /* 右下角畫兩條斜線, 看得出來可以拉 */
+  .resize.se::after {
+    content: "";
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    width: 12px;
+    height: 12px;
+    background: linear-gradient(135deg, transparent 45%, var(--win-grip, rgba(127, 127, 127, 0.55)) 45% 55%, transparent 55% 70%, var(--win-grip, rgba(127, 127, 127, 0.55)) 70% 80%, transparent 80%);
+    pointer-events: none;
+  }
 }
 
 .window.maximized .resize {
