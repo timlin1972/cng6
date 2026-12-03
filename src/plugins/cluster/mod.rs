@@ -133,13 +133,13 @@ impl Shared {
         let cfg = self.cfg.read().unwrap().clone();
         let st = self.state.read().unwrap();
         let now = chrono::Utc::now().timestamp();
-        let limit = cfg.interval as i64 * STALE_FACTOR + 5;
+
         // 本機在最前面, 接著 server, 其他依名稱
         let mut nodes: Vec<NodeView> = st
             .nodes
             .values()
             .map(|n| NodeView {
-                stale: n.online && !n.me && now - n.last_seen > limit,
+                stale: n.is_stale(now, cfg.interval),
                 node: n.clone(),
             })
             .collect();
@@ -471,14 +471,20 @@ impl Plugin for Cluster {
                 Span::styled(format!(" [{}] ", v.node.role), Style::default().fg(Color::DarkGray)),
                 Span::styled(st, Style::default().fg(color)),
             ];
+            // cng6 的版本(2.0.0 之前的舊版是 0.1.0, 不顯示)
+            if let Some(i) = v.node.info.as_ref().filter(|i| !i.version.is_empty() && i.version != "0.1.0") {
+                spans.push(Span::styled(format!(" v{}", i.version), Style::default().fg(Color::DarkGray)));
+            }
             if let Some(i) = v.node.info.as_ref().filter(|_| v.node.online || v.node.me) {
                 spans.push(Span::raw(format!(
-                    "  CPU {:>3.0}%  Mem {:>3.0}%  Disk {:>3.0}%{}  up {}",
+                    "  CPU {:>3.0}%  Mem {:>3.0}%  Disk {:>3.0}%{}  up {}{}",
                     i.cpu_usage,
                     pct(i.mem_used, i.mem_total),
                     pct(i.disk_used, i.disk_total),
                     i.temp.map(|t| format!("  {t:.0}°C")).unwrap_or_default(),
                     human_duration(i.uptime as i64),
+                    // cng6 這個程式跑了多久
+                    if i.started > 0 { format!("  run {}", human_duration(snap.now - i.started)) } else { String::new() },
                 )));
             }
             lines.push(Line::from(spans));

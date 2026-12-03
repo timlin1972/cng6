@@ -162,6 +162,7 @@ mod tests {
             last_seen: 0,
             session: String::new(),
             ts: 0,
+            interval: 10,
             info: Some(Info {
                 temp: Some(temp),
                 mem_total: 100,

@@ -698,3 +698,47 @@
 .cl-detail-bar .cl-tabs[hidden] {
   display: none;
 }
+
+/* 收到這台的狀態: 綠燈往外擴散一圈後淡掉(和系統視窗「即時」左邊的燈一樣, 只跑一次) */
+.cl-dot {
+  position: relative;
+}
+
+.cl-dot.beat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--cl-ok);
+  opacity: 0;
+  animation: cl-ripple 1.6s ease-out;
+  pointer-events: none;
+}
+
+@keyframes cl-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cl-dot.beat::after {
+    animation: none;
+  }
+}
+
+/* 狀態右邊的版本號 */
+.cl-ver {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--cl-text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}

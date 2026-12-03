@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS, TlsConfiguration, Transport};
@@ -107,6 +108,20 @@ pub struct Node {
     #[serde(skip)]
     pub ts: i64,
     pub info: Option<Info>,
+    /// 它多久送一次狀態(秒; 0 = 不知道, 舊版)
+    #[serde(default)]
+    pub interval: u64,
+}
+
+impl Node {
+    /// 多久沒收到狀態就算「沒有回應」: 照它自己的送出間隔(和本機的取大的)的 3 倍, 再多 5 秒
+    pub fn stale_limit(&self, my_interval: u64) -> i64 {
+        self.interval.max(my_interval) as i64 * super::STALE_FACTOR + 5
+    }
+
+    pub fn is_stale(&self, now: i64, my_interval: u64) -> bool {
+        self.online && !self.me && now - self.last_seen > self.stale_limit(my_interval)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -197,7 +212,8 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
         limits: extra.limits,
         sync: Sync::new(extra.deps),
         alerts: Alerts::default(),
-        collector: Collector::new(),
+        info: InfoFeed::start(log.clone()),
+        warned_slow: Vec::new(),
     };
     let mut next: Option<Config> = None;
     loop {
@@ -214,7 +230,7 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
             // 本機一定列在裡面
             if c.role != Role::Off {
                 st.nodes
-                    .insert(c.name.clone(), self_node(&c, "", w.collector.collect(), false));
+                    .insert(c.name.clone(), self_node(&c, "", w.info.latest(), false));
             }
         }
         if c.missing().is_some() {
@@ -259,6 +275,7 @@ fn self_node(c: &Config, session: &str, info: Info, online: bool) -> Node {
         session: session.into(),
         ts: now(),
         info: Some(info),
+        interval: c.interval.max(2),
     }
 }
 
@@ -270,7 +287,53 @@ struct Worker {
     limits: Arc<RwLock<Limits>>,
     sync: Sync,
     alerts: Alerts,
-    collector: Collector,
+    info: InfoFeed,
+    /// 已經提醒過「太久」的步驟
+    warned_slow: Vec<String>,
+}
+
+/// 本機資訊(CPU、記憶體、溫度、磁碟、網路)在另一個 thread 收集, 主迴圈只拿最新的一份。
+/// 有些機器收集一次要好幾秒(Windows 用 WMI 讀溫度、WSL 的磁碟), 放在主迴圈裡會讓 MQTT 心跳
+/// (keep-alive)送不出去, 其他機器先看到「沒有回應」, 接著 broker 就把它當成斷線。
+struct InfoFeed {
+    latest: Arc<Mutex<Info>>,
+    /// 多久收集一次(秒), 跟著 cluster.interval
+    every: Arc<AtomicU64>,
+}
+
+/// 收集一次超過這麼久就提醒(一次)
+const SLOW_COLLECT: Duration = Duration::from_secs(5);
+
+impl InfoFeed {
+    fn start(log: Sender<(bool, String)>) -> Self {
+        let mut collector = Collector::new();
+        let latest = Arc::new(Mutex::new(collector.collect()));
+        let every = Arc::new(AtomicU64::new(10));
+        let (l, e) = (latest.clone(), every.clone());
+        let _ = std::thread::Builder::new().name("cluster-info".into()).spawn(move || {
+            let mut warned = false;
+            loop {
+                std::thread::sleep(Duration::from_secs(e.load(Ordering::Relaxed).max(2)));
+                let t = std::time::Instant::now();
+                let info = collector.collect();
+                let took = t.elapsed();
+                *l.lock().unwrap() = info;
+                if took > SLOW_COLLECT && !warned {
+                    warned = true;
+                    let _ = log.send((true, format!("cluster: 收集本機資訊花了 {} 秒(溫度感應器或磁碟很慢), 已改在背景收集, 不影響連線", took.as_secs())));
+                }
+            }
+        });
+        Self { latest, every }
+    }
+
+    fn latest(&self) -> Info {
+        self.latest.lock().unwrap().clone()
+    }
+
+    fn set_every(&self, secs: u64) {
+        self.every.store(secs, Ordering::Relaxed);
+    }
 }
 
 impl Worker {
@@ -281,15 +344,22 @@ impl Worker {
         let _ = self.log.send((true, msg));
     }
 
+    /// 主迴圈裡某一步太久(會耽誤 MQTT 心跳, 別台看到「沒有回應」甚至斷線): 提醒一次, 方便找原因
+    fn slow_step(&mut self, what: &str, took: Duration) {
+        if took > SLOW_COLLECT && !self.warned_slow.contains(&what.to_string()) {
+            self.warned_slow.push(what.to_string());
+            self.warn(format!("cluster: {what}花了 {} 秒, 這段時間連線會停住(別台可能看到「沒有回應」)", took.as_secs()));
+        }
+    }
+
     /// 檢查異常, 有變化就通知
     fn check_alerts(&mut self, c: &Config) {
         let now = now();
-        let limit = c.interval as i64 * 3 + 5;
         let limits = *self.limits.read().unwrap();
         let nodes = self.state.read().unwrap().nodes.clone();
         let out = self.alerts.check(
             &nodes,
-            |n| n.online && !n.me && now - n.last_seen > limit,
+            |n| n.is_stale(now, c.interval),
             &limits,
             now,
         );
@@ -332,6 +402,7 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
             ts: now(),
             online,
             info,
+            interval: c.interval.max(2),
         };
         cipher.seal(&my_topic, &serde_json::to_vec(&m).unwrap_or_default())
     };
@@ -347,6 +418,7 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
     }
     let (client, mut eventloop) = AsyncClient::new(opts, 64);
     let conn = Conn::new(client.clone(), cipher.clone(), group.clone(), c.name.clone());
+    w.info.set_every(c.interval.max(2));
     let mut tick = tokio::time::interval(Duration::from_secs(c.interval.max(2)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut sync_tick = tokio::time::interval(Duration::from_secs(5));
@@ -374,7 +446,7 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                     for t in [cipher.status_filter(&group), my_inbox.clone(), cipher.sync_filter(&group), clip_topic.clone()] {
                         let _ = client.subscribe(t, QoS::AtLeastOnce).await;
                     }
-                    let info = w.collector.collect();
+                    let info = w.info.latest();
                     let _ = client.publish(my_topic.clone(), QoS::AtLeastOnce, true, msg(true, Some(info.clone()))).await;
                     state.write().unwrap().nodes.insert(c.name.clone(), self_node(c, &sess, info, true));
                     w.bus.set_conn(Some(conn.clone()));
@@ -384,7 +456,9 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                     let topic = p.topic.as_str();
                     if topic == my_inbox {
                         if let Some(plain) = cipher.open(topic, &p.payload) {
+                            let t = std::time::Instant::now();
                             w.bus.on_message(&plain);
+                            w.slow_step("處理別台的請求", t.elapsed());
                         }
                     } else if topic.ends_with("/status") {
                         handle(&cipher, c, &group, &sess, topic, &p.payload, p.retain, &state, &w.log, &mut warned_dup);
@@ -392,9 +466,13 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                         on_clip(&cipher, topic, &p.payload, p.retain, c, w);
                     } else if topic.contains("/sync/")
                         && let Some(m) = cipher.open(topic, &p.payload).and_then(|b| serde_json::from_slice::<SyncMsg>(&b).ok())
-                        && let Some(note) = w.sync.on_message(&conn, &w.bus, topic, m)
                     {
-                        w.info(format!("cluster: {note}"));
+                        let t = std::time::Instant::now();
+                        let note = w.sync.on_message(&conn, &w.bus, topic, m);
+                        w.slow_step("處理同步的檔案", t.elapsed());
+                        if let Some(note) = note {
+                            w.info(format!("cluster: {note}"));
+                        }
                     }
                 }
                 Ok(_) => {}
@@ -428,7 +506,7 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                 }
             },
             due = tick.tick() => {
-                let info = w.collector.collect();
+                let info = w.info.latest();
                 let connected = state.read().unwrap().connected;
                 state.write().unwrap().nodes.insert(c.name.clone(), self_node(c, &sess, info.clone(), connected));
                 if connected {
@@ -443,7 +521,9 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
             }
             _ = sync_tick.tick() => {
                 if state.read().unwrap().connected {
+                    let t = std::time::Instant::now();
                     w.sync.poll(&conn, now());
+                    w.slow_step("檢查同步的檔案", t.elapsed());
                 }
             }
             cmd = rx.recv() => match cmd {
@@ -631,6 +711,7 @@ fn handle(
         session: m.session.clone(),
         ts: m.ts,
         info: m.info.clone().or_else(|| prev.as_ref().and_then(|p| p.info.clone())),
+        interval: if m.interval > 0 { m.interval } else { prev.as_ref().map(|p| p.interval).unwrap_or(0) },
     };
     st.nodes.insert(m.name.clone(), node);
     drop(st);
@@ -673,6 +754,20 @@ mod tests {
     }
 
     #[test]
+    fn stale_uses_senders_interval() {
+        let mut n = self_node(&cfg(Role::Client, "rog", "pi5"), "", Info::default(), true);
+        n.me = false;
+        n.last_seen = 0;
+        // 它 30 秒送一次: 本機設 10 秒也要等 95 秒才算沒有回應
+        n.interval = 30;
+        assert!(!n.is_stale(90, 10));
+        assert!(n.is_stale(96, 10));
+        // 舊版沒有送間隔: 用本機的
+        n.interval = 0;
+        assert!(n.is_stale(36, 10));
+    }
+
+    #[test]
     fn handles_status_and_offline() {
         let (tx, rx) = std::sync::mpsc::channel();
         let state: SharedState = Default::default();
@@ -689,6 +784,7 @@ mod tests {
                 ts,
                 online,
                 info: online.then(Info::default),
+                interval: 10,
             };
             let payload = cipher.seal(&topic, &serde_json::to_vec(&m).unwrap());
             let mut dup = false;

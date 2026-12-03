@@ -56,7 +56,11 @@ const ClusterApp = (() => {
     else if (clickable) head.append(h("span", "cl-open", reachable(n) ? "詳細 · 指令 · 檔案 ›" : "詳細 ›"));
     c.append(head);
     const ago = dur(now - n.last_seen);
-    c.append(h("div", "cl-state", n.me ? "本機" : !n.online ? `離線 · ${ago}前` : n.stale ? `沒有回應 · ${ago}` : "上線"));
+    const st = h("div", "cl-state", n.me ? "本機" : !n.online ? `離線 · ${ago}前` : n.stale ? `沒有回應 · ${ago}` : "上線");
+    // cng6 的版本(2.0.0 之前的舊版沒有正式版本號, 不顯示)
+    const ver = i && i.version && i.version !== "0.1.0" ? i.version : "";
+    if (ver) st.append(h("span", "cl-ver", `v${ver}`));
+    c.append(st);
     if (!i) {
       c.append(h("div", "cl-empty", "還沒有收到資料"));
       return c;
@@ -74,6 +78,8 @@ const ClusterApp = (() => {
       const bits = [];
       if (i.temp != null) bits.push(`${i.temp.toFixed(0)}°C`);
       bits.push(`開機 ${dur(i.uptime)}`);
+      // cng6 這個程式跑了多久(重新啟動、更新後會歸零)
+      if (i.started) bits.push(`程式 ${dur(now - i.started)}`);
       bits.push(`負載 ${i.load[0].toFixed(2)}`);
       c.append(h("div", `cl-summary ${live ? "" : "dim"}`, bits.join(" · ")));
       return c;
@@ -344,6 +350,8 @@ const ClusterApp = (() => {
     }
 
     let lastSnap = null;
+    // 每台上次收到狀態的時間: 有新的進來就讓綠燈「呼吸」一下
+    const seen = new Map();
     async function load() {
       let s;
       try {
@@ -397,6 +405,9 @@ const ClusterApp = (() => {
       renderClips(s);
       for (const n of s.nodes) {
         const card = nodeCard(n, s.now, { clickable: !!n.info });
+        const prev = seen.get(n.name);
+        if (prev != null && n.last_seen > prev && (n.me || (n.online && !n.stale))) card.querySelector(".cl-dot").classList.add("beat");
+        seen.set(n.name, n.last_seen);
         if (n.info) card.addEventListener("click", () => openNode(n, s));
         grid.append(card);
       }
