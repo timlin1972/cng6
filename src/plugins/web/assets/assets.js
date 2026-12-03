@@ -5,6 +5,7 @@
 //   可能重複的、起始日之前的預設不匯入; 下面即時顯示匯入後的餘額與對帳結果
 // - 對帳: 截圖上每筆的餘額、頁首的目前餘額都拿來比對, 對不上會標紅色
 // - 點一筆交易可以修改分類、金額…; 改過的分類會記住, 下次同樣的摘要自動套用
+// - 交易清單可以切換「新 → 舊」或「舊 → 新」
 // - 「轉帳」: 自己的帳戶之間(或同一帳戶換匯), 兩邊一起記; 點轉帳的任一邊可以修改、刪除整筆
 //   兩邊各自從截圖匯入的, 可以在交易裡按「配對成轉帳」
 // - 信用卡: 欠款記成負的(總資產自動扣掉); 顯示上期帳單、已繳、剩下應繳、離繳款截止日幾天;
@@ -129,6 +130,7 @@ const AssetsApp = (() => {
             <input class="at-search" type="search" placeholder="搜尋摘要、備註">
             <select class="at-fcat"><option value="">全部分類</option></select>
             <select class="at-fcur" hidden></select>
+            <button class="at-btn ghost at-sort" type="button" title="切換排序"></button>
           </div>
           <div class="at-list"></div>
         </div>
@@ -154,6 +156,12 @@ const AssetsApp = (() => {
     let toastTimer = null;
     /** "account" 或 "report" */
     let view = "account";
+    // 交易清單的排序(記在這台瀏覽器)
+    const SORT_KEY = "cng6.assets.sort";
+    let sortAsc = false;
+    try {
+      sortAsc = localStorage.getItem(SORT_KEY) === "asc";
+    } catch {}
     let rep = null;
     let repMonth = "";
     let repKind = "out";
@@ -1113,7 +1121,9 @@ const AssetsApp = (() => {
       const items = [];
       txns.forEach((t, i) => items.push({ t, d: t.date, o: i }));
       for (const c of cps) items.push({ c, d: c.date, o: 1e9 });
-      items.sort((x, y) => (x.d < y.d ? 1 : x.d > y.d ? -1 : y.o - x.o));
+      // 新的在上(預設)或舊的在上; 同一天照記錄的先後
+      const dir = sortAsc ? -1 : 1;
+      items.sort((x, y) => dir * (x.d < y.d ? 1 : x.d > y.d ? -1 : y.o - x.o));
       let month = "";
       let shown = 0;
       for (const it of items) {
@@ -1573,6 +1583,16 @@ const AssetsApp = (() => {
     $(".at-search").oninput = paintList;
     $(".at-fcat").onchange = paintList;
     $(".at-fcur").onchange = paintList;
+    const paintSort = () => ($(".at-sort").textContent = sortAsc ? "舊 → 新" : "新 → 舊");
+    paintSort();
+    $(".at-sort").onclick = () => {
+      sortAsc = !sortAsc;
+      try {
+        localStorage.setItem(SORT_KEY, sortAsc ? "asc" : "desc");
+      } catch {}
+      paintSort();
+      paintList();
+    };
 
     load().catch((e) => toast(e.message, false));
     return () => {
