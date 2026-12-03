@@ -237,6 +237,8 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
             continue;
         }
         match session(&c, &mut rx, &mut w).await {
+            // 設定一樣 = 連線卡住後重連(已經提醒過)
+            Some(n) if n == c => next = Some(n),
             Some(n) => {
                 let _ = log.send((false, "cluster: 設定已改變, 重新連線".into()));
                 next = Some(n);
@@ -427,9 +429,14 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
     let mut warned_dup = false;
     let mut last_err = String::new();
 
+    // 最後一次從 broker 收到東西的時間。正常時每一輪至少會收到自己剛送出的狀態;
+    // 太久什麼都沒收到 = 連線卡住了(TCP 沒斷但封包過不去, MQTT 的心跳也偵測不到), 主動重連
+    let mut last_rx = std::time::Instant::now();
+    let stall = Duration::from_secs((c.interval.max(2) * 3).max(30));
+
     let result = loop {
         tokio::select! {
-            ev = eventloop.poll() => match ev {
+            ev = eventloop.poll() => { if matches!(ev, Ok(Event::Incoming(_))) { last_rx = std::time::Instant::now(); } match ev {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     backoff = 2;
                     last_err.clear();
@@ -504,10 +511,15 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                     }
                     backoff = (backoff * 2).min(60);
                 }
-            },
+            }},
             due = tick.tick() => {
                 let info = w.info.latest();
                 let connected = state.read().unwrap().connected;
+                if connected && last_rx.elapsed() > stall {
+                    w.warn(format!("cluster: {} 秒沒收到 broker 的任何訊息, 連線卡住了, 重新連線", last_rx.elapsed().as_secs()));
+                    let _ = client.try_disconnect();
+                    break Some(c.clone());
+                }
                 state.write().unwrap().nodes.insert(c.name.clone(), self_node(c, &sess, info.clone(), connected));
                 if connected {
                     // QoS 1: broker 限流時最先丟掉 QoS 0, 狀態送不到會被誤認為「沒有回應」
