@@ -1479,3 +1479,91 @@
   padding-left: 2px;
   padding-right: 2px;
 }
+
+/* ---- 音量: 按喇叭才跳出垂直的調整條 ---- */
+.mu-volwrap {
+  position: relative;
+  display: flex;
+}
+
+.mu-vol-btn.on {
+  background: var(--mu-hover);
+  color: var(--mu-text) !important;
+}
+
+.mu-volpop {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 44px;
+  padding: 10px 0 14px;
+  border: 1px solid var(--mu-line);
+  border-radius: 12px;
+  background: var(--mu-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  transform: translateX(-50%);
+}
+
+.mu-volpop[hidden] {
+  display: none;
+}
+
+.mu-vol-pct {
+  color: var(--mu-text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 垂直的調整條: 下面是 0, 往上越大聲 */
+.mu-vtrack {
+  --p: 100%;
+  position: relative;
+  width: 24px;
+  height: 120px;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.mu-vtrack::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--mu-hover);
+  transform: translateX(-50%);
+}
+
+.mu-vfill {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  height: var(--p);
+  border-radius: 2px;
+  background: var(--mu-text-2);
+  transform: translateX(-50%);
+}
+
+.mu-vknob {
+  position: absolute;
+  bottom: var(--p);
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--mu-text);
+  transform: translate(-50%, 50%);
+}
+
+.mu-vtrack:focus-visible .mu-vknob {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mu-text) 25%, transparent);
+}

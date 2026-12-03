@@ -549,6 +549,7 @@ const MusicApp = (() => {
     trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>`,
     more: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg>`,
     note: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+    mute: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>`,
     volume: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>`,
     down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`,
     download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>`,
@@ -1315,23 +1316,83 @@ const MusicApp = (() => {
       const t = MusicPlayer.current();
       if (t) popMenu(el, bAdd, playlistItems(t), mobile);
     });
+    let volCleanup = null;
     if (!mobile) {
-      const vol = h("input", "mu-vol");
-      vol.type = "range";
-      vol.min = 0;
-      vol.max = 1;
-      vol.step = 0.01;
-      vol.value = MusicPlayer.audio.volume;
-      vol.setAttribute("aria-label", "音量");
-      const paintVol = () => vol.style.setProperty("--p", `${vol.value * 100}%`);
-      vol.addEventListener("input", () => {
-        MusicPlayer.setVolume(+vol.value);
+      // 音量: 平常只有一個喇叭按鈕, 按一下才在上面跳出垂直的調整條
+      const vb = btn("volume", "音量", "mu-ib mu-vol-btn");
+      const pop = h("div", "mu-volpop");
+      pop.hidden = true;
+      const pct = h("span", "mu-vol-pct");
+      const track = h("div", "mu-vtrack");
+      track.tabIndex = 0;
+      track.setAttribute("role", "slider");
+      track.setAttribute("aria-label", "音量");
+      track.setAttribute("aria-orientation", "vertical");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.append(h("i", "mu-vfill"), h("b", "mu-vknob"));
+      pop.append(pct, track);
+      const wrap = h("div", "mu-volwrap");
+      wrap.append(pop, vb);
+      extra.append(wrap);
+      const paintVol = () => {
+        const v = MusicPlayer.audio.volume;
+        const p = Math.round(v * 100);
+        track.style.setProperty("--p", `${p}%`);
+        track.setAttribute("aria-valuenow", String(p));
+        pct.textContent = String(p);
+        vb.innerHTML = p === 0 ? ICON.mute : ICON.volume;
+        vb.title = `音量 ${p}%`;
+      };
+      const setVol = (v) => {
+        MusicPlayer.setVolume(Math.min(1, Math.max(0, Math.round(v * 100) / 100)));
         paintVol();
+      };
+      // 從滑鼠的高度算音量: 最下面 0, 最上面 100
+      const fromY = (y) => {
+        const r = track.getBoundingClientRect();
+        return 1 - (y - r.top) / r.height;
+      };
+      track.addEventListener("pointerdown", (e) => {
+        track.setPointerCapture(e.pointerId);
+        setVol(fromY(e.clientY));
+        e.preventDefault();
       });
+      track.addEventListener("pointermove", (e) => track.hasPointerCapture(e.pointerId) && setVol(fromY(e.clientY)));
+      track.addEventListener("keydown", (e) => {
+        const d = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05, PageUp: 0.2, PageDown: -0.2 }[e.key];
+        if (e.key === "Escape") close();
+        else if (d) setVol(MusicPlayer.audio.volume + d);
+        else return;
+        e.preventDefault();
+      });
+      // 滾輪也可以調(按鈕上或調整條上)
+      const wheel = (e) => {
+        e.preventDefault();
+        setVol(MusicPlayer.audio.volume + (e.deltaY < 0 ? 0.05 : -0.05));
+      };
+      wrap.addEventListener("wheel", wheel, { passive: false });
+      const onOutside = (e) => !wrap.contains(e.target) && close();
+      function open() {
+        paintVol();
+        pop.hidden = false;
+        vb.classList.add("on");
+        document.addEventListener("pointerdown", onOutside, true);
+        track.focus();
+      }
+      function close() {
+        pop.hidden = true;
+        vb.classList.remove("on");
+        document.removeEventListener("pointerdown", onOutside, true);
+      }
+      vb.addEventListener("click", () => (pop.hidden ? open() : close()));
+      // 別的地方改了音量(例如淡出)也跟著更新
+      MusicPlayer.audio.addEventListener("volumechange", paintVol);
+      volCleanup = () => {
+        close();
+        MusicPlayer.audio.removeEventListener("volumechange", paintVol);
+      };
       paintVol();
-      const vi = h("span", "mu-vol-icon");
-      vi.innerHTML = ICON.volume;
-      extra.append(vi, vol);
     }
     bDelete.addEventListener("click", () => {
       const t = MusicPlayer.current();
@@ -1491,6 +1552,7 @@ const MusicApp = (() => {
     renderBar();
 
     return () => {
+      if (volCleanup) volCleanup();
       closed = true;
       clearTimeout(timer);
       clearInterval(sleepTick);
