@@ -49,6 +49,15 @@
   const stacks = { overview: [] };
   let tab = "overview";
   const backBtn = $(".m-back");
+  // 左上角設備名稱旁邊: 今天日期(過了午夜自動換)
+  const dateEl = $(".m-date");
+  const paintDate = () => {
+    const d = new Date();
+    dateEl.textContent = `${d.getMonth() + 1}/${d.getDate()} (${"日一二三四五六"[d.getDay()]})`;
+  };
+  paintDate();
+  setInterval(paintDate, 60000);
+  document.addEventListener("visibilitychange", () => !document.hidden && paintDate());
   const titleEl = $(".m-title");
 
   function top(t = tab) {

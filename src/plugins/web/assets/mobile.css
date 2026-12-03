@@ -14,6 +14,7 @@
   --warning: #ff9f0a;
   --critical: #ff3b30;
   --bar-bg: rgba(249, 249, 249, 0.86);
+  --head-bg: #f9f9f9;
   --seg-on: #ffffff;
   --term-bg: #16171b;
   --head-h: 48px;
@@ -37,6 +38,7 @@
     --warning: #ff9f0a;
     --critical: #ff453a;
     --bar-bg: rgba(22, 22, 24, 0.86);
+    --head-bg: #161618;
     --seg-on: #636366;
   }
 }
@@ -55,6 +57,7 @@
   --warning: #ff9f0a;
   --critical: #ff453a;
   --bar-bg: rgba(22, 22, 24, 0.86);
+  --head-bg: #161618;
   --seg-on: #636366;
 }
 
@@ -94,9 +97,8 @@ button {
   align-items: center;
   height: calc(var(--head-h) + var(--safe-t));
   padding: var(--safe-t) 8px 0;
-  background: var(--bar-bg);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  /* 實心, 不要毛玻璃 */
+  background: var(--head-bg);
   border-bottom: 0.5px solid var(--line);
   z-index: 10;
 }
@@ -140,10 +142,28 @@ button {
 }
 
 /* 設備名稱: 在左上角, 有返回鈕時讓位 */
-.m-device {
+/* 左上: 設備名稱與今天日期 */
+.m-left {
   grid-column: 1;
   grid-row: 1;
   justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.m-date {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+.m-device {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -156,7 +176,7 @@ button {
   opacity: 0.8;
 }
 
-.m-back:not([hidden]) ~ .m-device {
+.m-back:not([hidden]) ~ .m-left {
   display: none;
 }
 
