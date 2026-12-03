@@ -156,9 +156,9 @@ button {
 
 .m-date {
   flex: none;
+  color: var(--text-2);
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.6;
   white-space: nowrap;
 }
 
@@ -170,10 +170,11 @@ button {
   white-space: nowrap;
   padding: 2px 8px;
   border-radius: 6px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  /* 實心的顏色, 不用半透明(看起來像糊糊的) */
+  background: color-mix(in srgb, var(--text) 10%, var(--head-bg));
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.8;
 }
 
 .m-back:not([hidden]) ~ .m-left {
