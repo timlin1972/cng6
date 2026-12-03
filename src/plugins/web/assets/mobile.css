@@ -1182,3 +1182,10 @@ button.m-row:active {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 全螢幕看東西(例如單張照片): 藏起標題列、底部分頁、邊緣返回感應區 */
+.m-immersive .m-head,
+.m-immersive .m-tabs,
+.m-immersive .m-edge {
+  display: none !important;
+}

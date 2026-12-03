@@ -1042,6 +1042,8 @@ const PhotosApp = (() => {
       const p = list[index];
       // 手機: 一打開只看照片(上面的按鈕列、日期、AI 摘要都先藏起來), 點照片中間才出現
       if (mobile && viewer.hidden) viewer.classList.add("ph-chrome-off");
+      // 手機: 藏起 App 的標題列(總覽 / 相片)和底部分頁。iOS 上捲動區裡的 fixed 蓋不住它們, 直接藏掉最可靠
+      if (mobile) document.documentElement.classList.add("m-immersive");
       viewer.hidden = false;
       root.classList.add("ph-viewing");
       stopVideo();
@@ -1071,6 +1073,7 @@ const PhotosApp = (() => {
       stopSlide();
       stopVideo();
       viewer.hidden = true;
+      document.documentElement.classList.remove("m-immersive");
       root.classList.remove("ph-viewing");
       img.removeAttribute("src");
       if (tab === "map") list = items.filter((p) => p.gps);
@@ -1176,6 +1179,7 @@ const PhotosApp = (() => {
 
     return () => {
       closed = true;
+      document.documentElement.classList.remove("m-immersive");
       stopSlide();
       stopVideo();
       clearInterval(timer);
