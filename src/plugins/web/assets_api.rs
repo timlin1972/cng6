@@ -9,6 +9,11 @@
 //! - PUT    /api/assets/txns/{id}               修改一筆; DELETE 刪除
 //! - POST   /api/assets/accounts/{id}/checkpoints  新增對帳點; DELETE /api/assets/checkpoints/{id}
 //! - PUT    /api/assets/categories              換整個分類清單
+//! - POST   /api/assets/transfers               轉帳 {from:{account,cur}, to:{account,cur}, date, out_amount, in_amount, fee, note}
+//! - GET    /api/assets/transfers/{link}        一筆轉帳的內容; PUT 修改; DELETE 刪除(兩邊一起)
+//! - POST   /api/assets/transfers/{link}/unlink 取消配對(兩邊變回一般交易)
+//! - GET    /api/assets/txns/{id}/candidates    可以和這筆配對成轉帳的交易
+//! - POST   /api/assets/pair                    {a, b} 把兩筆配對成轉帳
 //! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
 //! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
 //! - POST   /api/assets/import                  確認匯入
@@ -23,6 +28,7 @@ use axum::routing::{delete, get, post, put};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::plugins::assets::transfer::TransferInput;
 use crate::plugins::assets::{AccountInput, Category, CheckpointInput, ImportReq, Shared, TxnInput};
 
 /// 截圖最大(手機截圖通常 1~5 MB)
@@ -38,6 +44,11 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
         .route("/api/assets/txns/{id}", put(update_txn).delete(delete_txn))
         .route("/api/assets/checkpoints/{id}", delete(delete_checkpoint))
         .route("/api/assets/categories", put(set_categories))
+        .route("/api/assets/transfers", post(add_transfer))
+        .route("/api/assets/transfers/{link}", get(get_transfer).put(update_transfer).delete(delete_transfer))
+        .route("/api/assets/transfers/{link}/unlink", post(unlink_transfer))
+        .route("/api/assets/txns/{id}/candidates", get(candidates))
+        .route("/api/assets/pair", post(pair))
         .route("/api/assets/scan", put(scan))
         .route("/api/assets/preview", post(preview))
         .route("/api/assets/import", post(import))
@@ -128,4 +139,38 @@ async fn preview(State(s): State<Shared>, Json(r): Json<ImportReq>) -> Response 
 
 async fn import(State(s): State<Shared>, Json(r): Json<ImportReq>) -> Response {
     reply(blocking(move || s.import(&r).map(|n| json!({ "ok": true, "added": n }))).await)
+}
+
+async fn add_transfer(State(s): State<Shared>, Json(t): Json<TransferInput>) -> Response {
+    reply(blocking(move || s.add_transfer(&t).map(|link| json!({ "link": link }))).await)
+}
+
+async fn get_transfer(State(s): State<Shared>, Path(link): Path<String>) -> Response {
+    reply(s.get_transfer(&link))
+}
+
+async fn update_transfer(State(s): State<Shared>, Path(link): Path<String>, Json(t): Json<TransferInput>) -> Response {
+    reply(blocking(move || s.update_transfer(&link, &t).map(|link| json!({ "link": link }))).await)
+}
+
+async fn delete_transfer(State(s): State<Shared>, Path(link): Path<String>) -> Response {
+    reply(blocking(move || s.delete_transfer(&link).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn unlink_transfer(State(s): State<Shared>, Path(link): Path<String>) -> Response {
+    reply(blocking(move || s.unlink_transfer(&link).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn candidates(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(s.pair_candidates(&id))
+}
+
+#[derive(Deserialize)]
+struct PairReq {
+    a: String,
+    b: String,
+}
+
+async fn pair(State(s): State<Shared>, Json(r): Json<PairReq>) -> Response {
+    reply(blocking(move || s.pair(&r.a, &r.b).map(|link| json!({ "link": link }))).await)
 }

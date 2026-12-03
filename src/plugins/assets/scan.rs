@@ -24,6 +24,12 @@ pub struct ScanItem {
     pub category: String,
     /// 帳戶裡已經有一樣的交易
     pub dup: bool,
+    /// 重複的那筆(已經有的交易 id)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_id: Option<String>,
+    /// 重複的原因(例如 已經用轉帳記過)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dup_note: String,
     /// 在起始日當天或之前(不算進餘額)
     pub before_start: bool,
 }
@@ -41,6 +47,17 @@ pub struct ScanResult {
     /// AI 覺得這不是交易明細時的說明
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+}
+
+/// 用轉帳記過的那筆, 和截圖上的日期最多差幾天
+const XFER_DAYS: i64 = 3;
+
+fn day_gap(a: &str, b: &str) -> i64 {
+    let p = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    match (p(a), p(b)) {
+        (Some(x), Some(y)) => (x - y).num_days().abs(),
+        _ => i64::MAX,
+    }
 }
 
 pub fn hash(data: &[u8]) -> String {
@@ -142,7 +159,7 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
             .cloned()
             .or_else(|| cats.iter().find(|c| c.name == ai_cat).map(|c| c.name.clone()))
             .unwrap_or_default();
-        items.push(ScanItem { date, desc, amount: sign * amt.abs(), cur, balance: num(&it["balance"]), category, dup: false, before_start: false });
+        items.push(ScanItem { date, desc, amount: sign * amt.abs(), cur, balance: num(&it["balance"]), category, dup: false, match_id: None, dup_note: String::new(), before_start: false });
     }
     // 整理成舊的在前: 日期由新到舊, 或餘額倒過來才接得上, 或看不出來(多數 App 新的在上面)
     let desc_dates = items.first().zip(items.last()).is_some_and(|(a, b)| a.date > b.date);
@@ -156,7 +173,7 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
     }
     for it in items.iter_mut() {
         it.before_start = acc.wallets.iter().find(|w| w.cur == it.cur).is_some_and(|w| it.date <= w.start_date);
-        it.dup = txns.iter().any(|t| {
+        let same = |t: &&Txn| {
             t.account == acc.id
                 && t.cur == it.cur
                 && t.date == it.date
@@ -165,7 +182,18 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
                     (Some(a), Some(b)) => (a - b).abs() <= TOL,
                     _ => desc_key(&t.desc) == desc_key(&it.desc) || t.desc.is_empty() || it.desc.is_empty(),
                 }
-        });
+        };
+        // 用「轉帳」記過的: 摘要不同、入帳日期可能差幾天
+        let xfer = |t: &&Txn| t.account == acc.id && t.cur == it.cur && !t.xfer.is_empty() && (t.amount - it.amount).abs() <= TOL && day_gap(&t.date, &it.date) <= XFER_DAYS;
+        if let Some(t) = txns.iter().find(same) {
+            it.dup = true;
+            it.match_id = Some(t.id.clone());
+            it.dup_note = "已經有了".into();
+        } else if let Some(t) = txns.iter().filter(xfer).min_by_key(|t| day_gap(&t.date, &it.date)) {
+            it.dup = true;
+            it.match_id = Some(t.id.clone());
+            it.dup_note = "已經用轉帳記過".into();
+        }
     }
     let balances = v["balances"]
         .as_array()
@@ -236,6 +264,8 @@ mod tests {
             note: String::new(),
             src: String::new(),
             created: 0,
+            link: String::new(),
+            xfer: String::new(),
         };
         let r = build(&v, "h".into(), false, &acc(), &[old], &rules, &default_categories(), "2026-12-03");
         let d: Vec<&str> = r.items.iter().map(|i| i.date.as_str()).collect();
@@ -245,10 +275,40 @@ mod tests {
         assert_eq!((food.amount, food.category.as_str(), food.balance), (-1234.0, "餐飲", Some(8766.0)));
         let interest = r.items.iter().find(|i| i.desc == "利息").unwrap();
         assert_eq!((interest.category.as_str(), interest.before_start), ("", true));
-        assert!(r.items.iter().find(|i| i.desc == "薪資").unwrap().dup);
+        let sal = r.items.iter().find(|i| i.desc == "薪資").unwrap();
+        assert!(sal.dup);
+        assert_eq!(sal.match_id.as_deref(), Some("t"));
         assert_eq!(r.balances.len(), 1);
         assert_eq!((r.balances[0].balance, r.balances[0].date.as_str()), (8766.0, "2026-12-03"));
         assert!(r.note.is_empty());
+    }
+
+    #[test]
+    fn matches_transfer() {
+        let mut t = Txn {
+            id: "x".into(),
+            account: "a1".into(),
+            cur: "TWD".into(),
+            date: "2026-11-10".into(),
+            seq: 0,
+            amount: 5000.0,
+            desc: "從 外幣 轉入".into(),
+            category: "轉帳".into(),
+            balance: None,
+            note: String::new(),
+            src: "transfer".into(),
+            created: 0,
+            link: "L".into(),
+            xfer: "in".into(),
+        };
+        let v = json!({ "items": [{ "date": "2026-11-12", "desc": "跨行轉入 012", "amount": 5000, "dir": "in", "balance": 9000 }] });
+        let r = build(&v, "h".into(), false, &acc(), std::slice::from_ref(&t), &BTreeMap::new(), &default_categories(), "2026-12-03");
+        assert!(r.items[0].dup);
+        assert_eq!((r.items[0].match_id.as_deref(), r.items[0].dup_note.as_str()), (Some("x"), "已經用轉帳記過"));
+        // 差太多天: 不算
+        t.date = "2026-11-01".into();
+        let r = build(&v, "h".into(), false, &acc(), &[t], &BTreeMap::new(), &default_categories(), "2026-12-03");
+        assert!(!r.items[0].dup);
     }
 
     #[test]

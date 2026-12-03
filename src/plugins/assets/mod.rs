@@ -5,6 +5,7 @@
 //! - 交易: 手機網銀的截圖給 AI 讀(`scan`), 確認後匯入; 也可以手動新增、修改
 //! - 對帳: 截圖上每筆的餘額、頁首的目前餘額(對帳點)拿來和算出來的餘額比, 對不上就警告
 //! - 分類: AI 先建議; 匯入時記住「摘要 → 分類」, 下次同樣的摘要直接套用
+//! - 轉帳(`transfer`): 自己的帳戶之間(或同一帳戶的不同幣別: 換匯), 兩邊各一筆交易, 用 link 連在一起
 //! - 匯率(`fx`): 每天抓一次, 外幣換成台幣算總資產
 //! - 全部存在 `assets.json`, 只存一台(和 AI 同一台, 網頁的請求會轉過去)
 
@@ -22,6 +23,7 @@ use crate::webui::{Card, WebMeta};
 
 pub mod fx;
 pub mod scan;
+pub mod transfer;
 
 const FILE: &str = "assets.json";
 /// 金額差多少以內算相同
@@ -76,10 +78,16 @@ pub struct Txn {
     pub balance: Option<f64>,
     #[serde(default)]
     pub note: String,
-    /// "scan" 或 "manual"
+    /// "scan"、"manual" 或 "transfer"
     #[serde(default)]
     pub src: String,
     pub created: i64,
+    /// 轉帳: 同一筆轉帳的交易有相同的 link
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    /// 轉帳裡的角色: "out"(轉出)、"in"(轉入)、"fee"(手續費)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub xfer: String,
 }
 
 /// 對帳點: 某天結束時的餘額(截圖頁首的目前餘額, 或手動輸入)
@@ -232,6 +240,9 @@ pub struct TxnView {
     pub running: Option<f64>,
     /// 截圖上的餘額和算出來的不同
     pub bad: bool,
+    /// 轉帳的另一邊
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer: Option<transfer::Peer>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -255,7 +266,7 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
     // 起始日當天與之前: 不算
     let (before, after): (Vec<&Txn>, Vec<&Txn>) = mine.into_iter().partition(|t| t.date <= w.start_date);
     for t in before {
-        out.push(TxnView { txn: t.clone(), running: None, bad: false });
+        out.push(TxnView { txn: t.clone(), running: None, bad: false, peer: None });
     }
     let mut cps: Vec<&Checkpoint> = store.checkpoints.iter().filter(|c| c.account == acc.id && c.cur == w.cur && c.date >= w.start_date).collect();
     cps.sort_by(|a, b| a.date.cmp(&b.date));
@@ -294,7 +305,7 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
                     checked += 1;
                 }
             }
-            out.push(TxnView { txn: t.clone(), running: Some(running), bad });
+            out.push(TxnView { txn: t.clone(), running: Some(running), bad, peer: None });
         }
     }
     check_cps("9999-99-99", running, &mut issue, &mut checked, &mut cpi);
@@ -334,7 +345,7 @@ pub struct AccountInput {
     pub wallets: Vec<Wallet>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TxnInput {
     pub date: String,
     pub cur: String,
@@ -347,6 +358,12 @@ pub struct TxnInput {
     pub balance: Option<f64>,
     #[serde(default)]
     pub note: String,
+    /// 分類是轉帳/換匯時, 另一邊的帳戶與幣別: 那邊有對應的交易就配對, 沒有就先幫那邊建一筆
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<transfer::Side>,
+    /// 另一邊的金額(幣別不同時; 正數)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_amount: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -369,6 +386,18 @@ pub struct ImportReq {
     /// 帳戶還沒有的幣別: 新增(起始日是這個幣別最早一筆的前一天)
     #[serde(default)]
     pub new_wallets: Vec<Wallet>,
+    /// 重複的(不匯入)但截圖上有餘額: 補到原本那筆; 轉帳的那筆也改成銀行的入帳日期
+    #[serde(default)]
+    pub updates: Vec<TxnUpdate>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TxnUpdate {
+    pub id: String,
+    #[serde(default)]
+    pub balance: Option<f64>,
+    #[serde(default)]
+    pub date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -415,6 +444,8 @@ fn check_txn(t: &TxnInput, cats: &[Category]) -> Result<TxnInput, String> {
         category,
         balance: t.balance.map(|b| finite(b, "餘額")).transpose()?,
         note: clean(&t.note, 200),
+        peer: t.peer.clone(),
+        peer_amount: t.peer_amount.map(|a| finite(a, "另一邊的金額")).transpose()?,
     })
 }
 
@@ -508,6 +539,9 @@ impl Shared {
         for w in &acc.wallets {
             all.extend(compute(&st, acc, w, &fx.rates).1);
         }
+        for v in all.iter_mut() {
+            v.peer = transfer::peer_of(&st, &v.txn);
+        }
         let cps = st.checkpoints.iter().filter(|c| c.account == account).cloned().collect();
         Ok((all, cps))
     }
@@ -566,6 +600,7 @@ impl Shared {
             }
             st.txns.retain(|t| t.account != id);
             st.checkpoints.retain(|c| c.account != id);
+            transfer::tidy_links(st);
             Ok(())
         })
     }
@@ -578,9 +613,14 @@ impl Shared {
                 return Err(format!("這個帳戶沒有 {} 幣別(先在帳戶設定加上)", t.cur));
             }
             let seq = next_seq(st, account, &t.cur, &t.date);
+            let peer = t.peer.clone();
+            let peer_amount = t.peer_amount;
             let txn = make_txn(account, t, seq, "manual");
             learn(st, &txn);
             st.txns.push(txn.clone());
+            if let Some(p) = peer {
+                transfer::link_to(st, &txn.id, &p, peer_amount)?;
+            }
             Ok(txn)
         })
     }
@@ -605,6 +645,9 @@ impl Shared {
             x.note = t.note;
             let txn = x.clone();
             learn(st, &txn);
+            if let (Some(p), true) = (input.peer.as_ref(), txn.link.is_empty()) {
+                transfer::link_to(st, &txn.id, p, t.peer_amount)?;
+            }
             Ok(txn)
         })
     }
@@ -613,7 +656,11 @@ impl Shared {
         self.edit(|st| {
             let n = st.txns.len();
             st.txns.retain(|t| t.id != id);
-            if st.txns.len() == n { Err("找不到這筆交易".into()) } else { Ok(()) }
+            if st.txns.len() == n {
+                return Err("找不到這筆交易".into());
+            }
+            transfer::tidy_links(st);
+            Ok(())
         })
     }
 
@@ -699,6 +746,8 @@ fn next_seq(st: &Store, account: &str, cur: &str, date: &str) -> i64 {
 }
 
 fn make_txn(account: &str, t: TxnInput, seq: i64, src: &str) -> Txn {
+    let TxnInput { date, cur, amount, desc, category, balance, note, .. } = t;
+    let t = TxnInput { date, cur, amount, desc, category, balance, note, ..Default::default() };
     Txn {
         id: new_id(),
         account: account.to_string(),
@@ -712,6 +761,8 @@ fn make_txn(account: &str, t: TxnInput, seq: i64, src: &str) -> Txn {
         note: t.note,
         src: src.into(),
         created: now(),
+        link: String::new(),
+        xfer: String::new(),
     }
 }
 
@@ -754,11 +805,32 @@ fn apply_import(st: &mut Store, req: &ImportReq) -> Result<usize, String> {
         }
     }
     let n = txns.len();
+    let mut links = Vec::new();
     for t in txns {
         let seq = next_seq(st, &req.account, &t.cur, &t.date);
+        let peer = t.peer.clone().map(|p| (p, t.peer_amount));
         let txn = make_txn(&req.account, t, seq, "scan");
         learn(st, &txn);
+        if let Some(p) = peer {
+            links.push((txn.id.clone(), p));
+        }
         st.txns.push(txn);
+    }
+    for (id, (p, amount)) in links {
+        transfer::link_to(st, &id, &p, amount)?;
+    }
+    for u in &req.updates {
+        let Some(t) = st.txns.iter_mut().find(|t| t.id == u.id && t.account == req.account) else { continue };
+        if let Some(b) = u.balance.filter(|_| t.balance.is_none()) {
+            t.balance = Some(finite(b, "餘額")?);
+        }
+        // 先幫這邊建的那筆(等對方入帳), 現在銀行有紀錄了
+        if t.src == "auto" {
+            t.src = "scan".into();
+        }
+        if let Some(d) = u.date.as_ref().filter(|d| valid_date(d) && !t.xfer.is_empty() && **d != t.date) {
+            t.date = d.clone();
+        }
     }
     for c in &req.checkpoints {
         let cp = check_cp(st, &req.account, c)?;
@@ -908,13 +980,13 @@ mod tests {
     }
 
     fn t(date: &str, amount: f64, balance: Option<f64>) -> TxnInput {
-        TxnInput { date: date.into(), cur: "TWD".into(), amount, desc: "x".into(), category: String::new(), balance, note: String::new() }
+        TxnInput { date: date.into(), cur: "TWD".into(), amount, desc: "x".into(), category: String::new(), balance, note: String::new(), ..Default::default() }
     }
 
     #[test]
     fn balances_and_reconcile() {
         let (mut st, acc) = store();
-        let req = |txns| ImportReq { account: "a1".into(), hashes: vec![], txns, checkpoints: vec![], new_wallets: vec![] };
+        let req = |txns| ImportReq { account: "a1".into(), hashes: vec![], txns, checkpoints: vec![], new_wallets: vec![], updates: vec![] };
         // 起始日當天的不算; 同一天匯入順序顛倒也能用餘額接起來
         apply_import(&mut st, &req(vec![t("2026-11-01", 999.0, None), t("2026-11-02", -300.0, Some(1200.0)), t("2026-11-02", 500.0, Some(1500.0))])).unwrap();
         let rates = BTreeMap::new();
@@ -951,7 +1023,7 @@ mod tests {
         usd.cur = "usd".into();
         usd.desc = "利息 202611".into();
         usd.category = "利息".into();
-        let req = ImportReq { account: "a1".into(), hashes: vec!["ab".repeat(32)], txns: vec![usd], checkpoints: vec![], new_wallets: vec![Wallet { cur: "USD".into(), start_date: String::new(), start_balance: 500.0 }] };
+        let req = ImportReq { account: "a1".into(), hashes: vec!["ab".repeat(32)], txns: vec![usd], checkpoints: vec![], new_wallets: vec![Wallet { cur: "USD".into(), start_date: String::new(), start_balance: 500.0 }], updates: vec![] };
         assert_eq!(apply_import(&mut st, &req).unwrap(), 1);
         let w = &st.accounts[0].wallets[1];
         assert_eq!((w.cur.as_str(), w.start_date.as_str(), w.start_balance), ("USD", "2026-11-09", 500.0));

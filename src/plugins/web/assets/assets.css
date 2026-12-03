@@ -459,6 +459,68 @@
   background: none;
 }
 
+.at-tag.wait {
+  background: color-mix(in srgb, #e07800 14%, transparent);
+  color: #c46a00;
+}
+
+.at-peer {
+  display: flex;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.at-peer select {
+  flex: 1;
+  min-width: 0;
+  height: 28px !important;
+  font-size: 12px !important;
+}
+
+.at-peer input {
+  width: 100px;
+  height: 28px !important;
+  font-size: 12px !important;
+}
+
+.at-field .at-peer select,
+.at-field .at-peer input {
+  height: 32px !important;
+  font-size: 14px !important;
+}
+
+.at-tag.xfer {
+  background: color-mix(in srgb, #2f7de1 14%, transparent);
+  color: #2f7de1;
+}
+
+.at-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.at-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--at-line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.at-pair span {
+  flex: 1;
+}
+
+.at-pair input {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--at-accent);
+}
+
 .at-tag.bad {
   background: none;
   color: var(--at-bad);
@@ -631,6 +693,7 @@
 
 .at-imp-head b {
   flex: 1;
+  min-width: 0;
 }
 
 .at-imp-foot {
@@ -897,10 +960,43 @@
   flex: 1;
 }
 
+/* 手機: 對話框、匯入畫面放在網頁最上層的這一層 */
+.at-root.at-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1002;
+  display: block;
+  height: auto;
+  overflow: visible;
+  background: transparent;
+  pointer-events: none;
+}
+
+.at-layer:empty {
+  display: none;
+}
+
+.at-layer > * {
+  pointer-events: auto;
+}
+
 .at-mobile .at-modal,
 .at-mobile .at-imp {
   position: fixed;
-  z-index: 1002;
+  inset: 0;
+  height: 100%;
+  height: 100dvh;
+}
+
+.at-mobile .at-imp-head {
+  padding-top: calc(10px + env(safe-area-inset-top));
+}
+
+.at-mobile .at-imp-head b {
+  overflow: hidden;
+  font-size: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .at-mobile .at-toast {

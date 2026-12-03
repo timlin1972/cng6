@@ -5,6 +5,8 @@
 //   可能重複的、起始日之前的預設不匯入; 下面即時顯示匯入後的餘額與對帳結果
 // - 對帳: 截圖上每筆的餘額、頁首的目前餘額都拿來比對, 對不上會標紅色
 // - 點一筆交易可以修改分類、金額…; 改過的分類會記住, 下次同樣的摘要自動套用
+// - 「轉帳」: 自己的帳戶之間(或同一帳戶換匯), 兩邊一起記; 點轉帳的任一邊可以修改、刪除整筆
+//   兩邊各自從截圖匯入的, 可以在交易裡按「配對成轉帳」
 // - 外幣用每天的匯率換成台幣, 算總資產
 "use strict";
 
@@ -70,6 +72,7 @@ const AssetsApp = (() => {
           <div class="at-wallets"></div>
           <div class="at-actions">
             <button class="at-btn at-import" type="button">匯入截圖</button>
+            <button class="at-btn ghost at-xfer" type="button">轉帳</button>
             <button class="at-btn ghost at-add-txn" type="button">新增一筆</button>
             <button class="at-btn ghost at-add-cp" type="button">輸入目前餘額</button>
           </div>
@@ -84,6 +87,16 @@ const AssetsApp = (() => {
       <div class="at-toast" role="status"></div>`;
     el.replaceChildren(root);
     const $ = (s) => root.querySelector(s);
+    // 手機: 對話框和匯入畫面放在整個網頁的最上層(放在 App 頁面裡會被捲動、外框影響, 按鈕可能跑到畫面外)
+    let layer = null;
+    const host = () => {
+      if (!mobile) return root;
+      if (!layer || !layer.isConnected) {
+        layer = h("div", "at-root at-mobile at-layer");
+        document.body.append(layer);
+      }
+      return layer;
+    };
     let data = null;
     let sel = "";
     let txns = [];
@@ -131,7 +144,7 @@ const AssetsApp = (() => {
       bg.addEventListener("pointerdown", (e) => {
         if (e.target === bg) close();
       });
-      root.append(bg);
+      host().append(bg);
       return { bg, close };
     }
     function field(label, input) {
@@ -239,9 +252,28 @@ const AssetsApp = (() => {
       const note = inp("text", t ? t.note : "", { maxLength: 200, placeholder: "選填" });
       const amtRow = h("div", "at-inline");
       amtRow.append(dir, amt, cur);
-      body.append(field("日期", date), field("金額", amtRow), field("摘要", desc), field("分類", cat), field("備註", note));
+      const signed = () => (dir.value === "in" ? 1 : -1) * Number(amt.value || 0);
+      const peer = peerPicker(() => ({ account: a.id, cur: cur.value, amount: signed() }));
+      const peerField = field("轉帳的另一邊", peer);
+      peerField.append(h("div", "at-hint", "那個帳戶已經有這筆就合成一筆轉帳; 還沒有就先幫那邊記一筆, 等那邊的截圖匯入時再合成。"));
+      const showPeer = () => {
+        peerField.hidden = !(catKind(cat.value) === "move" && (!t || !t.link));
+        peer.refresh();
+      };
+      cat.addEventListener("change", showPeer);
+      cur.addEventListener("change", showPeer);
+      dir.addEventListener("change", showPeer);
+      amt.addEventListener("input", showPeer);
+      body.append(field("日期", date), field("金額", amtRow), field("摘要", desc), field("分類", cat), peerField, field("備註", note));
+      showPeer();
       if (t && t.balance != null) body.append(h("div", "at-hint", `截圖上的餘額: ${money(t.balance, t.cur)}`));
       const buttons = [];
+      if (t && !t.link && data.accounts.reduce((n, x) => n + x.wallets.length, 0) > 1) {
+        const pb = h("button", "at-link", "這是自己帳戶之間的轉帳? 配對另一邊");
+        pb.type = "button";
+        pb.onclick = () => pairDialog(t);
+        body.append(pb);
+      }
       if (t) {
         buttons.push({
           text: "刪除",
@@ -260,12 +292,191 @@ const AssetsApp = (() => {
           const n = Number(amt.value);
           if (!(n > 0)) throw new Error("請輸入金額");
           const b = { date: date.value, cur: cur.value, amount: dir.value === "in" ? n : -n, desc: desc.value, category: cat.value, note: note.value, balance: t ? t.balance : null };
+          if (!peerField.hidden) Object.assign(b, peer.read());
+          if (b.peer && b.peer_amount === 0) throw new Error("請填另一邊的金額");
           if (t) await api("PUT", `/api/assets/txns/${t.id}`, b);
           else await api("POST", `/api/assets/accounts/${a.id}/txns`, b);
           await load();
         },
       });
       modal(t ? "修改交易" : "新增一筆", body, buttons);
+    }
+
+    // ---- 轉帳 ----
+    const rateOf = (cur) => (cur === "TWD" ? 1 : data && data.fx.rates[cur]);
+    /**
+     * 「另一邊帳戶」選單(分類是轉帳、換匯時): 那邊有對應的交易就配對, 沒有就先幫那邊建一筆
+     * get() 回傳這筆的 {account, cur, amount}; 幣別不同時多一個那邊金額的欄位
+     */
+    function peerPicker(get, init = {}) {
+      const box = h("div", "at-peer");
+      const sel = h("select");
+      const amt = inp("number", init.peer_amount || "", { step: "any", min: "0" });
+      let touched = !!init.peer_amount;
+      const fill = () => {
+        const me = get();
+        const keep = sel.value || (init.peer ? `${init.peer.account}|${init.peer.cur}` : "");
+        sel.replaceChildren(new Option("另一邊帳戶: 之後再說", ""));
+        for (const x of data.accounts) for (const w of x.wallets) if (!(x.id === me.account && w.cur === me.cur)) sel.append(new Option(`另一邊: ${x.name} · ${w.cur}`, `${x.id}|${w.cur}`));
+        sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "";
+        const oc = sel.value.split("|")[1];
+        amt.hidden = !oc || oc === me.cur;
+        amt.placeholder = oc ? `${oc} 金額` : "";
+        if (!amt.hidden && !touched && me.amount) {
+          const rf = rateOf(me.cur);
+          const rt = rateOf(oc);
+          if (rf && rt) amt.value = String(Math.round((Math.abs(me.amount) * rf) / rt * 100) / 100);
+        }
+      };
+      sel.onchange = fill;
+      amt.oninput = () => (touched = true);
+      box.append(sel, amt);
+      box.refresh = fill;
+      box.read = () => {
+        if (!sel.value) return { peer: null, peer_amount: null };
+        const [account, cur] = sel.value.split("|");
+        return { peer: { account, cur }, peer_amount: amt.hidden ? null : Number(amt.value || 0) || null };
+      };
+      fill();
+      return box;
+    }
+    function walletOptions(sel, value) {
+      for (const x of data.accounts) for (const w of x.wallets) sel.append(new Option(`${x.name} · ${w.cur}`, `${x.id}|${w.cur}`));
+      if (value) sel.value = value;
+      return sel;
+    }
+    async function openTransfer(link) {
+      const a = acc();
+      let old = null;
+      if (link) {
+        try {
+          old = await api("GET", `/api/assets/transfers/${link}`);
+        } catch (e) {
+          return toast(e.message, false);
+        }
+      }
+      const all = data.accounts.flatMap((x) => x.wallets.map((w) => `${x.id}|${w.cur}`));
+      if (all.length < 2) return toast("要有兩個帳戶(或一個帳戶有兩種幣別)才能轉帳", false);
+      const body = h("div", "at-form");
+      const fromDef = old ? `${old.from.account}|${old.from.cur}` : a ? `${a.id}|${a.wallets[0].cur}` : all[0];
+      const from = walletOptions(h("select"), fromDef);
+      const to = walletOptions(h("select"), old ? `${old.to.account}|${old.to.cur}` : all.find((x) => x !== fromDef));
+      const date = inp("date", old ? old.date : todayStr());
+      const out = inp("number", old ? old.out_amount : "", { step: "any", min: "0", placeholder: "轉出金額" });
+      const inn = inp("number", old ? old.in_amount : "", { step: "any", min: "0", placeholder: "轉入金額" });
+      const fee = inp("number", old && old.fee ? old.fee : "", { step: "any", min: "0", placeholder: "選填" });
+      const note = inp("text", old ? old.note : "", { maxLength: 200, placeholder: "選填" });
+      const rateHint = h("div", "at-hint");
+      const inField = field("轉入金額", inn);
+      const outField = field("轉出金額", out);
+      const feeField = field("手續費(從轉出帳戶扣)", fee);
+      let inTouched = !!old;
+      const curOf = (v) => v.split("|")[1];
+      const sync = () => {
+        const fc = curOf(from.value);
+        const tc = curOf(to.value);
+        const same = fc === tc;
+        outField.firstChild.textContent = `轉出金額(${fc})`;
+        inField.firstChild.textContent = `轉入金額(${tc})`;
+        feeField.firstChild.textContent = `手續費(${fc}, 從轉出帳戶扣)`;
+        inField.hidden = same;
+        if (same) inn.value = out.value;
+        const rf = rateOf(fc);
+        const rt = rateOf(tc);
+        if (!same && rf && rt) {
+          if (!inTouched && out.value) inn.value = String(Math.round((Number(out.value) * rf) / rt * 100) / 100);
+          rateHint.textContent = `參考匯率 1 ${tc} ≈ ${Math.round((rt / rf) * 10000) / 10000} ${fc}; 轉入金額請以銀行實際的為準`;
+        } else rateHint.textContent = "";
+        if (!same && out.value && inn.value && Number(inn.value) > 0) rateHint.textContent += `(這筆是 1 ${tc} = ${Math.round((Number(out.value) / Number(inn.value)) * 10000) / 10000} ${fc})`;
+      };
+      from.onchange = sync;
+      to.onchange = sync;
+      out.oninput = sync;
+      inn.oninput = () => {
+        inTouched = true;
+        sync();
+      };
+      body.append(field("從", from), field("到", to), field("日期", date), outField, inField, rateHint, feeField, field("備註", note));
+      if (old && old.in_date !== old.date) body.append(h("div", "at-hint", `轉入那邊的入帳日期是 ${md(old.in_date)}(會跟著日期一起移動)`));
+      sync();
+      const buttons = [];
+      if (old) {
+        buttons.push({
+          text: "刪除",
+          cls: "danger",
+          run: async () => {
+            if (!confirm("刪除這筆轉帳? 兩邊的交易都會刪除。")) return false;
+            await api("DELETE", `/api/assets/transfers/${link}`);
+            await load();
+            toast("已刪除轉帳");
+          },
+        });
+        buttons.push({
+          text: "取消配對",
+          cls: "ghost",
+          run: async () => {
+            if (!confirm("取消配對? 兩邊的交易都會留著, 變回一般交易。")) return false;
+            await api("POST", `/api/assets/transfers/${link}/unlink`);
+            await load();
+          },
+        });
+      }
+      buttons.push({ text: "取消", cls: "ghost" });
+      buttons.push({
+        text: old ? "儲存" : "轉帳",
+        run: async () => {
+          const [fa, fc] = from.value.split("|");
+          const [ta, tc] = to.value.split("|");
+          const o = Number(out.value);
+          if (!(o > 0)) throw new Error("請輸入轉出金額");
+          const i = fc === tc ? o : Number(inn.value);
+          if (!(i > 0)) throw new Error("請輸入轉入金額");
+          const b = { from: { account: fa, cur: fc }, to: { account: ta, cur: tc }, date: date.value, out_amount: o, in_amount: i, fee: Number(fee.value || 0), note: note.value };
+          if (old) await api("PUT", `/api/assets/transfers/${link}`, b);
+          else await api("POST", "/api/assets/transfers", b);
+          await load();
+          toast(old ? "已儲存" : fc === tc ? "已記錄轉帳" : "已記錄換匯");
+        },
+      });
+      modal(old ? "修改轉帳" : "轉帳", body, buttons);
+      if (!old) setTimeout(() => out.focus(), 50);
+    }
+
+    async function pairDialog(t) {
+      let list;
+      try {
+        list = await api("GET", `/api/assets/txns/${t.id}/candidates`);
+      } catch (e) {
+        return toast(e.message, false);
+      }
+      const body = h("div", "at-form");
+      body.append(h("div", "at-hint", `${md(t.date)} ${t.desc} ${money(t.amount, t.cur, { plus: true })}。選另一邊(其他帳戶、日期前後 5 天內、一進一出; 同幣別金額要一樣):`));
+      let pick = null;
+      const box = h("div", "at-pairs");
+      if (!list.length) box.append(h("div", "at-none", "找不到可以配對的交易。另一邊還沒記的話, 刪掉這筆改用「轉帳」記。"));
+      for (const p of list) {
+        const r = h("label", "at-pair");
+        const radio = inp("radio");
+        radio.name = "at-pair";
+        radio.onchange = () => (pick = p.id);
+        r.append(radio, h("span", null, `${p.name} · ${md(p.date)}`), h("b", p.amount < 0 ? "neg" : "pos", money(p.amount, p.cur, { plus: true })));
+        box.append(r);
+      }
+      body.append(box);
+      modal("配對成轉帳", body, [
+        { text: "取消", cls: "ghost" },
+        {
+          text: "配對",
+          run: async () => {
+            if (!pick) throw new Error("請選一筆");
+            await api("POST", "/api/assets/pair", { a: t.id, b: pick });
+            root.querySelectorAll(".at-modal").forEach((m) => m.remove());
+            if (layer) layer.querySelectorAll(".at-modal").forEach((m) => m.remove());
+            await load();
+            toast("已配對成轉帳");
+          },
+        },
+      ]);
     }
 
     function addCheckpoint() {
@@ -337,8 +548,9 @@ const AssetsApp = (() => {
       const ov = h("div", "at-imp");
       ov.innerHTML = `
         <header class="at-imp-head">
-          <b>匯入截圖 · <span class="at-imp-acc"></span></b>
           <button class="at-link at-imp-close" type="button">取消</button>
+          <b>匯入截圖 · <span class="at-imp-acc"></span></b>
+          ${mobile ? `<button class="at-btn at-imp-go" type="button" disabled>匯入</button>` : ""}
         </header>
         <div class="at-imp-body">
           <div class="at-imp-shots">
@@ -361,8 +573,9 @@ const AssetsApp = (() => {
           <button class="at-btn at-imp-go" type="button" disabled>匯入</button>
         </footer>`;
       ov.querySelector(".at-imp-acc").textContent = a.name;
-      root.append(ov);
+      host().append(ov);
       const q = (s) => ov.querySelector(s);
+      const gos = () => ov.querySelectorAll(".at-imp-go");
       /** 讀到的: {hash, file, url, status, result} */
       const shots = [];
       /** 合併後的交易列 {item, keep, why} */
@@ -444,7 +657,7 @@ const AssetsApp = (() => {
             if (seen.has(key)) continue;
             seen.add(key);
             const prev = old.get(key);
-            next.push(prev || { key, item: { ...it }, shot: si, keep: !it.dup && !it.before_start, why: it.dup ? "可能重複" : it.before_start ? "起始日前" : "" });
+            next.push(prev || { key, item: { ...it }, shot: si, keep: !it.dup && !it.before_start, why: it.dup ? it.dup_note || "可能重複" : it.before_start ? "起始日前" : "" });
           }
         });
         // 依日期(穩定排序: 同一天保持截圖裡的順序)
@@ -518,7 +731,27 @@ const AssetsApp = (() => {
           descWrap.append(desc);
           if (r.why) descWrap.append(h("em", null, r.why));
           const cat = catSelect(it.category);
-          cat.onchange = () => (it.category = cat.value);
+          let picker = null;
+          const showPicker = () => {
+            const move = catKind(it.category) === "move" && !r.why;
+            if (move && !picker) {
+              picker = peerPicker(() => ({ account: a.id, cur: it.cur, amount: it.amount }), it);
+              const sync = () => Object.assign(it, picker.read());
+              picker.addEventListener("change", sync);
+              picker.addEventListener("input", sync);
+              descWrap.append(picker);
+              sync();
+            } else if (!move && picker) {
+              picker.remove();
+              picker = null;
+              it.peer = null;
+              it.peer_amount = null;
+            }
+          };
+          cat.onchange = () => {
+            it.category = cat.value;
+            showPicker();
+          };
           const amt = inp("number", it.amount, { step: "any" });
           amt.className = it.amount < 0 ? "neg" : "pos";
           amt.oninput = () => {
@@ -530,6 +763,7 @@ const AssetsApp = (() => {
           if (it.cur !== a.wallets[0].cur || a.wallets.length > 1) bal.textContent += ` ${it.cur}`;
           row.append(chk, date, descWrap, cat, amt, bal);
           box.append(row);
+          showPicker();
         }
         // 對帳點
         const cpBox = q(".at-cps");
@@ -558,12 +792,14 @@ const AssetsApp = (() => {
       function request() {
         const have = new Set(a.wallets.map((w) => w.cur));
         const ok = (c) => have.has(c) || (newCur[c] && newCur[c].add);
-        const txns = rows.filter((r) => r.keep && ok(r.item.cur)).map((r) => ({ date: r.item.date, cur: r.item.cur, amount: r.item.amount, desc: r.item.desc, category: r.item.category, balance: r.item.balance }));
+        const txns = rows.filter((r) => r.keep && ok(r.item.cur)).map((r) => ({ date: r.item.date, cur: r.item.cur, amount: r.item.amount, desc: r.item.desc, category: r.item.category, balance: r.item.balance, peer: r.item.peer || null, peer_amount: r.item.peer_amount || null }));
         return {
           account: a.id,
           hashes: shots.filter((s) => s.result && !s.result.already).map((s) => s.result.hash),
           txns,
           checkpoints: cpRows.filter((c) => c.keep && ok(c.cp.cur)).map((c) => c.cp),
+          // 重複的不匯入, 但截圖上的餘額補到原本那筆(轉帳的那筆也改成銀行的入帳日期)
+          updates: rows.filter((r) => !r.keep && r.item.match_id).map((r) => ({ id: r.item.match_id, balance: r.item.balance, date: r.item.date })),
           new_wallets: Object.entries(newCur)
             .filter(([, v]) => v.add)
             .map(([c, v]) => ({ cur: c, start_date: "", start_balance: v.start })),
@@ -575,11 +811,15 @@ const AssetsApp = (() => {
       }
       async function runPreview() {
         const req = request();
-        const go = q(".at-imp-go");
-        go.disabled = !req.txns.length && !req.checkpoints.length;
-        go.textContent = req.txns.length ? `匯入 ${req.txns.length} 筆` : "匯入";
+        // 要合併的: 已經有的那筆(例如先幫這邊記的轉帳)補上截圖的餘額、入帳日期
+        const merges = rows.filter((r) => !r.keep && r.item.match_id && (r.item.balance != null || r.item.dup_note === "已經用轉帳記過")).length;
+        const nothing = !req.txns.length && !req.checkpoints.length && !merges;
+        for (const go of gos()) {
+          go.disabled = nothing;
+          go.textContent = req.txns.length ? `匯入 ${req.txns.length} 筆` : merges ? `合併 ${merges} 筆` : "匯入";
+        }
         const box = q(".at-preview");
-        if (!req.txns.length && !req.checkpoints.length) {
+        if (nothing) {
           box.replaceChildren();
           return;
         }
@@ -602,20 +842,20 @@ const AssetsApp = (() => {
           box.replaceChildren(h("div", "at-pv bad", e.message));
         }
       }
-      q(".at-imp-go").onclick = async () => {
+      const doImport = async () => {
         const req = request();
-        const go = q(".at-imp-go");
-        go.disabled = true;
+        gos().forEach((g) => (g.disabled = true));
         try {
           const r = await api("POST", "/api/assets/import", req);
           close();
           await load();
-          toast(`已匯入 ${r.added} 筆`);
+          toast(r.added ? `已匯入 ${r.added} 筆` : "已合併");
         } catch (e) {
           toast(e.message, false);
-          go.disabled = false;
+          gos().forEach((g) => (g.disabled = false));
         }
       };
+      gos().forEach((g) => (g.onclick = doImport));
       const fileIn = q(".at-pick input");
       fileIn.onchange = () => {
         addFiles([...fileIn.files]);
@@ -765,9 +1005,11 @@ const AssetsApp = (() => {
         const mid = h("div", "at-tmid");
         mid.append(h("span", "at-tdesc", t.desc || "(沒有摘要)"));
         const tags = h("div", "at-ttags");
+        if (t.peer) tags.append(h("span", "at-tag xfer", t.xfer === "in" ? `← ${t.peer.account === t.account ? t.peer.cur : t.peer.name}` : `→ ${t.peer.account === t.account ? t.peer.cur : t.peer.name}`));
         if (t.category) tags.append(h("span", `at-cat k-${catKind(t.category)}`, t.category));
         else tags.append(h("span", "at-cat none", "未分類"));
         if (t.running == null) tags.append(h("span", "at-tag", "起始日前"));
+        if (t.src === "auto") tags.append(h("span", "at-tag wait", "等對方入帳"));
         if (t.bad) tags.append(h("span", "at-tag bad", `截圖餘額 ${money(t.balance, "")}`));
         if (t.note) tags.append(h("span", "at-tnote", t.note));
         mid.append(tags);
@@ -775,7 +1017,7 @@ const AssetsApp = (() => {
         right.append(h("b", t.amount < 0 ? "neg" : "pos", money(t.amount, multi ? t.cur : "", { plus: true })));
         if (t.running != null) right.append(h("small", null, money(t.running, "")));
         r.append(h("span", "at-tdate", md(t.date)), mid, right);
-        r.onclick = () => editTxn(t);
+        r.onclick = () => (t.link ? openTransfer(t.link) : editTxn(t));
         box.append(r);
       }
       if (!shown) box.append(h("div", "at-none", txns.length || cps.length ? "沒有符合的交易" : "還沒有交易。按「匯入截圖」把網銀的交易明細截圖傳上來。"));
@@ -822,6 +1064,7 @@ const AssetsApp = (() => {
     $(".at-cats-btn").onclick = editCategories;
     $(".at-import").onclick = openImport;
     $(".at-add-txn").onclick = () => editTxn(null);
+    $(".at-xfer").onclick = () => openTransfer(null);
     $(".at-add-cp").onclick = addCheckpoint;
     $(".at-back").onclick = () => {
       sel = "";
@@ -835,6 +1078,7 @@ const AssetsApp = (() => {
     load().catch((e) => toast(e.message, false));
     return () => {
       closed = true;
+      if (layer) layer.remove();
     };
   }
 
