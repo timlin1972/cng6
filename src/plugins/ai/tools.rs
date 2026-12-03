@@ -45,6 +45,16 @@ pub fn declarations() -> Value {
             }, "required": ["account", "id"] }
         },
         {
+            "name": "mail_action",
+            "description": "對郵件做動作: trash(移到垃圾桶, 30 天內可以從垃圾桶救回)、archive(封存, 移出收件匣)、inbox(移回收件匣)、read / unread(標成已讀 / 未讀)、star / unstar(加星號 / 取消)。可以指定 ids(search_mail 結果裡的 id), 或給 query(Gmail 搜尋語法, 對全部符合的信做, 一次最多 500 封)。trash、archive 前一定要先用 search_mail 查出來, 告訴使用者總共幾封、列出幾封例子, 使用者同意後才呼叫。",
+            "parameters": { "type": "object", "properties": {
+                "account": { "type": "string", "description": "帳號名稱" },
+                "action": { "type": "string", "description": "trash、archive、inbox、read、unread、star 或 unstar" },
+                "ids": { "type": "array", "items": { "type": "string" }, "description": "信件 id(和 query 二選一)" },
+                "query": { "type": "string", "description": "Gmail 搜尋條件, 例如 'subject:\"Mobile01 EDM\"'(和 ids 二選一)" }
+            }, "required": ["account", "action"] }
+        },
+        {
             "name": "list_todos",
             "description": "列出待辦清單(整個 cluster 共用)。",
             "parameters": { "type": "object", "properties": {
@@ -216,6 +226,7 @@ pub fn label(name: &str) -> &'static str {
     match name {
         "search_mail" => "搜尋郵件",
         "read_mail" => "讀信",
+        "mail_action" => "整理郵件",
         "list_todos" => "查看待辦",
         "add_todo" => "新增待辦",
         "update_todo" => "修改待辦",
@@ -259,6 +270,7 @@ pub async fn run(deps: &Deps, name: &str, args: &Value) -> Value {
     let r = match name {
         "search_mail" => search_mail(deps, args).await,
         "read_mail" => read_mail(deps, args).await,
+        "mail_action" => mail_action(deps, args).await,
         "list_todos" => Ok(list_todos(deps, args)),
         "add_todo" => add_todo(deps, args),
         "update_todo" => update_todo(deps, args),
@@ -327,6 +339,52 @@ async fn search_mail(deps: &Deps, args: &Value) -> Result<Value, String> {
         }
     }
     Ok(json!({ "results": out }))
+}
+
+/// 用 query 一次最多處理幾封
+const MAX_MAIL_ACTION: usize = 500;
+
+async fn mail_action(deps: &Deps, args: &Value) -> Result<Value, String> {
+    use crate::plugins::mail::imap::Op;
+    let account = s(args, "account");
+    if !deps.mail.accounts().iter().any(|a| a.name == account) {
+        return Err(format!("沒有帳號 {account}"));
+    }
+    let action = s(args, "action");
+    let op = Op::parse(action).ok_or_else(|| format!("不認得的動作 {action}"))?;
+    let query = s(args, "query");
+    let given: Vec<u64> = args["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let (ids, total) = if !given.is_empty() {
+        let n = given.len();
+        (given, n)
+    } else if !query.is_empty() {
+        match deps.mail.request(account, Job::Search { q: query.to_string() }).await? {
+            Out::Ids(v) => {
+                let n = v.len();
+                (v.into_iter().take(MAX_MAIL_ACTION).collect(), n)
+            }
+            _ => return Err("回應格式不對".into()),
+        }
+    } else {
+        return Err("要給 ids 或 query".into());
+    };
+    if ids.is_empty() {
+        return Ok(json!({ "account": account, "action": action, "done": 0, "note": "沒有符合的郵件" }));
+    }
+    let done = ids.len();
+    deps.mail.request(account, Job::Op { ids, op }).await?;
+    Ok(json!({
+        "account": account,
+        "action": action,
+        "done": done,
+        "remaining": total.saturating_sub(done),
+    }))
 }
 
 /// 內文最多給模型多少字
