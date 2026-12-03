@@ -18,7 +18,25 @@ const AssetsApp = (() => {
   function h(tag, cls, text) {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
+    // 粗體的金額(餘額、總計): 幣別用小字靠上
+    if (text != null && (tag === "b" || cls === "at-acc-bal")) fillMoney(el, String(text));
+    else if (text != null) el.textContent = text;
+    return el;
+  }
+  // 金額裡的幣別: NT 或 USD、JPY 這種大寫代號後面接數字
+  const CUR_RE = /\b(NT|[A-Z]{3})(?= [-\d])( ?)/g;
+  function fillMoney(el, text) {
+    el.replaceChildren();
+    let last = 0;
+    for (const m of text.matchAll(CUR_RE)) {
+      if (m.index > last) el.append(text.slice(last, m.index));
+      const c = document.createElement("small");
+      c.className = "at-cur";
+      c.textContent = m[1];
+      el.append(c);
+      last = m.index + m[0].length;
+    }
+    el.append(text.slice(last));
     return el;
   }
   const CURS = ["TWD", "USD", "JPY", "EUR", "CNY", "HKD", "AUD", "GBP", "CAD", "SGD", "CHF", "NZD", "ZAR", "SEK", "THB", "KRW"];
@@ -28,7 +46,8 @@ const AssetsApp = (() => {
     if (x == null || !isFinite(x)) return "—";
     const n = new Intl.NumberFormat("zh-TW", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Math.abs(x));
     const sign = x < 0 ? "-" : opts.plus && x > 0 ? "+" : "";
-    return cur ? `${sign}${cur === "TWD" ? "NT$" : cur + " "}${n}` : `${sign}${n}`;
+    // 台幣寫 NT(不加 $), 和 USD、JPY 一樣只寫代號
+    return cur ? `${sign}${cur === "TWD" ? "NT" : cur} ${n}` : `${sign}${n}`;
   }
   // 台股習慣: 漲紅跌綠
   const upDown = (x) => (x > 0.004 ? "at-rise" : x < -0.004 ? "at-fall" : "at-flat");
@@ -41,8 +60,8 @@ const AssetsApp = (() => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
-  /** 信用卡欠款(正數); 繳太多時是溢繳 */
-  const owedText = (owed, cur) => (owed < -0.004 ? `溢繳 ${money(-owed, cur)}` : `欠 ${money(owed, cur)}`);
+  /** 信用卡欠款(正數, 不加「欠」字); 繳太多時標溢繳 */
+  const owedText = (owed, cur) => (owed < -0.004 ? `溢繳 ${money(-owed, cur)}` : money(owed, cur));
 
   async function api(method, url, body, raw) {
     const opt = { method, cache: "no-store", headers: {} };
@@ -967,7 +986,7 @@ const AssetsApp = (() => {
         const radio = inp("radio");
         radio.name = "at-pair";
         radio.onchange = () => (pick = p.id);
-        r.append(radio, h("span", null, `${p.name} · ${md(p.date)}`), h("b", p.amount < 0 ? "neg" : "pos", money(p.amount, p.cur, { plus: true })));
+        r.append(radio, h("span", null, `${p.name} · ${md(p.date)}`), h("b", p.amount < 0 ? "neg" : "pos", money(Math.abs(p.amount), p.cur)));
         box.append(r);
       }
       body.append(box);
@@ -1736,7 +1755,7 @@ const AssetsApp = (() => {
           if (x.dup) tags.append(h("span", "at-tag", "已經有了"));
           mid.append(tags);
           const amt = t.amount != null ? (t.side === "buy" ? -t.amount : t.amount) : t.side === "buy" ? -(Math.round(t.shares * t.price) + t.fee) : t.side === "sell" ? Math.round(t.shares * t.price) - t.fee - t.tax : null;
-          row.append(x.chk, mid, h("b", amt == null ? null : amt < 0 ? "neg" : "pos", amt == null ? "" : money(amt, "", { plus: true })));
+          row.append(x.chk, mid, h("b", amt == null ? null : amt < 0 ? "neg" : "pos", amt == null ? "" : money(Math.abs(amt), "")));
           box.append(row);
         }
         body.append(box);
@@ -1881,7 +1900,7 @@ const AssetsApp = (() => {
 
     function paintSide() {
       if (drag && drag.active) return;
-      $(".at-total-num").textContent = data ? money(data.total_twd, "TWD") : "—";
+      fillMoney($(".at-total-num"), data ? money(data.total_twd, "TWD") : "—");
       const fx = data ? data.fx : null;
       $(".at-fx").textContent = fx && fx.date ? `匯率 ${fx.date}${data.missing_rate ? " · 有幣別沒有匯率" : ""}` : data && data.accounts.some((a) => a.views.some((v) => v.cur !== "TWD")) ? "匯率更新中…" : "";
       const debt = $(".at-debt");
@@ -1962,7 +1981,9 @@ const AssetsApp = (() => {
       const card = a.kind === "card";
       for (const v of a.views) {
         const c = h("div", "at-wallet" + (v.issue ? " bad" : ""));
-        c.append(h("span", "at-wcur", card ? (v.balance > 0.004 ? `溢繳 · ${v.cur}` : `目前欠款 · ${v.cur}`) : v.cur), h("b", null, money(card ? Math.abs(v.balance) : v.balance, v.cur)));
+        // 金額前面已經有幣別(小字), 銀行帳戶不用再標; 信用卡標是欠款還是溢繳
+        if (card) c.append(h("span", "at-wcur", v.balance > 0.004 ? "溢繳" : "目前欠款"));
+        c.append(h("b", null, money(card ? Math.abs(v.balance) : v.balance, v.cur)));
         if (v.cur !== "TWD" && v.twd != null) c.append(h("small", null, `≈ ${money(v.twd, "TWD")}`));
         const st = v.issue
           ? card
@@ -1970,7 +1991,7 @@ const AssetsApp = (() => {
             : `對帳不符: ${md(v.issue.date)} ${v.issue.txn ? "那筆" : "的餘額"}顯示 ${money(v.issue.shown, "")}, 算出來 ${money(v.issue.expected, "")}`
           : v.checked
             ? `已對帳 ${v.checked} 次`
-            : `起始 ${md(v.start_date)} ${card ? "欠 " : ""}${money(card ? -v.start_balance : v.start_balance, "")}`;
+            : `起始 ${md(v.start_date)} ${money(card ? -v.start_balance : v.start_balance, "")}`;
         const s = h("small", "at-wstate", st);
         if (v.issue && v.issue.txn) {
           s.classList.add("click");
@@ -2056,7 +2077,7 @@ const AssetsApp = (() => {
         if (it.c) {
           const c = it.c;
           const r = h("div", "at-cp");
-          r.append(h("span", "at-tdate", md(c.date)), h("span", null, a.kind === "card" ? `對帳點 欠 ${money(-c.balance, multi ? c.cur : "")}` : `對帳點 ${money(c.balance, multi ? c.cur : "")}`));
+          r.append(h("span", "at-tdate", md(c.date)), h("span", null, a.kind === "card" ? `對帳點 ${money(-c.balance, multi ? c.cur : "")}` : `對帳點 ${money(c.balance, multi ? c.cur : "")}`));
           const del = h("button", "at-x", "×");
           del.type = "button";
           del.title = "刪除對帳點";
@@ -2091,7 +2112,8 @@ const AssetsApp = (() => {
         if (t.note) tags.append(h("span", "at-tnote", t.note));
         mid.append(tags);
         const right = h("div", "at-tright");
-        right.append(h("b", t.amount < 0 ? "neg" : "pos", money(t.amount, multi ? t.cur : "", { plus: true })));
+        // 顏色已經表示存入或支出, 不加正負號
+        right.append(h("b", t.amount < 0 ? "neg" : "pos", money(Math.abs(t.amount), multi ? t.cur : "")));
         if (t.running != null) right.append(h("small", null, a.kind === "card" ? owedText(-t.running, "") : money(t.running, "")));
         r.append(h("span", "at-tdate", md(t.date)), mid, right);
         // 股票交割: 到證券帳戶看那天的交易
@@ -2196,7 +2218,7 @@ const AssetsApp = (() => {
       if (!pts.length) return;
       const last = pts[pts.length - 1];
       const first = pts[0];
-      $(".at-hero").textContent = money(last.v, "TWD");
+      fillMoney($(".at-hero"), money(last.v, "TWD"));
       const diff = last.v - first.v;
       const pct = first.v ? (diff / Math.abs(first.v)) * 100 : 0;
       const delta = $(".at-delta");
@@ -2409,7 +2431,7 @@ const AssetsApp = (() => {
         tags.append(h("span", "at-tag", r.name));
         mid.append(tags);
         const right = h("div", "at-tright");
-        right.append(h("b", r.amount < 0 ? "neg" : "pos", money(r.amount, r.cur, { plus: true })));
+        right.append(h("b", r.amount < 0 ? "neg" : "pos", money(Math.abs(r.amount), r.cur)));
         if (r.cur !== "TWD") right.append(h("small", null, `≈ ${money(r.twd, "TWD")}`));
         row.append(h("span", "at-tdate", md(r.date)), mid, right);
         row.onclick = async () => {

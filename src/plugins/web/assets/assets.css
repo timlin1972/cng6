@@ -2052,3 +2052,13 @@
   flex: none;
   width: 100%;
 }
+
+/* 金額前面的幣別(NT$、USD、JPY): 小字、靠上 */
+.at-cur {
+  margin-right: 0.12em;
+  font-size: 0.58em;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: text-top;
+  opacity: 0.75;
+}

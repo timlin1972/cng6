@@ -1260,7 +1260,7 @@ impl Plugin for Assets {
 
     fn web_card(&self) -> Option<Card> {
         let o = self.shared.overview();
-        Some(Card::new().summary(if o.accounts.is_empty() { "還沒有帳戶".to_string() } else { format!("總資產 {}", money(o.total_twd, "NT$").replace("NT$ ", "NT$")) }))
+        Some(Card::new().summary(if o.accounts.is_empty() { "還沒有帳戶".to_string() } else { format!("總資產 {}", money(o.total_twd, "NT")) }))
     }
 
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}
