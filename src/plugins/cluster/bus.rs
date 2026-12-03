@@ -113,9 +113,7 @@ struct Header {
     kind: Kind,
 }
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 fn encode(h: &Header, data: &[u8]) -> Vec<u8> {
     let json = serde_json::to_vec(h).unwrap_or_default();

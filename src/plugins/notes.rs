@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 
-const DEFAULT_DIR: &str = "notebook";
+const DEFAULT_DIR: &str = crate::library_path!("notebook");
 const TRASH: &str = ".trash";
 const PIN_FILE: &str = ".pinned.json";
 /// 貼上的圖片放在這裡(筆記資料夾下)

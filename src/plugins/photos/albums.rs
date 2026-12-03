@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const FILE: &str = "photo-albums.json";
+pub const FILE: &str = crate::data_path!("photo-albums.json");
 const MAX_NAME: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -40,10 +40,7 @@ impl Albums {
 
     /// 寫到暫存檔再改名, 不會留下寫一半的檔案
     pub fn save(&self, file: &Path) -> Result<(), String> {
-        let tmp = file.with_extension("json.tmp");
-        let s = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, s).map_err(|e| format!("無法儲存相簿: {e}"))?;
-        std::fs::rename(&tmp, file).map_err(|e| format!("無法儲存相簿: {e}"))
+        crate::util::save_json(file, self)
     }
 
     fn get(&mut self, id: u64) -> Result<&mut Album, String> {

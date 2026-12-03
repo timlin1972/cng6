@@ -13,7 +13,7 @@ use crate::plugin::{Action, Ctx, Event, Plugin, parse_bool, parse_usize};
 use crate::webui::WebMeta;
 
 /// 指令歷史檔(在目前目錄)
-const HISTORY_FILE: &str = "cli_history.txt";
+const HISTORY_FILE: &str = crate::data_path!("cli_history.txt");
 
 pub struct Cli {
     /// 提示字元, 會顯示目前所在層次, 例如 `panel> `

@@ -44,7 +44,7 @@ use crate::webui::{AppInfo, WebMeta};
 
 const CLI: &str = "cli";
 /// 系統設定檔
-const SETTINGS_FILE: &str = "settings.conf";
+pub const SETTINGS_FILE: &str = "settings.conf";
 /// 單次處理最多執行的指令數, 防止 script 互相 source 造成無窮迴圈
 const MAX_EXECUTE: usize = 10_000;
 
@@ -548,6 +548,11 @@ impl App {
     }
 
     /// 執行一行指令(例如程式啟動時執行 startup script)
+    /// 輸出一行訊息到 Message
+    pub fn output(&mut self, level: Level, text: String) {
+        self.process(vec![Action::Output(level, text)]);
+    }
+
     pub fn execute(&mut self, line: &str) {
         self.process(vec![Action::Execute(line.to_string())]);
     }

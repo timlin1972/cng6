@@ -27,13 +27,13 @@ use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, Status, WebMeta};
 use library::{Cache, Track};
 
-const DEFAULT_DIR: &str = "music";
+const DEFAULT_DIR: &str = crate::library_path!("music");
 /// yt-dlp 的 --sub-langs(可以用正規表示式)
 const DEFAULT_SUB_LANGS: &str = "zh.*,ja,en";
 /// 播放紀錄(最近播放、最常聽), 只記在這台
-const PLAYS_FILE: &str = "music-plays.json";
+const PLAYS_FILE: &str = crate::data_path!("music-plays.json");
 /// 自動找歌詞找不到的歌(檔名 → 時間), 一段時間內不再自動找
-const LYRICS_MISS_FILE: &str = "music-lyrics-miss.json";
+const LYRICS_MISS_FILE: &str = crate::data_path!("music-lyrics-miss.json");
 const LYRICS_RETRY: i64 = 7 * 24 * 3600;
 
 /// 找歌詞的結果

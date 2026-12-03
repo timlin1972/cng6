@@ -2,10 +2,12 @@ mod app;
 mod help_view;
 mod menu_view;
 mod parse;
+mod paths;
 mod plugin;
 mod plugins;
 mod remote;
 mod settings;
+mod util;
 mod webui;
 mod zhfold;
 
@@ -65,7 +67,12 @@ fn restart() -> ! {
 
 /// 執行主迴圈, 回傳是否要重新啟動
 fn run(terminal: &mut DefaultTerminal) -> io::Result<bool> {
+    // 舊版放在根目錄的資料搬到 data/、library/(plugin 建立時就會讀檔, 要在這之前)
+    let moved = paths::migrate(Path::new("."), Path::new(app::SETTINGS_FILE));
     let mut app = App::new();
+    for (warn, text) in moved {
+        app.output(if warn { plugin::Level::Warn } else { plugin::Level::Info }, text);
+    }
     // 先讀設定檔, 再執行啟動 script
     app.load_settings();
 

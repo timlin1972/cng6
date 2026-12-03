@@ -17,7 +17,7 @@ use crate::plugin::{Action, Ctx, Plugin, complete_from_help, parse_usize};
 use crate::webui::{Button, Card, WebMeta};
 
 pub const DEFAULT: &str = "default";
-const DEFAULT_DIR: &str = "wallpapers";
+const DEFAULT_DIR: &str = crate::library_path!("wallpapers");
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
 /// 是否為支援的圖片副檔名

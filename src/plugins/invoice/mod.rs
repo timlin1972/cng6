@@ -29,7 +29,7 @@ use crate::plugins::mail::imap::{Job, Op, Out};
 use crate::webui::{Card, Status, WebMeta};
 use lottery::{Period, Winning};
 
-const FILE: &str = "invoices.json";
+const FILE: &str = crate::data_path!("invoices.json");
 /// 搜尋可能有發票的信
 const QUERY: &str = "發票";
 /// 之後定時檢查新信的範圍
@@ -243,12 +243,7 @@ impl Shared {
     }
 
     fn save(&self, s: &Store) {
-        if let Ok(data) = serde_json::to_vec_pretty(s) {
-            let tmp = self.inner.path.with_extension("json.tmp");
-            if std::fs::write(&tmp, data).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.inner.path);
-            }
-        }
+        let _ = crate::util::save_json(&self.inner.path, s);
     }
 
     pub fn progress(&self) -> Progress {

@@ -21,7 +21,7 @@ use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 use library::{Book, Kind, Library};
 
-const DEFAULT_DIR: &str = "books";
+const DEFAULT_DIR: &str = crate::library_path!("books");
 
 struct Inner {
     dir: RwLock<PathBuf>,

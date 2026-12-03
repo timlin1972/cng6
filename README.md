@@ -1,2 +1,25 @@
 # cng6
 Controller Next Generation Six
+
+## 目錄
+
+| 位置 | 內容 | Git |
+|---|---|---|
+| `src/` | 程式碼(Rust; 網頁在 `src/plugins/web/assets/`) | ✓ |
+| `utils/` | 管理腳本: `build.sh` 編譯、`cng6.sh` 在 tmux 執行與自動重啟、`tls-renew.sh` 續約憑證 | ✓ |
+| `startup.cng` | 啟動時執行的指令 | ✓ |
+| `settings.conf` | 這台機器的設定(`settings set` 寫入) | ✗ |
+| `data/` | 程式產生的資料: 記錄、快取、帳號密碼、金鑰、憑證 | ✗ |
+| `library/` | 自己的內容: `music/`、`photos/`、`books/`、`wallpapers/`、`notebook/`、`drop/`(各自可用 `*.dir` 設定改位置) | ✗ |
+
+舊版把資料都放在根目錄, 啟動時會自動搬到 `data/`、`library/`(見 `src/paths.rs`)。
+
+## 編譯與執行
+
+```sh
+utils/build.sh            # 編譯(低優先權、限制記憶體)
+utils/build.sh test       # 測試
+utils/cng6.sh start       # 在背景(tmux session "cng6")執行; restart 指令會重新編譯並重啟
+```
+
+版本號在 `Cargo.toml`(major.minor.patch), cluster 頁面會顯示每台的版本。

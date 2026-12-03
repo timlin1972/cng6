@@ -133,13 +133,13 @@ impl Shared {
         let cfg = self.cfg.read().unwrap().clone();
         let st = self.state.read().unwrap();
         let now = chrono::Utc::now().timestamp();
-
+        let limit = cfg.interval as i64 * STALE_FACTOR + 5;
         // 本機在最前面, 接著 server, 其他依名稱
         let mut nodes: Vec<NodeView> = st
             .nodes
             .values()
             .map(|n| NodeView {
-                stale: n.is_stale(now, cfg.interval),
+                stale: n.online && !n.me && now - n.last_seen > limit,
                 node: n.clone(),
             })
             .collect();

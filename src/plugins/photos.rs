@@ -33,16 +33,16 @@ pub mod places;
 
 pub use albums::Album;
 
-const DEFAULT_DIR: &str = "photos";
+const DEFAULT_DIR: &str = crate::library_path!("photos");
 /// 上傳的照片放在相簿資料夾下的這裡(再依月份分)
 pub const UPLOAD_DIR: &str = "上傳";
 /// AI 描述(照片路徑 → 描述)
-const AI_FILE: &str = "photo-ai.json";
+const AI_FILE: &str = crate::data_path!("photo-ai.json");
 /// 那年今日: 記錄今天推播過了沒(重開也不會再送)
-const MEMORIES_FILE: &str = "photo-memories.txt";
+const MEMORIES_FILE: &str = crate::data_path!("photo-memories.txt");
 /// 那年今日幾點提醒
 const MEMORIES_HOUR: u32 = 9;
-pub const THUMB_DIR: &str = "photo-thumbs";
+pub const THUMB_DIR: &str = crate::data_path!("photo-thumbs");
 const EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"];
 const VIDEO_EXTS: &[&str] = &["mov", "mp4", "m4v"];
 

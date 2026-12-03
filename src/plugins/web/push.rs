@@ -20,7 +20,7 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use ring::{aead, agreement, hkdf};
 use serde::{Deserialize, Serialize};
 
-const FILE: &str = "web-push.json";
+const FILE: &str = crate::data_path!("web-push.json");
 /// 通知在推播服務最多等多久(裝置離線時)
 const TTL: u32 = 24 * 3600;
 /// VAPID 的聯絡方式: 推播服務出問題時用, 這裡不放個人資料
@@ -306,20 +306,8 @@ fn host_of(url: &str) -> String {
 }
 
 fn save(path: &std::path::Path, st: &Store) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let data = serde_json::to_vec_pretty(st).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| format!("無法寫入 {}: {e}", tmp.display()))?;
-    f.write_all(&data).map_err(|e| e.to_string())?;
-    drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    // 有推播用的私鑰: 只有自己能讀
+    crate::util::save_json_private(path, st)
 }
 
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

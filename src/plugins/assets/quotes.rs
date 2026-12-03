@@ -181,7 +181,7 @@ const RETRY: i64 = 60;
 impl Quotes {
     pub fn new() -> Self {
         Self(Arc::new(Inner {
-            file: Mutex::new(PathBuf::from("assets-stock.json")),
+            file: Mutex::new(PathBuf::from(crate::data_path!("assets-stock.json"))),
             cache: Mutex::new(Cache::default()),
             hist: Mutex::new(Hist::default()),
             busy: AtomicBool::new(false),

@@ -19,7 +19,7 @@ use crate::webui::{Card, Status, WebMeta};
 
 pub mod repeat;
 
-const FILE: &str = "todos.json";
+const FILE: &str = crate::data_path!("todos.json");
 /// 已經提醒過的(id → 到期日), 只記在這台
 const REMIND_FILE: &str = "todo-reminded.json";
 /// 只有日期的待辦: 當天幾點提醒
@@ -123,14 +123,10 @@ fn local_today() -> chrono::NaiveDate {
     chrono::Local::now().date_naive()
 }
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 fn new_id() -> String {
-    let mut b = [0u8; 8];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::random_hex(8)
 }
 
 /// 排序用: 未完成在前(優先順序、到期日、建立時間), 完成的在後(最近完成的在前)
@@ -224,11 +220,7 @@ impl Shared {
     }
 
     fn save(&self, items: &[Item]) -> Result<(), String> {
-        let data = serde_json::to_vec_pretty(items).map_err(|e| e.to_string())?;
-        let tmp = self.0.path.with_extension("json.tmp");
-        std::fs::write(&tmp, data)
-            .and_then(|_| std::fs::rename(&tmp, &self.0.path))
-            .map_err(|e| format!("無法寫入 {}: {e}", self.0.path.display()))
+        crate::util::save_json(&self.0.path, items)
     }
 
     pub fn add(&self, title: &str, priority: u8, due: Option<String>, notes: &str) -> Result<Item, String> {

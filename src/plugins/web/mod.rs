@@ -43,8 +43,8 @@ use crate::webui::{Button, Card, Status, WebMeta};
 use server::{Config, Handle};
 
 const DEFAULT_PORT: u16 = 9760;
-const DEFAULT_CERT: &str = "web_cert.pem";
-const DEFAULT_KEY: &str = "web_key.pem";
+const DEFAULT_CERT: &str = crate::data_path!("web_cert.pem");
+const DEFAULT_KEY: &str = crate::data_path!("web_key.pem");
 
 struct Running {
     handle: Handle,

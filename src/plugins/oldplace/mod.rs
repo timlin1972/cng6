@@ -23,7 +23,7 @@ use crate::webui::{Card, WebMeta};
 
 mod osm;
 
-const FILE: &str = "oldplaces.json";
+const FILE: &str = crate::data_path!("oldplaces.json");
 const MAX_ENTRIES: usize = 500;
 pub const MAX_QUERY: usize = 40;
 pub const MAX_HINT: usize = 200;
@@ -113,14 +113,10 @@ struct Inner {
 #[derive(Clone)]
 pub struct Shared(Arc<Inner>);
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 fn new_id() -> String {
-    let mut b = [0u8; 8];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::random_hex(8)
 }
 
 fn clean(s: &str, max: usize) -> String {
@@ -312,10 +308,7 @@ impl Shared {
 
     fn save(&self, list: &[Entry]) -> Result<(), String> {
         let path = self.0.file.lock().unwrap().clone();
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(list).unwrap_or_default())
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|e| format!("無法儲存 {}: {e}", path.display()))
+        crate::util::save_json(&path, list)
     }
 
     /// 查過的(新的在前)

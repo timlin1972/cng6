@@ -35,7 +35,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "ai.node",
     "ai.model",
 ];
-const STATE_FILE: &str = "cluster-sync.json";
+const STATE_FILE: &str = crate::data_path!("cluster-sync.json");
 /// 連線後先等保留訊息到齊, 才開始送本機的資料
 const WARMUP: Duration = Duration::from_secs(8);
 
@@ -254,12 +254,7 @@ impl Sync {
             return;
         }
         self.dirty = false;
-        if let Ok(json) = serde_json::to_string_pretty(&self.known) {
-            let tmp = self.path.with_extension("json.tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
-            }
-        }
+        let _ = crate::util::save_json(&self.path, &self.known);
     }
 
     /// 收到群組的資料; 回傳要記錄的訊息

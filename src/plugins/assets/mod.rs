@@ -32,7 +32,7 @@ pub mod stock;
 pub mod stock_scan;
 pub mod transfer;
 
-const FILE: &str = "assets.json";
+const FILE: &str = crate::data_path!("assets.json");
 /// 金額差多少以內算相同
 const TOL: f64 = 0.005;
 const MAX_SCAN_HASHES: usize = 5000;
@@ -181,18 +181,14 @@ pub fn default_categories() -> Vec<Category> {
 
 // ---- 檢查與正規化 ----
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 fn new_id() -> String {
-    let mut b = [0u8; 8];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::random_hex(8)
 }
 
 fn clean(s: &str, max: usize) -> String {
@@ -581,16 +577,8 @@ impl Shared {
 
     fn save(&self, st: &Store) -> Result<(), String> {
         let path = self.0.file.lock().unwrap().clone();
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(st).unwrap_or_default())
-            .and_then(|_| std::fs::rename(&tmp, &path))
-            .map_err(|e| format!("無法儲存 {}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
+        // 個人財務: 只有自己能讀
+        crate::util::save_json_private(&path, st)
     }
 
     /// 改資料: 在鎖裡改, 成功才存
@@ -757,8 +745,7 @@ impl Shared {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("無法建立 {}: {e}", dir.display()))?;
             }
-            let tmp = path.with_extension("png.tmp");
-            std::fs::write(&tmp, png).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("無法儲存圖示: {e}"))?;
+            crate::util::write_atomic(&path, png)?;
             // 版本號拿來讓瀏覽器重新抓(同一秒內換兩次也要不同)
             acc.icon = chrono::Utc::now().timestamp_millis().max(acc.icon + 1);
             Ok(acc.icon)

@@ -23,7 +23,7 @@ use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::plugins::todo::repeat;
 use crate::webui::{Card, WebMeta};
 
-const FILE: &str = "calendar.json";
+const FILE: &str = crate::data_path!("calendar.json");
 const SUBS_FILE: &str = "calendar-subs.json";
 const CACHE_DIR: &str = "calendar-cache";
 /// 已經提醒過的(行程 id|那一次的開始 → 時間), 只記在這台
@@ -134,14 +134,10 @@ struct SubState {
     tried: Option<std::time::Instant>,
 }
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 fn new_id() -> String {
-    let mut b = [0u8; 8];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::random_hex(8)
 }
 
 /// "YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM" → (時間, 是否整天)
@@ -227,11 +223,7 @@ impl Shared {
     }
 
     fn save(&self, events: &[Event]) -> Result<(), String> {
-        let data = serde_json::to_vec_pretty(events).map_err(|e| e.to_string())?;
-        let tmp = self.0.path.with_extension("json.tmp");
-        std::fs::write(&tmp, data)
-            .and_then(|_| std::fs::rename(&tmp, &self.0.path))
-            .map_err(|e| format!("無法寫入 {}: {e}", self.0.path.display()))
+        crate::util::save_json(&self.0.path, events)
     }
 
     /// 檢查並套用 Input 到 ev

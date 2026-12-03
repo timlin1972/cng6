@@ -5,14 +5,15 @@
 #
 #   utils/tls-renew.sh [domain]    domain 預設用 tailscale 給這台機器的名稱 (xxx.ts.net)
 #
-# 憑證寫到 cng6 目錄的 <domain>.crt / <domain>.key (web.cert / web.key 指向這兩個檔案)。
+# 憑證寫到 cng6 目錄的 data/<domain>.crt / data/<domain>.key (web.cert / web.key 指向這兩個檔案)。
 # 剩不到 45 天才會真的換新, 所以每月跑一次一定來得及; 檔案換了以後,
 # 執行中的 web 一分鐘內會自動改用新的, 不用重新啟動。
 # tailscale cert 要 root 權限(sudo 不能問密碼), 產生的檔案再改回目前的使用者。
 
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-dir="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$(cd "$(dirname "$0")/.." && pwd)/data"
+mkdir -p "$dir"
 domain="${1:-$(tailscale status --json | python3 -c 'import json,sys; print((json.load(sys.stdin).get("CertDomains") or [""])[0])')}"
 if [ -z "$domain" ]; then
     echo "$(date '+%F %T') 找不到 Tailscale 憑證名稱 (管理後台要打開 MagicDNS 與 HTTPS Certificates)" >&2
@@ -30,6 +31,10 @@ chmod 600 "$tmp/key"
 
 crt="$dir/$domain.crt"
 key="$dir/$domain.key"
+# 舊版放在 cng6 目錄底下: 先搬過來(cng6 啟動時也會搬, 並更新 web.cert / web.key 設定)
+for f in "$domain.crt" "$domain.key"; do
+    if [ -e "$dir/../$f" ] && [ ! -e "$dir/$f" ]; then mv "$dir/../$f" "$dir/$f"; fi
+done
 if cmp -s "$tmp/crt" "$crt" && cmp -s "$tmp/key" "$key"; then
     echo "$(date '+%F %T') $domain 憑證不用換, 到期: $(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2)"
     exit 0

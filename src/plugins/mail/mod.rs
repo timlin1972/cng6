@@ -19,10 +19,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::plugin::{Ctx, Plugin, complete_from_help};
+use crate::util::write_private;
 use crate::webui::{Button, Card, Status, WebMeta};
 use imap::{Ctl, Job, Out, Request, Summary};
 
-const ACCOUNTS_FILE: &str = "mail-accounts.json";
+const ACCOUNTS_FILE: &str = crate::data_path!("mail-accounts.json");
 /// 外部圖片一律直接載入的寄件者
 const TRUSTED_FILE: &str = "mail-trusted.json";
 /// 各寄件者 PDF 附件的密碼(例如帳單用身分證字號當密碼; 權限 600)
@@ -182,11 +183,7 @@ impl Shared {
         } else {
             t.remove(&addr);
         }
-        let data = serde_json::to_vec_pretty(&*t).map_err(|e| e.to_string())?;
-        let tmp = self.0.trusted_file.with_extension("json.tmp");
-        std::fs::write(&tmp, data)
-            .and_then(|_| std::fs::rename(&tmp, &self.0.trusted_file))
-            .map_err(|e| format!("無法寫入 {}: {e}", self.0.trusted_file.display()))
+        crate::util::save_json(&self.0.trusted_file, &*t)
     }
 
     /// 這個寄件者的 PDF 密碼
@@ -403,22 +400,6 @@ impl Shared {
     }
 }
 
-/// 寫入只有自己能讀的檔案(權限 600; 先寫暫存檔再改名)
-fn write_private(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = path.with_extension("json.tmp");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| format!("無法寫入 {}: {e}", tmp.display()))?;
-    f.write_all(data).map_err(|e| e.to_string())?;
-    drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-}
 
 pub struct Mail {
     shared: Shared,

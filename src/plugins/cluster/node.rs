@@ -50,9 +50,6 @@ pub struct Message {
     pub online: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<Info>,
-    /// 這台多久送一次狀態(秒; 舊版沒有 = 0)。別台用它判斷「沒有回應」, 不是用自己的設定
-    #[serde(default)]
-    pub interval: u64,
 }
 
 /// 收集本機的狀態
@@ -180,7 +177,6 @@ mod tests {
                 cores: 4,
                 ..Default::default()
             }),
-            interval: 10,
         };
         let s = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Message>(&s).unwrap(), m);

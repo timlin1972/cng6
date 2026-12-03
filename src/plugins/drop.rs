@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 
-const DEFAULT_DIR: &str = "drop";
+const DEFAULT_DIR: &str = crate::library_path!("drop");
 const INDEX: &str = "index.json";
 const DEFAULT_KEEP_DAYS: u64 = 7;
 const MAX_ITEMS: usize = 300;
@@ -63,14 +63,10 @@ impl Default for Shared {
     }
 }
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::now;
 
 fn new_id() -> String {
-    let mut b = [0u8; 9];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::util::random_hex(9)
 }
 
 /// id 只會是 16 進位(用來組檔名, 不能有路徑)
@@ -124,10 +120,7 @@ impl Shared {
     fn save(&self, items: &[Item]) -> Result<(), String> {
         let dir = self.dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立 {}: {e}", dir.display()))?;
-        let tmp = dir.join(".index.json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(items).unwrap_or_default())
-            .and_then(|_| std::fs::rename(&tmp, dir.join(INDEX)))
-            .map_err(|e| format!("無法儲存: {e}"))
+        crate::util::save_json(&dir.join(INDEX), items)
     }
 
     /// 所有項目(舊的在前), 順便清掉過期的

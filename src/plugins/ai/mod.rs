@@ -140,9 +140,7 @@ pub struct PhotoJob {
 #[derive(Clone)]
 pub struct Shared(Arc<Inner>);
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+use crate::util::{now, write_private};
 
 fn new_id() -> String {
     use ring::rand::SecureRandom;
@@ -157,21 +155,6 @@ fn short(s: &str, n: usize) -> String {
     if one.chars().count() > n { one.chars().take(n).collect::<String>() + "…" } else { one }
 }
 
-fn write_private(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = path.with_extension("tmp");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| format!("無法寫入 {}: {e}", tmp.display()))?;
-    f.write_all(data).map_err(|e| e.to_string())?;
-    drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-}
 
 fn is_tool_result(c: &Value) -> bool {
     c["parts"].as_array().is_some_and(|p| p.iter().any(|x| x.get("functionResponse").is_some()))
@@ -209,7 +192,7 @@ fn repair(contents: &mut Vec<Value>) {
 
 impl Shared {
     pub fn new(deps: tools::Deps) -> Self {
-        Self::with_dir(PathBuf::from("."), deps)
+        Self::with_dir(PathBuf::from(crate::paths::DATA_DIR), deps)
     }
 
     fn with_dir(dir: PathBuf, deps: tools::Deps) -> Self {

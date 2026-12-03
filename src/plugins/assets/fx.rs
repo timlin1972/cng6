@@ -108,7 +108,7 @@ impl Fx {
 
     pub fn new() -> Self {
         Self(Arc::new(Inner {
-            file: Mutex::new(PathBuf::from("assets-fx.json")),
+            file: Mutex::new(PathBuf::from(crate::data_path!("assets-fx.json"))),
             rates: Mutex::new(Rates::default()),
             history: Mutex::new(History::new()),
             busy: AtomicBool::new(false),
