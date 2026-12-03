@@ -1040,6 +1040,8 @@ const PhotosApp = (() => {
       if (!list.length) return;
       index = (i + list.length) % list.length;
       const p = list[index];
+      // 手機: 一打開只看照片(上面的按鈕列、日期、AI 摘要都先藏起來), 點照片中間才出現
+      if (mobile && viewer.hidden) viewer.classList.add("ph-chrome-off");
       viewer.hidden = false;
       root.classList.add("ph-viewing");
       stopVideo();

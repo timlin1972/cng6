@@ -1004,3 +1004,8 @@
   font-size: 13px;
   opacity: 0.95;
 }
+
+/* 手機: 按鈕列放在狀態列(瀏海、時間)下面, 不要疊在一起 */
+.ph-mobile .ph-bar {
+  padding-top: calc(10px + env(safe-area-inset-top));
+}

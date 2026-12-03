@@ -305,7 +305,13 @@ const AiApp = (() => {
     // 手機: 清單頁 / 對話頁
     function showPage(chat) {
       root.classList.toggle("in-chat", !!chat);
+      // 手機: 對話頁藏在右邊時返回鍵還在版面上; 停用它, 邊緣滑動才會回到上一頁(總覽)而不是按到它
+      $(".ai-back").disabled = !chat;
     }
+    $(".ai-back").disabled = true;
+    // 邊緣滑動拖著對話頁時不要有動畫(不然會跟不上手指)
+    root.addEventListener("edgeback-start", () => root.classList.add("ai-dragging"));
+    root.addEventListener("edgeback-end", () => root.classList.remove("ai-dragging"));
 
     // ---- 清單 ----
     function renderList() {

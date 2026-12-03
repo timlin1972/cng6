@@ -902,3 +902,7 @@
   width: auto;
   height: auto;
 }
+
+.ai-root[data-device="mobile"].ai-dragging .ai-main {
+  transition: none;
+}
