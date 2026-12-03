@@ -10,6 +10,7 @@
 //! - POST   /api/assets/accounts/{id}/checkpoints  新增對帳點; DELETE /api/assets/checkpoints/{id}
 //! - PUT    /api/assets/categories              換整個分類清單
 //! - POST   /api/assets/transfers               轉帳 {from:{account,cur}, to:{account,cur}, date, out_amount, in_amount, fee, note}
+//! - POST   /api/assets/transfers/matches       新增轉帳前: 兩邊已經有的、可以直接用的交易(避免重複)
 //! - GET    /api/assets/transfers/{link}        一筆轉帳的內容; PUT 修改; DELETE 刪除(兩邊一起)
 //! - POST   /api/assets/transfers/{link}/unlink 取消配對(兩邊變回一般交易)
 //! - GET    /api/assets/txns/{id}/candidates    可以和這筆配對成轉帳的交易
@@ -47,6 +48,7 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
         .route("/api/assets/checkpoints/{id}", delete(delete_checkpoint))
         .route("/api/assets/categories", put(set_categories))
         .route("/api/assets/transfers", post(add_transfer))
+        .route("/api/assets/transfers/matches", post(transfer_matches))
         .route("/api/assets/transfers/{link}", get(get_transfer).put(update_transfer).delete(delete_transfer))
         .route("/api/assets/transfers/{link}/unlink", post(unlink_transfer))
         .route("/api/assets/txns/{id}/candidates", get(candidates))
@@ -206,4 +208,8 @@ struct RowsQ {
 
 async fn report_rows(State(s): State<Shared>, Query(q): Query<RowsQ>) -> Response {
     reply(Ok::<_, String>(s.report_rows(&q.account, &q.month, &q.from, &q.cat, q.kind == "in")))
+}
+
+async fn transfer_matches(State(s): State<Shared>, Json(t): Json<TransferInput>) -> Response {
+    reply(s.transfer_matches(&t))
 }

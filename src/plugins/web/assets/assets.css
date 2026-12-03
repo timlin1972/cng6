@@ -1535,3 +1535,31 @@
 .at-cs.warn small {
   color: var(--at-bad);
 }
+
+.at-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.at-matches:empty {
+  display: none;
+}
+
+.at-match {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--at-accent) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--at-accent) 8%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.at-match input {
+  flex: none;
+  margin-top: 2px;
+}

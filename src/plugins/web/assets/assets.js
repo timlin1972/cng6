@@ -481,6 +481,10 @@ const AssetsApp = (() => {
       const fee = inp("number", old && old.fee ? old.fee : "", { step: "any", min: "0", placeholder: "選填" });
       const note = inp("text", old ? old.note : "", { maxLength: 200, placeholder: "選填" });
       const rateHint = h("div", "at-hint");
+      // 兩邊已經有的交易(例如先匯入了銀行截圖): 直接用, 不另外新增
+      const matchBox = h("div", "at-matches");
+      let found = {};
+      let matchTimer = null;
       const inField = field("轉入金額", inn);
       const outField = field("轉出金額", out);
       const feeField = field("手續費(從轉出帳戶扣)", fee);
@@ -502,7 +506,49 @@ const AssetsApp = (() => {
           rateHint.textContent = `參考匯率 1 ${tc} ≈ ${Math.round((rt / rf) * 10000) / 10000} ${fc}; 轉入金額請以銀行實際的為準`;
         } else rateHint.textContent = "";
         if (!same && out.value && inn.value && Number(inn.value) > 0) rateHint.textContent += `(這筆是 1 ${tc} = ${Math.round((Number(out.value) / Number(inn.value)) * 10000) / 10000} ${fc})`;
+        if (!old) {
+          clearTimeout(matchTimer);
+          matchTimer = setTimeout(findMatches, 250);
+        }
       };
+      const formBody = () => {
+        const [fa, fc] = from.value.split("|");
+        const [ta, tc] = to.value.split("|");
+        const o = Number(out.value);
+        const i = fc === tc ? o : Number(inn.value);
+        return { from: { account: fa, cur: fc }, to: { account: ta, cur: tc }, date: date.value, out_amount: o, in_amount: i, fee: Number(fee.value || 0), note: note.value };
+      };
+      async function findMatches() {
+        const b = formBody();
+        if (!(b.out_amount > 0) || !(b.in_amount > 0) || from.value === to.value) {
+          found = {};
+          matchBox.replaceChildren();
+          return;
+        }
+        let m;
+        try {
+          m = await api("POST", "/api/assets/transfers/matches", b);
+        } catch {
+          m = {};
+        }
+        // 同一筆的話保留使用者的勾選
+        const prev = found;
+        found = {};
+        matchBox.replaceChildren();
+        for (const [k, label] of [["out", "轉出"], ["in", "轉入"]]) {
+          const p = m[k];
+          if (!p) continue;
+          found[k] = { id: p.id, use: prev[k] && prev[k].id === p.id ? prev[k].use : true };
+          const row = h("label", "at-match");
+          const chk = inp("checkbox");
+          chk.checked = found[k].use;
+          chk.onchange = () => (found[k].use = chk.checked);
+          const txt = h("span");
+          txt.append(h("b", null, `${p.name} 已經有 ${md(p.date)} 的 ${money(p.amount, p.cur, { plus: true })}`), document.createTextNode(`, ${label}那邊直接用這筆(不另外新增)`));
+          row.append(chk, txt);
+          matchBox.append(row);
+        }
+      }
       from.onchange = sync;
       to.onchange = sync;
       out.oninput = sync;
@@ -510,7 +556,8 @@ const AssetsApp = (() => {
         inTouched = true;
         sync();
       };
-      body.append(field("從", from), field("到", to), field("日期", date), outField, inField, rateHint, feeField, field("備註", note));
+      body.append(field("從", from), field("到", to), field("日期", date), outField, inField, rateHint, matchBox, feeField, field("備註", note));
+      date.addEventListener("change", sync);
       if (old && old.in_date !== old.date) body.append(h("div", "at-hint", `轉入那邊的入帳日期是 ${md(old.in_date)}(會跟著日期一起移動)`));
       sync();
       const buttons = [];
@@ -539,17 +586,20 @@ const AssetsApp = (() => {
       buttons.push({
         text: old ? "儲存" : preset ? "繳款" : "轉帳",
         run: async () => {
-          const [fa, fc] = from.value.split("|");
-          const [ta, tc] = to.value.split("|");
-          const o = Number(out.value);
-          if (!(o > 0)) throw new Error("請輸入轉出金額");
-          const i = fc === tc ? o : Number(inn.value);
-          if (!(i > 0)) throw new Error("請輸入轉入金額");
-          const b = { from: { account: fa, cur: fc }, to: { account: ta, cur: tc }, date: date.value, out_amount: o, in_amount: i, fee: Number(fee.value || 0), note: note.value };
+          const b = formBody();
+          const fc = b.from.cur;
+          const tc = b.to.cur;
+          if (!(b.out_amount > 0)) throw new Error("請輸入轉出金額");
+          if (!(b.in_amount > 0)) throw new Error("請輸入轉入金額");
+          if (!old) {
+            if (found.out && found.out.use) b.use_out = found.out.id;
+            if (found.in && found.in.use) b.use_in = found.in.id;
+          }
           if (old) await api("PUT", `/api/assets/transfers/${link}`, b);
           else await api("POST", "/api/assets/transfers", b);
           await load();
-          toast(old ? "已儲存" : preset ? "已記錄繳卡費" : fc === tc ? "已記錄轉帳" : "已記錄換匯");
+          const merged = b.use_out || b.use_in ? "(用了已經有的交易)" : "";
+          toast((old ? "已儲存" : preset ? "已記錄繳卡費" : fc === tc ? "已記錄轉帳" : "已記錄換匯") + merged);
         },
       });
       modal(old ? "修改轉帳" : preset ? "繳卡費" : "轉帳", body, buttons);
