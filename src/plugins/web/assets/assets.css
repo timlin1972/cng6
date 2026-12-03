@@ -1463,3 +1463,75 @@
 .at-mobile .at-card {
   padding: 12px 10px;
 }
+
+/* ---- 信用卡 ---- */
+.at-debt {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.at-add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.at-add-row .at-btn {
+  flex: 1;
+  padding: 0 6px;
+}
+
+.at-group {
+  margin: 6px 2px 0;
+  color: var(--at-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.at-kind {
+  align-self: flex-start;
+  margin-left: 0;
+}
+
+.at-inline .at-field {
+  flex: 1;
+}
+
+.at-cardsum {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.at-cs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-side);
+}
+
+.at-cs span {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-cs b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-cs small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-cs.warn {
+  border-color: var(--at-bad);
+  background: var(--at-warn-bg);
+}
+
+.at-cs.warn small {
+  color: var(--at-bad);
+}

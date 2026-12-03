@@ -67,6 +67,9 @@ pub fn hash(data: &[u8]) -> String {
 pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: &str) -> Vec<Value> {
     let names = |k: &str| cats.iter().filter(|c| c.kind == k).map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
     let curs = acc.wallets.iter().map(|w| w.cur.as_str()).collect::<Vec<_>>().join("、");
+    if acc.kind == "card" {
+        return vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": card_prompt(acc, cats, today) })];
+    }
     let prompt = format!(
         "這是使用者手機網銀 App 的截圖(帳戶「{}」{}, 幣別 {curs})。今天是 {today}。\
          把畫面上的交易明細整理成 JSON:\n\
@@ -90,6 +93,32 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: 
         names("move"),
     );
     vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": prompt })]
+}
+
+/// 信用卡 App 的截圖(消費明細、帳單)
+fn card_prompt(acc: &Account, cats: &[Category], today: &str) -> String {
+    let names = |k: &str| cats.iter().filter(|c| c.kind == k).map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
+    format!(
+        "這是使用者手機信用卡 App 的截圖(卡片「{}」{})。今天是 {today}。\
+         把畫面上的信用卡交易整理成 JSON:\n\
+         {{\"bank\": 發卡銀行(看不出來就空字串), \"currency\": \"TWD\", \
+         \"items\": [ {{\"date\": \"YYYY-MM-DD\"(消費日; 沒有就用入帳日), \"desc\": 商店名稱(國外消費加上原幣金額, 例如 AMAZON USD 12.99), \
+         \"amount\": 台幣金額(正數, 去掉逗號), \"dir\": \"out\"(消費、手續費、年費、利息) 或 \"in\"(退款、繳款、回饋折抵), \
+         \"balance\": null, \"currency\": \"\", \"category\": 從下面的分類選一個}} ], \
+         \"balances\": [ {{\"currency\": \"TWD\", \"balance\": 金額, \"label\": 畫面上的文字}} ], \
+         \"not_statement\": 這張圖不是信用卡交易明細或帳單時填 true}}\n\
+         規則:\n\
+         - items 照畫面由上到下的順序, 只列交易; 不要列廣告、按鈕、合計、帳單摘要\n\
+         - 日期沒有年份時, 推斷成不晚於今天、最近的那一年; 民國年要換成西元\n\
+         - 分期付款: 只列這期入帳的金額\n\
+         - balances 只放「目前總欠款、已使用額度」這種現在總共欠多少的數字; 「本期應繳金額、最低應繳、未出帳消費」都不要放; 沒有就空陣列\n\
+         - 分類: 繳款用「{}」; 退款用原本消費的分類; 支出 {}; 收入 {}",
+        acc.name,
+        if acc.bank.is_empty() { String::new() } else { format!("({})", acc.bank) },
+        super::card::PAYMENT,
+        names("out"),
+        names("in"),
+    )
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -159,7 +188,9 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
             .cloned()
             .or_else(|| cats.iter().find(|c| c.name == ai_cat).map(|c| c.name.clone()))
             .unwrap_or_default();
-        items.push(ScanItem { date, desc, amount: sign * amt.abs(), cur, balance: num(&it["balance"]), category, dup: false, match_id: None, dup_note: String::new(), before_start: false });
+        // 信用卡的明細沒有逐筆餘額
+        let balance = if acc.kind == "card" { None } else { num(&it["balance"]) };
+        items.push(ScanItem { date, desc, amount: sign * amt.abs(), cur, balance, category, dup: false, match_id: None, dup_note: String::new(), before_start: false });
     }
     // 整理成舊的在前: 日期由新到舊, 或餘額倒過來才接得上, 或看不出來(多數 App 新的在上面)
     let desc_dates = items.first().zip(items.last()).is_some_and(|(a, b)| a.date > b.date);
@@ -201,7 +232,10 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
         .flatten()
         .filter_map(|b| {
             let cur = b["currency"].as_str().filter(|c| !c.trim().is_empty()).and_then(|c| norm_cur(c).ok()).unwrap_or_else(|| main_cur.clone());
-            Some(CheckpointInput { cur, date: today.to_string(), balance: num(&b["balance"])? })
+            let x = num(&b["balance"])?;
+            // 信用卡: 欠款記成負的餘額
+            let balance = if acc.kind == "card" { -x.abs() } else { x };
+            Some(CheckpointInput { cur, date: today.to_string(), balance })
         })
         .fold(Vec::<CheckpointInput>::new(), |mut acc, b| {
             if !acc.iter().any(|x| x.cur == b.cur) {
@@ -232,6 +266,7 @@ mod tests {
             note: String::new(),
             wallets: vec![Wallet { cur: "TWD".into(), start_date: "2026-11-01".into(), start_balance: 1000.0 }],
             created: 0,
+            card: None,
         }
     }
 

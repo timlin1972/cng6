@@ -282,7 +282,7 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let acc = |id: &str, ws: Vec<Wallet>| Account { id: id.into(), kind: "bank".into(), name: id.to_uppercase(), bank: String::new(), last4: String::new(), note: String::new(), wallets: ws, created: 0 };
+        let acc = |id: &str, ws: Vec<Wallet>| Account { id: id.into(), kind: "bank".into(), name: id.to_uppercase(), bank: String::new(), last4: String::new(), note: String::new(), wallets: ws, created: 0, card: None };
         let w = |cur: &str, d: &str, b: f64| Wallet { cur: cur.into(), start_date: d.into(), start_balance: b };
         let mut st = Store { accounts: vec![acc("a", vec![w("TWD", "2026-10-15", 1000.0)]), acc("b", vec![w("USD", "2026-11-01", 100.0)])], categories: default_categories(), ..Default::default() };
         let t = |acc: &str, cur: &str, d: &str, amount: f64, cat: &str| make_txn(acc, TxnInput { date: d.into(), cur: cur.into(), amount, category: cat.into(), ..Default::default() }, 0, "manual");

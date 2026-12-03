@@ -7,6 +7,8 @@
 // - 點一筆交易可以修改分類、金額…; 改過的分類會記住, 下次同樣的摘要自動套用
 // - 「轉帳」: 自己的帳戶之間(或同一帳戶換匯), 兩邊一起記; 點轉帳的任一邊可以修改、刪除整筆
 //   兩邊各自從截圖匯入的, 可以在交易裡按「配對成轉帳」
+// - 信用卡: 欠款記成負的(總資產自動扣掉); 顯示上期帳單、已繳、剩下應繳、離繳款截止日幾天;
+//   「繳卡費」用轉帳從銀行帳戶付
 // - 外幣用每天的匯率換成台幣, 算總資產
 // - 「收支統計」: 總資產走勢、每月收入與支出、分類排行(點分類看是哪些交易)
 "use strict";
@@ -32,6 +34,8 @@ const AssetsApp = (() => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
+  /** 信用卡欠款(正數); 繳太多時是溢繳 */
+  const owedText = (owed, cur) => (owed < -0.004 ? `溢繳 ${money(-owed, cur)}` : `欠 ${money(owed, cur)}`);
 
   async function api(method, url, body, raw) {
     const opt = { method, cache: "no-store", headers: {} };
@@ -56,15 +60,19 @@ const AssetsApp = (() => {
         <div class="at-total">
           <span>總資產</span>
           <b class="at-total-num">—</b>
+          <small class="at-debt" hidden></small>
           <small class="at-fx"></small>
         </div>
         <button class="at-btn ghost at-stats-btn" type="button">收支統計</button>
         <div class="at-accs"></div>
-        <button class="at-btn ghost at-add-acc" type="button">+ 新增帳戶</button>
+        <div class="at-add-row">
+          <button class="at-btn ghost at-add-acc" type="button">+ 銀行帳戶</button>
+          <button class="at-btn ghost at-add-card" type="button">+ 信用卡</button>
+        </div>
         <button class="at-link at-cats-btn" type="button">分類設定</button>
       </aside>
       <main class="at-main">
-        <div class="at-empty">還沒有帳戶。按「新增帳戶」開始, 給一個某天的餘額當起點, 之後把網銀的截圖匯入就好。</div>
+        <div class="at-empty">還沒有帳戶。按「+ 銀行帳戶」或「+ 信用卡」開始, 給一個某天的餘額(或欠款)當起點, 之後把網銀、信用卡 App 的截圖匯入就好。</div>
         <div class="at-report" hidden>
           <header class="at-head">
             <button class="at-back at-rback at-link" type="button">‹ 帳戶</button>
@@ -109,8 +117,10 @@ const AssetsApp = (() => {
             <button class="at-link at-edit-acc" type="button">設定</button>
           </header>
           <div class="at-wallets"></div>
+          <div class="at-cardsum" hidden></div>
           <div class="at-actions">
             <button class="at-btn at-import" type="button">匯入截圖</button>
+            <button class="at-btn ghost at-pay" type="button" hidden>繳卡費</button>
             <button class="at-btn ghost at-xfer" type="button">轉帳</button>
             <button class="at-btn ghost at-add-txn" type="button">新增一筆</button>
             <button class="at-btn ghost at-add-cp" type="button">輸入目前餘額</button>
@@ -225,26 +235,57 @@ const AssetsApp = (() => {
     }
 
     // ---- 帳戶設定 ----
-    function editAccount(a) {
+    function editAccount(a, kind0) {
       const body = h("div", "at-form");
-      const name = inp("text", a ? a.name : "", { placeholder: "例如 薪轉戶、外幣帳戶", maxLength: 40 });
-      const bank = inp("text", a ? a.bank : "", { placeholder: "例如 國泰世華", maxLength: 40 });
+      let kind = a ? a.kind : kind0 || "bank";
+      const seg = h("div", "at-seg at-kind");
+      for (const [k, label] of [["bank", "銀行帳戶"], ["card", "信用卡"]]) {
+        const b = h("button", k === kind ? "on" : "", label);
+        b.type = "button";
+        b.dataset.k = k;
+        b.onclick = () => {
+          kind = k;
+          seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+          paintKind();
+        };
+        seg.append(b);
+      }
+      const name = inp("text", a ? a.name : "", { maxLength: 40 });
+      const bank = inp("text", a ? a.bank : "", { maxLength: 40 });
       const last4 = inp("text", a ? a.last4 : "", { placeholder: "選填", maxLength: 8 });
       const note = inp("text", a ? a.note : "", { placeholder: "選填", maxLength: 200 });
-      body.append(field("名稱", name), field("銀行", bank), field("帳號末幾碼", last4), field("備註", note));
-      body.append(h("div", "at-form-title", "幣別"), h("div", "at-hint", "每個幣別給一個起始日, 和那天「結束時」的餘額。起始日當天與之前的交易不會算進去。"));
+      const ci = (a && a.card) || { statement_day: "", due_day: "", limit: "" };
+      const sday = inp("number", ci.statement_day, { min: "1", max: "31", placeholder: "例如 25" });
+      const dday = inp("number", ci.due_day, { min: "1", max: "31", placeholder: "例如 10" });
+      const limit = inp("number", ci.limit || "", { step: "any", min: "0", placeholder: "選填" });
+      const days = h("div", "at-inline");
+      days.append(field("每月結帳日", sday), field("繳款截止日", dday));
+      const cardBox = h("div", "at-form");
+      cardBox.append(days, field("信用額度", limit));
+      const bankField = field("銀行", bank);
+      const last4Field = field("帳號末幾碼", last4);
+      if (!a) body.append(seg);
+      body.append(field("名稱", name), bankField, last4Field, cardBox, field("備註", note));
+      const wTitle = h("div", "at-form-title");
+      const wHint = h("div", "at-hint");
+      body.append(wTitle, wHint);
       const rows = h("div", "at-wrows");
+      const isCard = () => kind === "card";
       const addRow = (w) => {
         const r = h("div", "at-wrow");
         const cur = curSelect(w.cur);
         const date = inp("date", w.start_date);
-        const bal = inp("number", w.start_balance, { step: "any", placeholder: "起始餘額" });
+        // 信用卡: 輸入欠款(正數), 存成負的餘額
+        const shown = w.start_balance === "" ? "" : isCard() ? -w.start_balance || "" : w.start_balance;
+        const bal = inp("number", shown, { step: "any" });
+        r.card = isCard();
         const del = h("button", "at-x", "×");
         del.type = "button";
         del.title = "拿掉這個幣別";
         del.onclick = () => r.remove();
         r.append(cur, date, bal, del);
-        r.read = () => ({ cur: cur.value, start_date: date.value, start_balance: Number(bal.value || 0) });
+        r.bal = bal;
+        r.read = () => ({ cur: cur.value, start_date: date.value, start_balance: isCard() ? -Math.abs(Number(bal.value || 0)) : Number(bal.value || 0) });
         rows.append(r);
       };
       (a ? a.wallets : [{ cur: "TWD", start_date: todayStr(), start_balance: "" }]).forEach(addRow);
@@ -252,6 +293,20 @@ const AssetsApp = (() => {
       more.type = "button";
       more.onclick = () => addRow({ cur: "USD", start_date: todayStr(), start_balance: "" });
       body.append(rows, more);
+      function paintKind() {
+        const c = isCard();
+        name.placeholder = c ? "例如 國泰 CUBE 卡" : "例如 薪轉戶、外幣帳戶";
+        bank.placeholder = c ? "例如 國泰世華(選填)" : "例如 國泰世華";
+        bankField.firstChild.textContent = c ? "發卡銀行" : "銀行";
+        last4Field.firstChild.textContent = c ? "卡號末四碼" : "帳號末幾碼";
+        cardBox.hidden = !c;
+        wTitle.textContent = c ? "起始欠款" : "幣別";
+        wHint.textContent = c
+          ? "給一個起始日, 和那天結束時總共欠多少(含還沒出帳的, 沒有欠就填 0)。起始日當天與之前的消費不會算進去。"
+          : "每個幣別給一個起始日, 和那天「結束時」的餘額。起始日當天與之前的交易不會算進去。";
+        for (const r of rows.children) r.bal.placeholder = c ? "欠款" : "起始餘額";
+      }
+      paintKind();
       const buttons = [];
       if (a) {
         buttons.push({
@@ -270,14 +325,18 @@ const AssetsApp = (() => {
         text: a ? "儲存" : "新增",
         run: async () => {
           const wallets = [...rows.children].map((r) => r.read());
-          const body = { name: name.value, bank: bank.value, last4: last4.value, note: note.value, wallets };
+          const body = { kind, name: name.value, bank: bank.value, last4: last4.value, note: note.value, wallets };
+          if (isCard()) {
+            if (!sday.value || !dday.value) throw new Error("請填結帳日和繳款截止日");
+            body.card = { statement_day: Number(sday.value), due_day: Number(dday.value), limit: Number(limit.value || 0) };
+          }
           const r = a ? await api("PUT", `/api/assets/accounts/${a.id}`, body) : await api("POST", "/api/assets/accounts", body);
           sel = r.id;
           await load();
           toast(a ? "已儲存" : "已新增帳戶");
         },
       });
-      modal(a ? "帳戶設定" : "新增帳戶", body, buttons);
+      modal(a ? (a.kind === "card" ? "信用卡設定" : "帳戶設定") : "新增帳戶", body, buttons);
       if (!a) setTimeout(() => name.focus(), 50);
     }
 
@@ -288,7 +347,8 @@ const AssetsApp = (() => {
       const body = h("div", "at-form");
       const date = inp("date", t ? t.date : todayStr());
       const dir = h("select");
-      dir.append(new Option("支出", "out"), new Option("存入", "in"));
+      if (a.kind === "card") dir.append(new Option("消費", "out"), new Option("退款/繳款", "in"));
+      else dir.append(new Option("支出", "out"), new Option("存入", "in"));
       dir.value = t && t.amount > 0 ? "in" : "out";
       const amt = inp("number", t ? Math.abs(t.amount) : "", { step: "any", min: "0", placeholder: "金額" });
       const cur = curSelect(t ? t.cur : a.wallets[0].cur, a.wallets.map((w) => w.cur));
@@ -390,7 +450,7 @@ const AssetsApp = (() => {
       if (value) sel.value = value;
       return sel;
     }
-    async function openTransfer(link) {
+    async function openTransfer(link, preset = null) {
       const a = acc();
       let old = null;
       if (link) {
@@ -403,11 +463,12 @@ const AssetsApp = (() => {
       const all = data.accounts.flatMap((x) => x.wallets.map((w) => `${x.id}|${w.cur}`));
       if (all.length < 2) return toast("要有兩個帳戶(或一個帳戶有兩種幣別)才能轉帳", false);
       const body = h("div", "at-form");
-      const fromDef = old ? `${old.from.account}|${old.from.cur}` : a ? `${a.id}|${a.wallets[0].cur}` : all[0];
-      const from = walletOptions(h("select"), fromDef);
-      const to = walletOptions(h("select"), old ? `${old.to.account}|${old.to.cur}` : all.find((x) => x !== fromDef));
+      const firstBank = data.accounts.find((x) => x.kind !== "card");
+      const fromDef = old ? `${old.from.account}|${old.from.cur}` : preset && firstBank ? `${firstBank.id}|TWD` : a ? `${a.id}|${a.wallets[0].cur}` : all[0];
+      const from = walletOptions(h("select"), all.includes(fromDef) ? fromDef : all[0]);
+      const to = walletOptions(h("select"), old ? `${old.to.account}|${old.to.cur}` : preset ? preset.to : all.find((x) => x !== fromDef));
       const date = inp("date", old ? old.date : todayStr());
-      const out = inp("number", old ? old.out_amount : "", { step: "any", min: "0", placeholder: "轉出金額" });
+      const out = inp("number", old ? old.out_amount : preset && preset.amount ? preset.amount : "", { step: "any", min: "0", placeholder: "轉出金額" });
       const inn = inp("number", old ? old.in_amount : "", { step: "any", min: "0", placeholder: "轉入金額" });
       const fee = inp("number", old && old.fee ? old.fee : "", { step: "any", min: "0", placeholder: "選填" });
       const note = inp("text", old ? old.note : "", { maxLength: 200, placeholder: "選填" });
@@ -468,7 +529,7 @@ const AssetsApp = (() => {
       }
       buttons.push({ text: "取消", cls: "ghost" });
       buttons.push({
-        text: old ? "儲存" : "轉帳",
+        text: old ? "儲存" : preset ? "繳款" : "轉帳",
         run: async () => {
           const [fa, fc] = from.value.split("|");
           const [ta, tc] = to.value.split("|");
@@ -480,10 +541,10 @@ const AssetsApp = (() => {
           if (old) await api("PUT", `/api/assets/transfers/${link}`, b);
           else await api("POST", "/api/assets/transfers", b);
           await load();
-          toast(old ? "已儲存" : fc === tc ? "已記錄轉帳" : "已記錄換匯");
+          toast(old ? "已儲存" : preset ? "已記錄繳卡費" : fc === tc ? "已記錄轉帳" : "已記錄換匯");
         },
       });
-      modal(old ? "修改轉帳" : "轉帳", body, buttons);
+      modal(old ? "修改轉帳" : preset ? "繳卡費" : "轉帳", body, buttons);
       if (!old) setTimeout(() => out.focus(), 50);
     }
 
@@ -528,18 +589,20 @@ const AssetsApp = (() => {
       const a = acc();
       if (!a) return;
       const body = h("div", "at-form");
-      body.append(h("div", "at-hint", "輸入網銀上看到的目前餘額, 用來檢查交易有沒有漏掉或讀錯。"));
+      const card = a.kind === "card";
+      body.append(h("div", "at-hint", card ? "輸入信用卡 App 上的目前總欠款(已使用額度, 不是本期應繳), 用來檢查消費有沒有漏掉或讀錯。" : "輸入網銀上看到的目前餘額, 用來檢查交易有沒有漏掉或讀錯。"));
       const cur = curSelect(a.wallets[0].cur, a.wallets.map((w) => w.cur));
       const date = inp("date", todayStr());
       const bal = inp("number", "", { step: "any", placeholder: "餘額" });
-      body.append(field("幣別", cur), field("日期(那天結束時)", date), field("餘額", bal));
-      modal("輸入目前餘額", body, [
+      body.append(field("幣別", cur), field("日期(那天結束時)", date), field(card ? "欠款" : "餘額", bal));
+      modal(card ? "輸入目前欠款" : "輸入目前餘額", body, [
         { text: "取消", cls: "ghost" },
         {
           text: "新增",
           run: async () => {
             if (bal.value === "") throw new Error("請輸入餘額");
-            await api("POST", `/api/assets/accounts/${a.id}/checkpoints`, { cur: cur.value, date: date.value, balance: Number(bal.value) });
+            const v = Number(bal.value);
+            await api("POST", `/api/assets/accounts/${a.id}/checkpoints`, { cur: cur.value, date: date.value, balance: card ? -Math.abs(v) : v });
             await load();
           },
         },
@@ -826,7 +889,7 @@ const AssetsApp = (() => {
             c.cp.date = d.value;
             schedulePreview();
           };
-          r.append(chk, h("span", null, `截圖頁首的餘額 ${money(c.cp.balance, c.cp.cur)}, 當作這天結束時的餘額來對帳:`), d);
+          r.append(chk, h("span", null, a.kind === "card" ? `截圖上的目前欠款 ${money(-c.cp.balance, c.cp.cur)}, 用來對帳(日期):` : `截圖頁首的餘額 ${money(c.cp.balance, c.cp.cur)}, 當作這天結束時的餘額來對帳:`), d);
           cpBox.append(r);
         }
         const hasBal = rows.some((r) => r.item.balance != null) || cpRows.length;
@@ -874,10 +937,12 @@ const AssetsApp = (() => {
           box.replaceChildren();
           for (const w of r.wallets) {
             const line = h("div", "at-pv" + (w.issue ? " bad" : ""));
-            line.append(h("b", null, `匯入後 ${money(w.balance, w.cur)}`));
+            const card = a.kind === "card";
+            const sg = card ? -1 : 1;
+            line.append(h("b", null, card ? `匯入後${owedText(-w.balance, w.cur)}` : `匯入後 ${money(w.balance, w.cur)}`));
             if (w.issue) {
               const i = w.issue;
-              line.append(h("span", null, `對帳不符: ${md(i.date)} 截圖顯示 ${money(i.shown, "")}, 算出來是 ${money(i.expected, "")}(差 ${money(i.shown - i.expected, "", { plus: true })})。可能讀錯數字, 或中間漏了交易。`));
+              line.append(h("span", null, `對帳不符: ${md(i.date)} 截圖顯示${card ? "欠" : ""} ${money(sg * i.shown, "")}, 算出來是 ${money(sg * i.expected, "")}(差 ${money(sg * (i.shown - i.expected), "", { plus: true })})。可能讀錯數字, 或中間漏了交易。`));
             } else if (w.checked) {
               line.append(h("span", null, `${w.checked} 個餘額都對得上`));
             }
@@ -925,21 +990,38 @@ const AssetsApp = (() => {
       $(".at-total-num").textContent = data ? money(data.total_twd, "TWD") : "—";
       const fx = data ? data.fx : null;
       $(".at-fx").textContent = fx && fx.date ? `匯率 ${fx.date}${data.missing_rate ? " · 有幣別沒有匯率" : ""}` : data && data.accounts.some((a) => a.views.some((v) => v.cur !== "TWD")) ? "匯率更新中…" : "";
+      const debt = $(".at-debt");
+      debt.hidden = !(data && data.debt_twd > 0);
+      if (data) debt.textContent = `負債 ${money(data.debt_twd, "TWD")}(已扣掉)`;
       const box = $(".at-accs");
       box.replaceChildren();
-      for (const a of data ? data.accounts : []) {
-        const b = h("button", "at-acc" + (a.id === sel && view === "account" ? " on" : ""));
-        b.type = "button";
-        const top = h("div", "at-acc-top");
-        top.append(h("b", null, a.name));
-        if (a.views.some((v) => v.issue)) top.append(h("span", "at-badge", "對帳不符"));
-        b.append(top);
-        const sub = [a.bank, a.last4 ? `末 ${a.last4}` : ""].filter(Boolean).join(" · ");
-        if (sub) b.append(h("small", null, sub));
-        for (const v of a.views) b.append(h("div", "at-acc-bal", money(v.balance, v.cur)));
-        if (a.views.length > 1 || (a.views[0] && a.views[0].cur !== "TWD")) b.append(h("small", "at-acc-twd", `≈ ${money(a.twd, "TWD")}`));
-        b.onclick = () => select(a.id);
-        box.append(b);
+      const list = data ? data.accounts : [];
+      const hasCards = list.some((a) => a.kind === "card");
+      for (const [kind, title] of [["bank", "銀行帳戶"], ["card", "信用卡"]]) {
+        const group = list.filter((a) => (a.kind === "card") === (kind === "card"));
+        if (!group.length) continue;
+        if (hasCards) box.append(h("div", "at-group", title));
+        for (const a of group) {
+          const b = h("button", "at-acc" + (a.id === sel && view === "account" ? " on" : ""));
+          b.type = "button";
+          const top = h("div", "at-acc-top");
+          top.append(h("b", null, a.name));
+          if (a.views.some((v) => v.issue)) top.append(h("span", "at-badge", "對帳不符"));
+          const cv = a.card_view;
+          if (cv && cv.remaining > 0 && cv.days_left <= 7) top.append(h("span", "at-badge", cv.days_left < 0 ? "逾期" : "快到期"));
+          b.append(top);
+          const sub = [a.bank, a.last4 ? `末 ${a.last4}` : ""].filter(Boolean).join(" · ");
+          if (sub) b.append(h("small", null, sub));
+          if (cv) {
+            b.append(h("div", "at-acc-bal", owedText(cv.owed, cv.cur)));
+            b.append(h("small", null, cv.remaining > 0 ? `${md(cv.due_date)} 前繳 ${money(cv.remaining, "")}` : cv.statement_owed > 0 ? "上期已繳清" : "沒有待繳"));
+          } else {
+            for (const v of a.views) b.append(h("div", "at-acc-bal", money(v.balance, v.cur)));
+            if (a.views.length > 1 || (a.views[0] && a.views[0].cur !== "TWD")) b.append(h("small", "at-acc-twd", `≈ ${money(a.twd, "TWD")}`));
+          }
+          b.onclick = () => select(a.id);
+          box.append(b);
+        }
       }
     }
 
@@ -957,15 +1039,18 @@ const AssetsApp = (() => {
       $(".at-detail .at-sub").textContent = [a.bank, a.last4 ? `末 ${a.last4}` : ""].filter(Boolean).join(" · ");
       const ws = $(".at-wallets");
       ws.replaceChildren();
+      const card = a.kind === "card";
       for (const v of a.views) {
         const c = h("div", "at-wallet" + (v.issue ? " bad" : ""));
-        c.append(h("span", "at-wcur", v.cur), h("b", null, money(v.balance, v.cur)));
+        c.append(h("span", "at-wcur", card ? (v.balance > 0.004 ? `溢繳 · ${v.cur}` : `目前欠款 · ${v.cur}`) : v.cur), h("b", null, money(card ? Math.abs(v.balance) : v.balance, v.cur)));
         if (v.cur !== "TWD" && v.twd != null) c.append(h("small", null, `≈ ${money(v.twd, "TWD")}`));
         const st = v.issue
-          ? `對帳不符: ${md(v.issue.date)} ${v.issue.txn ? "那筆" : "的餘額"}顯示 ${money(v.issue.shown, "")}, 算出來 ${money(v.issue.expected, "")}`
+          ? card
+            ? `對帳不符: ${md(v.issue.date)} 顯示欠 ${money(-v.issue.shown, "")}, 算出來欠 ${money(-v.issue.expected, "")}`
+            : `對帳不符: ${md(v.issue.date)} ${v.issue.txn ? "那筆" : "的餘額"}顯示 ${money(v.issue.shown, "")}, 算出來 ${money(v.issue.expected, "")}`
           : v.checked
             ? `已對帳 ${v.checked} 次`
-            : `起始 ${md(v.start_date)} ${money(v.start_balance, "")}`;
+            : `起始 ${md(v.start_date)} ${card ? "欠 " : ""}${money(card ? -v.start_balance : v.start_balance, "")}`;
         const s = h("small", "at-wstate", st);
         if (v.issue && v.issue.txn) {
           s.classList.add("click");
@@ -980,6 +1065,26 @@ const AssetsApp = (() => {
         }
         c.append(s);
         ws.append(c);
+      }
+      // 信用卡: 帳單與繳款
+      const sumBox = $(".at-cardsum");
+      const cv = a.card_view;
+      sumBox.hidden = !cv;
+      $(".at-pay").hidden = !card;
+      $(".at-add-cp").textContent = card ? "輸入目前欠款" : "輸入目前餘額";
+      if (cv) {
+        sumBox.replaceChildren();
+        const item = (label, value, sub, cls = "") => {
+          const d = h("div", `at-cs ${cls}`);
+          d.append(h("span", null, label), h("b", null, value));
+          if (sub) d.append(h("small", null, sub));
+          sumBox.append(d);
+        };
+        const due = cv.remaining > 0 ? (cv.days_left < 0 ? `已經逾期 ${-cv.days_left} 天` : cv.days_left === 0 ? "今天到期" : `還有 ${cv.days_left} 天`) : cv.statement_owed > 0 ? "已繳清" : "沒有待繳";
+        item("上期帳單", money(cv.statement_owed, cv.cur), `${md(cv.statement_date)} 結帳 · 已繳 ${money(cv.paid, "")}`);
+        item("剩下應繳", money(cv.remaining, cv.cur), `${md(cv.due_date)} 前 · ${due}`, cv.remaining > 0 && cv.days_left <= 3 ? "warn" : "");
+        item("本期消費", money(cv.cycle_spend, cv.cur), `${md(cv.statement_date)} 之後`);
+        if (cv.available != null) item("可用額度", money(cv.available, cv.cur), `額度 ${money(a.card.limit, "")}`);
       }
       // 篩選
       const fcat = $(".at-fcat");
@@ -1029,7 +1134,7 @@ const AssetsApp = (() => {
         if (it.c) {
           const c = it.c;
           const r = h("div", "at-cp");
-          r.append(h("span", "at-tdate", md(c.date)), h("span", null, `對帳點 ${money(c.balance, multi ? c.cur : "")}`));
+          r.append(h("span", "at-tdate", md(c.date)), h("span", null, a.kind === "card" ? `對帳點 欠 ${money(-c.balance, multi ? c.cur : "")}` : `對帳點 ${money(c.balance, multi ? c.cur : "")}`));
           const del = h("button", "at-x", "×");
           del.type = "button";
           del.title = "刪除對帳點";
@@ -1063,7 +1168,7 @@ const AssetsApp = (() => {
         mid.append(tags);
         const right = h("div", "at-tright");
         right.append(h("b", t.amount < 0 ? "neg" : "pos", money(t.amount, multi ? t.cur : "", { plus: true })));
-        if (t.running != null) right.append(h("small", null, money(t.running, "")));
+        if (t.running != null) right.append(h("small", null, a.kind === "card" ? owedText(-t.running, "") : money(t.running, "")));
         r.append(h("span", "at-tdate", md(t.date)), mid, right);
         r.onclick = () => (t.link ? openTransfer(t.link) : editTxn(t));
         box.append(r);
@@ -1419,7 +1524,14 @@ const AssetsApp = (() => {
       if (mobile) root.scrollTop = 0;
     }
 
-    $(".at-add-acc").onclick = () => editAccount(null);
+    $(".at-add-acc").onclick = () => editAccount(null, "bank");
+    $(".at-add-card").onclick = () => editAccount(null, "card");
+    $(".at-pay").onclick = () => {
+      const a = acc();
+      if (!a) return;
+      const cv = a.card_view;
+      openTransfer(null, { to: `${a.id}|${cv ? cv.cur : a.wallets[0].cur}`, amount: cv && cv.remaining > 0 ? cv.remaining : "" });
+    };
     $(".at-edit-acc").onclick = () => acc() && editAccount(acc());
     $(".at-cats-btn").onclick = editCategories;
     $(".at-import").onclick = openImport;

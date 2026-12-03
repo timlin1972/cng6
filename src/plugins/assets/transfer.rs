@@ -70,6 +70,10 @@ fn days(a: &str, b: &str) -> i64 {
     }
 }
 
+fn is_card(st: &Store, id: &str) -> bool {
+    st.accounts.iter().any(|a| a.id == id && a.kind == "card")
+}
+
 fn account_name(st: &Store, id: &str) -> String {
     st.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default()
 }
@@ -166,9 +170,12 @@ fn put(st: &mut Store, link: Option<&str>, input: &TransferInput) -> Result<Stri
     };
     let note: String = input.note.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
     let exchange = from.cur != to.cur;
-    let category = cat(st, if exchange { "換匯" } else { "轉帳" });
+    let to_card = is_card(st, &to.account);
+    let category = cat(st, if to_card { super::card::PAYMENT } else if exchange { "換匯" } else { "轉帳" });
     let (fname, tname) = (account_name(st, &from.account), account_name(st, &to.account));
-    let (out_desc, in_desc) = if from.account == to.account {
+    let (out_desc, in_desc) = if to_card && from.account != to.account {
+        (format!("繳卡費 {tname}"), format!("繳款(從 {fname})"))
+    } else if from.account == to.account {
         (format!("換匯 {} → {}", from.cur, to.cur), format!("換匯 {} → {}", from.cur, to.cur))
     } else {
         (format!("轉帳到 {tname}"), format!("從 {fname} 轉入"))
@@ -241,7 +248,8 @@ fn pair(st: &mut Store, a: &str, b: &str) -> Result<String, String> {
     }
     let link = new_id();
     let tb_cur = st.txns.iter().find(|t| t.id == b).map(|t| t.cur.clone()).unwrap_or_default();
-    let category = cat(st, if ta.cur != tb_cur { "換匯" } else { "轉帳" });
+    let card_pay = st.txns.iter().filter(|t| t.id == a || t.id == b).any(|t| is_card(st, &t.account));
+    let category = cat(st, if card_pay { super::card::PAYMENT } else if ta.cur != tb_cur { "換匯" } else { "轉帳" });
     // 原本是收入或支出的分類 → 改成轉帳/換匯; 已經是不算收支的就不動
     let move_kind = |name: &str| st.categories.iter().any(|c| c.name == name && c.kind == "move");
     let fix: Vec<(String, bool)> = [a, b].iter().map(|id| {
@@ -294,9 +302,12 @@ pub(super) fn link_to(st: &mut Store, id: &str, other: &Side, other_amount: Opti
     let link = new_id();
     let exchange = other.cur != t.cur;
     let move_kind = st.categories.iter().any(|c| c.name == t.category && c.kind == "move");
-    let category = if move_kind { t.category.clone() } else { cat(st, if exchange { "換匯" } else { "轉帳" }) };
+    let card_pay = is_card(st, &other.account) || is_card(st, &t.account);
+    let category = if move_kind { t.category.clone() } else { cat(st, if card_pay { super::card::PAYMENT } else if exchange { "換匯" } else { "轉帳" }) };
     let mine = account_name(st, &t.account);
-    let desc = if other.account == t.account {
+    let desc = if card_pay && is_card(st, &other.account) && t.amount < 0.0 {
+        format!("繳款(從 {mine})")
+    } else if other.account == t.account {
         if t.amount < 0.0 { format!("換匯 {} → {}", t.cur, other.cur) } else { format!("換匯 {} → {}", other.cur, t.cur) }
     } else if t.amount < 0.0 {
         format!("從 {mine} 轉入")
@@ -382,6 +393,7 @@ mod tests {
             note: String::new(),
             wallets: ws.iter().map(|c| Wallet { cur: c.to_string(), start_date: "2026-11-01".into(), start_balance: 1000.0 }).collect(),
             created: 0,
+            card: None,
         };
         Store { accounts: vec![acc("a", "薪轉", &["TWD"]), acc("b", "外幣", &["TWD", "USD"])], categories: default_categories(), ..Default::default() }
     }
