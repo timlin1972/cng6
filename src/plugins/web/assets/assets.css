@@ -1563,3 +1563,492 @@
   flex: none;
   margin-top: 2px;
 }
+
+/* 帳戶清單: 電腦上排成一欄; 手機上名稱在左、餘額靠右 */
+.at-acc-l,
+.at-acc-r {
+  display: contents;
+}
+
+.at-mobile .at-acc {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.at-mobile .at-acc-l {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.at-mobile .at-acc-r {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 60%;
+  text-align: right;
+}
+
+.at-mobile .at-acc-l small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.at-mobile .at-acc-top b {
+  flex: 0 1 auto;
+}
+
+/* 帳戶圖示 */
+.at-acc-ico {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.5px;
+}
+
+.at-acc-ico.two {
+  font-size: 12.5px;
+}
+
+/* 信用卡: 圓角方形, 和銀行帳戶分得出來 */
+.at-acc-ico.card {
+  border-radius: 9px;
+}
+
+.at-mobile .at-acc-ico {
+  display: flex;
+}
+
+/* 手機上餘額大一點 */
+.at-mobile .at-acc-bal {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+/* 拖拉排序 */
+.at-acc {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.at-sorting .at-acc:not(.at-dragging) {
+  transition: none;
+}
+
+.at-acc.at-dragging {
+  position: relative;
+  z-index: 5;
+  cursor: grabbing;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+  opacity: 0.96;
+}
+
+/* 自己設定的圖示 */
+.at-acc-ico.img {
+  overflow: hidden;
+  background: transparent;
+}
+
+.at-acc-ico img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.at-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.at-icon-box .at-acc-ico {
+  display: flex;
+  width: 52px;
+  height: 52px;
+  font-size: 20px;
+}
+
+.at-icon-box .at-acc-ico.two {
+  font-size: 16px;
+}
+
+.at-icon-box .at-acc-ico.card {
+  border-radius: 12px;
+}
+
+.at-icon-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* 裁切畫面 */
+.at-crop-modal .at-dialog {
+  width: min(400px, 100%);
+}
+
+.at-crop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.at-crop-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 10px;
+  /* 棋盤格: 看得出哪裡是透明的 */
+  background: repeating-conic-gradient(#d9d9d9 0 25%, #f4f4f4 0 50%) 0 0 / 16px 16px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.at-crop-stage:active {
+  cursor: grabbing;
+}
+
+.at-crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+/* 框外變暗; 框的形狀就是清單裡的樣子(銀行圓形、信用卡圓角方形) */
+.at-crop-frame {
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.55);
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.at-crop-frame.card {
+  border-radius: 24%;
+}
+
+.at-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--at-text-2);
+  font-size: 18px;
+}
+
+.at-crop-zoom input {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-crop-bgs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-text-2);
+  font-size: 13px;
+}
+
+.at-crop-bgs span {
+  margin-right: 4px;
+}
+
+.at-crop-bg {
+  padding: 3px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 999px;
+  background: var(--at-card);
+  color: var(--at-text);
+  font-size: 13px;
+}
+
+.at-crop-bg.on {
+  border-color: var(--at-accent);
+  box-shadow: 0 0 0 1px var(--at-accent) inset;
+}
+
+.at-crop-prev {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-side);
+}
+
+.at-crop-big {
+  flex: none;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+}
+
+.at-crop-big.card {
+  border-radius: 24%;
+}
+
+.at-crop-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-card);
+}
+
+.at-crop-row .at-acc-ico {
+  display: block;
+}
+
+.at-crop-rowtext {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.at-crop-rowtext small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+/* ---- 證券帳戶 ---- */
+/* 台股習慣: 漲紅跌綠 */
+.at-root {
+  --at-rise: #d0312d;
+  --at-fall: #138a3e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .at-root {
+    --at-rise: #ff6961;
+    --at-fall: #3ccf72;
+  }
+}
+
+:root[data-theme="dark"] .at-root {
+  --at-rise: #ff6961;
+  --at-fall: #3ccf72;
+}
+
+.at-root .at-rise {
+  color: var(--at-rise) !important;
+}
+
+.at-root .at-fall {
+  color: var(--at-fall) !important;
+}
+
+.at-stockd {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.at-sactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.at-slist {
+  display: flex;
+  flex-direction: column;
+}
+
+.at-sec {
+  margin: 6px 2px 0;
+  font-size: 15px;
+}
+
+.at-sec-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.at-chip {
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--at-accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--at-accent) 10%, transparent);
+  color: var(--at-text);
+  font-size: 12px;
+}
+
+.at-warnbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--at-bad);
+  border-radius: 10px;
+  background: var(--at-warn-bg);
+  font-size: 13px;
+}
+
+.at-hlist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.at-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-card);
+  color: var(--at-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.at-h.on {
+  border-color: var(--at-accent);
+  box-shadow: 0 0 0 1px var(--at-accent) inset;
+}
+
+.at-h-l {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.at-h-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.at-h-name b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.at-h-name span,
+.at-h small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-h-r {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-h-r b {
+  font-size: 16px;
+}
+
+.at-sides {
+  flex-wrap: wrap;
+}
+
+.at-ttotal {
+  color: var(--at-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-ttotal:empty {
+  display: none;
+}
+
+/* 匯入券商截圖 */
+.at-simp .at-hint {
+  white-space: pre-line;
+}
+
+.at-simp-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--at-line);
+}
+
+.at-simp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.at-simp-row.dup {
+  opacity: 0.6;
+}
+
+.at-simp-row b {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-simp-row .at-tmid {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-ok {
+  color: var(--at-accent);
+}
+
+.at-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.at-check input[type="date"] {
+  width: auto;
+}
+
+/* 並排的欄位: 輸入框在欄位裡不要被壓扁 */
+.at-inline .at-field {
+  min-width: 0;
+}
+
+.at-inline .at-field input {
+  flex: none;
+  width: 100%;
+}

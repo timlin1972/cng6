@@ -55,6 +55,8 @@ pub struct Report {
     pub kinds: BTreeMap<String, String>,
     /// 沒有匯率、沒算進去的幣別
     pub missing: Vec<String>,
+    /// 歷史股價還在抓(走勢圖先用成本算)
+    pub stock_pending: bool,
 }
 
 /// 一筆交易(分類明細用)
@@ -137,7 +139,8 @@ impl<'a> Series<'a> {
     }
 }
 
-pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, account: &str, months: u32, today: &str) -> Report {
+/// stock_value: 證券帳戶某天的市值(台幣)
+pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, account: &str, months: u32, today: &str, stock_value: &dyn Fn(&str, &str) -> f64) -> Report {
     let kinds: BTreeMap<String, String> = st.categories.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
     let accs: Vec<&Account> = st.accounts.iter().filter(|a| account.is_empty() || a.id == account).collect();
     let txns: Vec<&Txn> = st.txns.iter().filter(|t| accs.iter().any(|a| a.id == t.account)).collect();
@@ -147,6 +150,7 @@ pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, acc
         .iter()
         .flat_map(|a| a.wallets.iter().map(|w| w.start_date.as_str()))
         .chain(txns.iter().map(|t| t.date.as_str()))
+        .chain(st.trades.iter().filter(|t| accs.iter().any(|a| a.id == t.account)).map(|t| t.date.as_str()))
         .filter_map(parse)
         .min()
         .unwrap_or(today_d)
@@ -215,6 +219,9 @@ pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, acc
                 acc[*ai] += s.balance(&ds) * r;
             }
         }
+        for (ai, a) in accs.iter().enumerate().filter(|(_, a)| a.kind == "stock") {
+            acc[ai] += stock_value(&a.id, &ds);
+        }
         let v = r2(acc.iter().sum());
         trend.push(Point { d: ds, v, acc: acc.into_iter().map(r2).collect() });
         if last {
@@ -231,6 +238,7 @@ pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, acc
         trend,
         kinds,
         missing,
+        stock_pending: false,
     }
 }
 
@@ -282,7 +290,7 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let acc = |id: &str, ws: Vec<Wallet>| Account { id: id.into(), kind: "bank".into(), name: id.to_uppercase(), bank: String::new(), last4: String::new(), note: String::new(), wallets: ws, created: 0, card: None };
+        let acc = |id: &str, ws: Vec<Wallet>| Account { id: id.into(), kind: "bank".into(), name: id.to_uppercase(), bank: String::new(), last4: String::new(), note: String::new(), wallets: ws, created: 0, card: None, icon: 0, stock: None };
         let w = |cur: &str, d: &str, b: f64| Wallet { cur: cur.into(), start_date: d.into(), start_balance: b };
         let mut st = Store { accounts: vec![acc("a", vec![w("TWD", "2026-10-15", 1000.0)]), acc("b", vec![w("USD", "2026-11-01", 100.0)])], categories: default_categories(), ..Default::default() };
         let t = |acc: &str, cur: &str, d: &str, amount: f64, cat: &str| make_txn(acc, TxnInput { date: d.into(), cur: cur.into(), amount, category: cat.into(), ..Default::default() }, 0, "manual");
@@ -305,7 +313,7 @@ mod tests {
         let mut hist = History::new();
         hist.insert("2026-11-01".into(), BTreeMap::from([("USD".to_string(), 30.0)]));
         let now = BTreeMap::from([("USD".to_string(), 32.0)]);
-        let r = build(&st, &hist, &now, "", 3, "2026-11-30");
+        let r = build(&st, &hist, &now, "", 3, "2026-11-30", &|_, _| 0.0);
         assert_eq!(r.months.iter().map(|m| m.month.as_str()).collect::<Vec<_>>(), vec!["2026-10", "2026-11"]);
         let oct = &r.months[0];
         assert_eq!((oct.income, oct.expense), (5000.0, 310.0));
@@ -334,7 +342,7 @@ mod tests {
     #[test]
     fn long_range_is_sampled() {
         let st = store();
-        let r = build(&st, &History::new(), &BTreeMap::new(), "a", 0, "2029-12-31");
+        let r = build(&st, &History::new(), &BTreeMap::new(), "a", 0, "2029-12-31", &|_, _| 0.0);
         assert!(r.trend.len() <= MAX_POINTS + 1);
         assert_eq!(r.trend.last().unwrap().d, "2029-12-31");
         assert_eq!(months_back(parse("2026-03-15").unwrap(), 6), parse("2025-10-01").unwrap());

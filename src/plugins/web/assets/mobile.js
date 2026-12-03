@@ -189,8 +189,8 @@
   const CORE = { overview: "總覽", cli: "指令", settings: "設定" };
   const ALIAS = { 總覽: "overview", 指令: "cli", 設定: "settings" };
   // Apps 還沒載入時用的名稱與圖示
-  const FALLBACK = { music: ["音樂", "music"], weather: ["天氣", "weather"], books: ["書", "book"], mail: ["郵件", "mail"], files: ["檔案", "folder"] };
-  const DEFAULT_TABS = "overview,music,weather,books,mail";
+  const FALLBACK = { music: ["音樂", "music"], weather: ["天氣", "weather"], books: ["書", "book"], assets: ["資產", "assets"], mail: ["郵件", "mail"], files: ["檔案", "folder"] };
+  const DEFAULT_TABS = "overview,music,weather,assets,mail";
   const tabsEl = $(".m-tabs");
   let tabIds = [];
   let tabsResolved = false;

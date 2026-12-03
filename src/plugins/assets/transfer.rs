@@ -137,7 +137,8 @@ pub(super) fn tidy_links(st: &mut Store) {
     let broken: Vec<String> = st
         .txns
         .iter()
-        .filter(|t| !t.link.is_empty())
+        // 股票交割(xfer = "stock")另外管(stock::sync)
+        .filter(|t| !t.link.is_empty() && t.xfer != "stock")
         .map(|t| t.link.clone())
         .filter(|l| {
             let has = |r: &str| st.txns.iter().any(|t| &t.link == l && t.xfer == r);
@@ -464,6 +465,8 @@ mod tests {
             note: String::new(),
             wallets: ws.iter().map(|c| Wallet { cur: c.to_string(), start_date: "2026-11-01".into(), start_balance: 1000.0 }).collect(),
             created: 0,
+            icon: 0,
+            stock: None,
             card: None,
         };
         Store { accounts: vec![acc("a", "薪轉", &["TWD"]), acc("b", "外幣", &["TWD", "USD"])], categories: default_categories(), ..Default::default() }

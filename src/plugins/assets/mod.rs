@@ -8,6 +8,7 @@
 //! - 轉帳(`transfer`): 自己的帳戶之間(或同一帳戶的不同幣別: 換匯), 兩邊各一筆交易, 用 link 連在一起
 //! - 匯率(`fx`): 每天抓一次, 外幣換成台幣算總資產
 //! - 統計(`report`): 每月收支(依分類)、總資產走勢
+//! - 證券帳戶(`stock`): 台股每筆買賣、持股與損益, 交割戶自動入帳; 報價(`quotes`)
 //! - 全部存在 `assets.json`, 只存一台(和 AI 同一台, 網頁的請求會轉過去)
 
 use std::collections::BTreeMap;
@@ -24,8 +25,11 @@ use crate::webui::{Card, WebMeta};
 
 pub mod card;
 pub mod fx;
+pub mod quotes;
 pub mod report;
 pub mod scan;
+pub mod stock;
+pub mod stock_scan;
 pub mod transfer;
 
 const FILE: &str = "assets.json";
@@ -61,6 +65,16 @@ pub struct Account {
     /// 信用卡: 結帳日、繳款截止日、額度
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<card::CardInfo>,
+    /// 自己設定的圖示(assets-icons/<id>.png)的版本; 0 = 沒有
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub icon: i64,
+    /// 證券帳戶: 交割戶、手續費
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock: Option<stock::StockInfo>,
+}
+
+fn is_zero(x: &i64) -> bool {
+    *x == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -130,6 +144,9 @@ struct Store {
     /// 匯入過的截圖指紋(截圖本身不保留)
     #[serde(default)]
     scans: Vec<String>,
+    /// 證券帳戶的買賣
+    #[serde(default)]
+    trades: Vec<stock::Trade>,
 }
 
 pub fn default_categories() -> Vec<Category> {
@@ -139,6 +156,8 @@ pub fn default_categories() -> Vec<Category> {
         c("獎金", "in"),
         c("利息", "in"),
         c("投資收入", "in"),
+        c("股利", "in"),
+        c("手續費退款", "in"),
         c("其他收入", "in"),
         c("餐飲", "out"),
         c("交通", "out"),
@@ -155,6 +174,7 @@ pub fn default_categories() -> Vec<Category> {
         c("其他支出", "out"),
         c("轉帳", "move"),
         c("換匯", "move"),
+        c("證券交割", "move"),
         c("調整", "move"),
     ]
 }
@@ -262,6 +282,9 @@ pub struct AccountView {
     /// 信用卡: 帳單、繳款狀況
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card_view: Option<card::CardView>,
+    /// 證券帳戶: 持股、市值、損益
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock_view: Option<stock::StockView>,
 }
 
 /// 算一個幣別: 依日期排序(同一天: 能用截圖餘額接起來的照順序, 不然照 seq), 一路加上去並對帳
@@ -330,11 +353,12 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
     (view, out)
 }
 
-fn account_view(store: &Store, acc: &Account, rates: &BTreeMap<String, f64>) -> AccountView {
+fn account_view(store: &Store, acc: &Account, rates: &BTreeMap<String, f64>, quotes: &BTreeMap<String, quotes::Quote>) -> AccountView {
     let views: Vec<WalletView> = acc.wallets.iter().map(|w| compute(store, acc, w, rates).0).collect();
-    let twd = views.iter().filter_map(|v| v.twd).sum::<f64>();
+    let stock_view = (acc.kind == "stock").then(|| stock::view(store, &acc.id, quotes));
+    let twd = views.iter().filter_map(|v| v.twd).sum::<f64>() + stock_view.as_ref().map(|v| v.value).unwrap_or(0.0);
     let missing_rate = views.iter().any(|v| v.twd.is_none());
-    AccountView { account: acc.clone(), views, twd: (twd * 100.0).round() / 100.0, missing_rate, card_view: card::view(store, acc, &today()) }
+    AccountView { account: acc.clone(), views, twd: (twd * 100.0).round() / 100.0, missing_rate, card_view: card::view(store, acc, &today()), stock_view }
 }
 
 // ---- 請求 ----
@@ -346,6 +370,8 @@ pub struct AccountInput {
     pub kind: String,
     #[serde(default)]
     pub card: Option<card::CardInfo>,
+    #[serde(default)]
+    pub stock: Option<stock::StockInfo>,
     pub name: String,
     #[serde(default)]
     pub bank: String,
@@ -353,6 +379,7 @@ pub struct AccountInput {
     pub last4: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
     pub wallets: Vec<Wallet>,
 }
 
@@ -421,14 +448,24 @@ pub struct Overview {
     pub fx: fx::Rates,
     pub categories: Vec<Category>,
     pub ver: u64,
+    /// 股票報價: 還在抓、錯誤、現在是不是盤中
+    pub quotes_pending: bool,
+    pub quote_error: String,
+    pub market_open: bool,
 }
 
 fn check_kind(input: &AccountInput) -> Result<(String, Option<card::CardInfo>), String> {
     match input.kind.as_str() {
         "" | "bank" => Ok(("bank".into(), None)),
         "card" => Ok(("card".into(), Some(card::check(input.card.as_ref().ok_or("信用卡要填結帳日和繳款截止日")?)?))),
+        "stock" => Ok(("stock".into(), None)),
         k => Err(format!("不支援的帳戶種類 '{k}'")),
     }
+}
+
+/// 證券帳戶沒有幣別(持股另外記); 其他帳戶至少要一個
+fn wallets_for(kind: &str, ws: &[Wallet]) -> Result<Vec<Wallet>, String> {
+    if kind == "stock" { Ok(Vec::new()) } else { check_wallets(ws) }
 }
 
 fn check_wallets(ws: &[Wallet]) -> Result<Vec<Wallet>, String> {
@@ -477,11 +514,16 @@ struct Inner {
     store: Mutex<Store>,
     version: AtomicU64,
     fx: fx::Fx,
+    quotes: quotes::Quotes,
     ai: crate::plugins::ai::Shared,
 }
 
 #[derive(Clone)]
 pub struct Shared(Arc<Inner>);
+
+/// 帳戶圖示放在資料檔旁邊的這個資料夾
+const ICON_DIR: &str = "assets-icons";
+const MAX_ICON: usize = 512 * 1024;
 
 impl Shared {
     pub fn new(ai: crate::plugins::ai::Shared) -> Self {
@@ -490,8 +532,16 @@ impl Shared {
             store: Mutex::new(Store::default()),
             version: AtomicU64::new(1),
             fx: fx::Fx::new(),
+            quotes: quotes::Quotes::new(),
             ai,
         }));
+        // 背景抓到新報價: 版本加一, 網頁就會重新讀
+        let weak = Arc::downgrade(&s.0);
+        s.0.quotes.set_on_change(move || {
+            if let Some(i) = weak.upgrade() {
+                i.version.fetch_add(1, Ordering::Relaxed);
+            }
+        });
         s.reload();
         s
     }
@@ -506,9 +556,18 @@ impl Shared {
         for c in st.categories.iter_mut().filter(|c| c.name == card::PAYMENT && c.kind == "out") {
             c.kind = "move".into();
         }
+        // 有證券帳戶之後要用的分類
+        if st.accounts.iter().any(|a| a.kind == "stock") {
+            for (name, kind) in [(stock::SETTLE, "move"), (stock::DIVIDEND, "in"), (stock::REBATE, "in")] {
+                if !st.categories.iter().any(|c| c.name == name) {
+                    st.categories.push(Category { name: name.into(), kind: kind.into() });
+                }
+            }
+        }
         *self.0.store.lock().unwrap() = st;
         let fx_path = path.with_file_name("assets-fx.json");
         self.0.fx.set_file(fx_path);
+        self.0.quotes.set_file(path.with_file_name("assets-stock.json"));
         self.bump();
     }
 
@@ -549,11 +608,12 @@ impl Shared {
     pub fn overview(&self) -> Overview {
         let fx = self.0.fx.get();
         let st = self.0.store.lock().unwrap();
-        let accounts: Vec<AccountView> = st.accounts.iter().map(|a| account_view(&st, a, &fx.rates)).collect();
+        let (q, quote_error, quotes_pending) = self.0.quotes.get(&stock::held_codes(&st));
+        let accounts: Vec<AccountView> = st.accounts.iter().map(|a| account_view(&st, a, &fx.rates, &q)).collect();
         let total = accounts.iter().map(|a| a.twd).sum::<f64>();
         let missing = accounts.iter().any(|a| a.missing_rate);
         let debt = -accounts.iter().map(|a| a.twd.min(0.0)).sum::<f64>();
-        Overview { accounts, total_twd: (total * 100.0).round() / 100.0, debt_twd: (debt * 100.0).round() / 100.0, missing_rate: missing, fx, categories: st.categories.clone(), ver: self.version() }
+        Overview { accounts, total_twd: (total * 100.0).round() / 100.0, debt_twd: (debt * 100.0).round() / 100.0, missing_rate: missing, fx, categories: st.categories.clone(), ver: self.version(), quotes_pending, quote_error, market_open: quotes::market_open() }
     }
 
     /// 一個帳戶的交易(依時間先後, 每個幣別分開算)與對帳點
@@ -566,7 +626,11 @@ impl Shared {
             all.extend(compute(&st, acc, w, &fx.rates).1);
         }
         for v in all.iter_mut() {
-            v.peer = transfer::peer_of(&st, &v.txn);
+            v.peer = transfer::peer_of(&st, &v.txn).or_else(|| {
+                let id = stock::peer_account(&v.txn)?;
+                let a = st.accounts.iter().find(|a| a.id == id)?;
+                Some(transfer::Peer { id: String::new(), account: id, name: a.name.clone(), cur: "TWD".into(), amount: -v.txn.amount, date: v.txn.date.clone() })
+            });
         }
         let cps = st.checkpoints.iter().filter(|c| c.account == account).cloned().collect();
         Ok((all, cps))
@@ -580,16 +644,27 @@ impl Shared {
         let (kind, card) = check_kind(input)?;
         let acc = Account {
             id: new_id(),
-            kind,
             name,
             bank: clean(&input.bank, 40),
             last4: clean(&input.last4, 8),
             note: clean(&input.note, 200),
-            wallets: check_wallets(&input.wallets)?,
+            wallets: wallets_for(&kind, &input.wallets)?,
             created: now(),
             card,
+            icon: 0,
+            stock: None,
+            kind,
         };
         self.edit(|st| {
+            let mut acc = acc;
+            if acc.kind == "stock" {
+                acc.stock = Some(stock::check_info(&input.stock.clone().unwrap_or_default(), st, &acc.id)?);
+                for (name, kind) in [(stock::SETTLE, "move"), (stock::DIVIDEND, "in"), (stock::REBATE, "in")] {
+                    if !st.categories.iter().any(|c| c.name == name) {
+                        st.categories.push(Category { name: name.into(), kind: kind.into() });
+                    }
+                }
+            }
             st.accounts.push(acc.clone());
             Ok(acc)
         })
@@ -600,11 +675,21 @@ impl Shared {
         if name.is_empty() {
             return Err("請輸入帳戶名稱".into());
         }
-        let wallets = check_wallets(&input.wallets)?;
         let (kind, card) = check_kind(input)?;
+        let wallets = wallets_for(&kind, &input.wallets)?;
         self.edit(|st| {
             // 拿掉的幣別如果還有交易, 不能拿掉
             let acc = st.accounts.iter().find(|a| a.id == id).ok_or("找不到這個帳戶")?;
+            if (acc.kind == "stock") != (kind == "stock") {
+                return Err("證券帳戶和銀行帳戶、信用卡不能互換".into());
+            }
+            // 當別人的交割戶時要有台幣
+            if (kind != "bank" || !wallets.iter().any(|w| w.cur == "TWD"))
+                && let Some(o) = st.accounts.iter().find(|o| o.stock.as_ref().is_some_and(|i| i.settle == id))
+            {
+                return Err(format!("這個帳戶是「{}」的交割戶, 要是有台幣的銀行帳戶", o.name));
+            }
+            let info = if kind == "stock" { Some(stock::check_info(&input.stock.clone().unwrap_or_default(), st, id)?) } else { None };
             for w in &acc.wallets {
                 if !wallets.iter().any(|x| x.cur == w.cur) && st.txns.iter().any(|t| t.account == id && t.cur == w.cur) {
                     return Err(format!("{} 還有交易, 要先刪除那些交易才能拿掉這個幣別", w.cur));
@@ -618,7 +703,20 @@ impl Shared {
             acc.wallets = wallets;
             acc.kind = kind;
             acc.card = card;
-            Ok(acc.clone())
+            acc.stock = info;
+            let out = acc.clone();
+            if out.kind == "stock" {
+                stock::sync(st, id);
+            }
+            Ok(out)
+        })
+    }
+
+    /// 帳戶清單的順序: 照 ids 排, 沒列到的照原本順序放在後面
+    pub fn reorder(&self, ids: &[String]) -> Result<(), String> {
+        self.edit(|st| {
+            reorder(&mut st.accounts, ids);
+            Ok(())
         })
     }
 
@@ -631,9 +729,57 @@ impl Shared {
             }
             st.txns.retain(|t| t.account != id);
             st.checkpoints.retain(|c| c.account != id);
+            st.trades.retain(|t| t.account != id);
+            // 證券帳戶: 交割戶那邊自動記的刪掉, 銀行截圖來的留著
+            stock::sync(st, id);
             transfer::tidy_links(st);
             Ok(())
+        })?;
+        let _ = std::fs::remove_file(self.icon_path(id));
+        Ok(())
+    }
+
+    fn icon_path(&self, id: &str) -> PathBuf {
+        self.0.file.lock().unwrap().with_file_name(ICON_DIR).join(format!("{id}.png"))
+    }
+
+    /// 帳戶圖示(瀏覽器已經裁好、縮好的 PNG)
+    pub fn set_icon(&self, id: &str, png: &[u8]) -> Result<i64, String> {
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("圖示要是 PNG".into());
+        }
+        if png.len() > MAX_ICON {
+            return Err("圖示太大".into());
+        }
+        self.edit(|st| {
+            let acc = st.accounts.iter_mut().find(|a| a.id == id).ok_or("找不到這個帳戶")?;
+            let path = self.icon_path(&acc.id);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("無法建立 {}: {e}", dir.display()))?;
+            }
+            let tmp = path.with_extension("png.tmp");
+            std::fs::write(&tmp, png).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("無法儲存圖示: {e}"))?;
+            // 版本號拿來讓瀏覽器重新抓(同一秒內換兩次也要不同)
+            acc.icon = chrono::Utc::now().timestamp_millis().max(acc.icon + 1);
+            Ok(acc.icon)
         })
+    }
+
+    pub fn clear_icon(&self, id: &str) -> Result<(), String> {
+        self.edit(|st| {
+            let acc = st.accounts.iter_mut().find(|a| a.id == id).ok_or("找不到這個帳戶")?;
+            acc.icon = 0;
+            Ok(())
+        })?;
+        let _ = std::fs::remove_file(self.icon_path(id));
+        Ok(())
+    }
+
+    pub fn icon(&self, id: &str) -> Option<Vec<u8>> {
+        if !self.0.store.lock().unwrap().accounts.iter().any(|a| a.id == id && a.icon != 0) {
+            return None;
+        }
+        std::fs::read(self.icon_path(id)).ok()
     }
 
     pub fn add_txn(&self, account: &str, input: &TxnInput) -> Result<Txn, String> {
@@ -685,6 +831,9 @@ impl Shared {
 
     pub fn delete_txn(&self, id: &str) -> Result<(), String> {
         self.edit(|st| {
+            if st.txns.iter().any(|t| t.id == id && t.xfer == "stock" && t.src == "trade") {
+                return Err("這筆是股票交割(自動記的), 要改請到證券帳戶改那天的交易".into());
+            }
             let n = st.txns.len();
             st.txns.retain(|t| t.id != id);
             if st.txns.len() == n {
@@ -764,7 +913,7 @@ impl Shared {
         drop(st);
         apply_import(&mut copy, req)?;
         let acc = copy.accounts.iter().find(|a| a.id == req.account).unwrap();
-        Ok(account_view(&copy, acc, &fx.rates).views)
+        Ok(account_view(&copy, acc, &fx.rates, &BTreeMap::new()).views)
     }
 
     /// 統計: 每月收支與總資產走勢(account 空字串 = 全部帳戶; months 0 = 全部)
@@ -772,7 +921,111 @@ impl Shared {
         let now = self.0.fx.get().rates;
         let hist = self.0.fx.history();
         let st = self.0.store.lock().unwrap();
-        report::build(&st, &hist, &now, account, months, &today())
+        // 股票: 每天的收盤價(還沒抓到的在背景抓, 先用成本算)
+        let pending = self.0.quotes.ensure_history(&stock::traded_codes(&st, ""));
+        let closes = self.0.quotes.closes();
+        let price = |code: &str, d: &str| closes.get(code).and_then(|m| m.range(..=d.to_string()).next_back().map(|(_, v)| *v));
+        let mut r = report::build(&st, &hist, &now, account, months, &today(), &|acc: &str, d: &str| stock::value_on(&st, acc, d, &price));
+        r.stock_pending = pending;
+        r
+    }
+
+    // ---- 證券帳戶 ----
+
+    pub fn trades(&self, account: &str) -> Result<Vec<stock::TradeView>, String> {
+        let st = self.0.store.lock().unwrap();
+        if !st.accounts.iter().any(|a| a.id == account && a.kind == "stock") {
+            return Err("找不到這個證券帳戶".into());
+        }
+        Ok(stock::trade_views(&st, account))
+    }
+
+    /// 名稱: 有給就用, 不然用報價的(快取沒有就上網查)
+    fn stock_name(&self, t: &stock::TradeInput) -> String {
+        if !t.name.trim().is_empty() {
+            return t.name.trim().to_string();
+        }
+        let Ok(code) = stock::norm_code(&t.code) else { return String::new() };
+        self.0.quotes.cached_name(&code).or_else(|| self.0.quotes.lookup(&code).ok().map(|q| q.name)).unwrap_or_default()
+    }
+
+    /// 改完交易: 算一遍(不能賣超過持有), 交割戶跟著更新
+    fn after_trades(st: &mut Store, account: &str) -> Result<(), String> {
+        stock::replay(st, account, None)?;
+        stock::sync(st, account);
+        Ok(())
+    }
+
+    pub fn add_trades(&self, account: &str, inputs: &[stock::TradeInput], src: &str, hashes: &[String]) -> Result<Vec<stock::Trade>, String> {
+        let names: Vec<String> = inputs.iter().map(|t| self.stock_name(t)).collect();
+        self.edit(|st| {
+            if !st.accounts.iter().any(|a| a.id == account && a.kind == "stock") {
+                return Err("找不到這個證券帳戶".into());
+            }
+            let mut out = Vec::new();
+            for (i, (t, name)) in inputs.iter().zip(names).enumerate() {
+                let mut tr = stock::make_trade(account, t, name, src)?;
+                tr.created += i as i64;
+                out.push(tr.clone());
+                st.trades.push(tr);
+            }
+            for h in hashes {
+                if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) && !st.scans.contains(h) {
+                    st.scans.push(h.clone());
+                }
+            }
+            Self::after_trades(st, account)?;
+            Ok(out)
+        })
+    }
+
+    pub fn update_trade(&self, id: &str, input: &stock::TradeInput) -> Result<stock::Trade, String> {
+        let name = self.stock_name(input);
+        self.edit(|st| {
+            let i = st.trades.iter().position(|t| t.id == id).ok_or("找不到這筆交易")?;
+            let old = st.trades[i].clone();
+            let mut t = stock::make_trade(&old.account, input, name, &old.src)?;
+            t.id = old.id;
+            t.created = old.created;
+            st.trades[i] = t.clone();
+            // 改了現金股利的日期等: link 是用 id 的, 不受影響
+            Self::after_trades(st, &old.account)?;
+            Ok(t)
+        })
+    }
+
+    pub fn delete_trade(&self, id: &str) -> Result<(), String> {
+        self.edit(|st| {
+            let acc = st.trades.iter().find(|t| t.id == id).map(|t| t.account.clone()).ok_or("找不到這筆交易")?;
+            st.trades.retain(|t| t.id != id);
+            Self::after_trades(st, &acc)
+        })
+    }
+
+    /// 券商截圖: AI 讀出成交、股利、庫存(不存)
+    pub fn stock_scan(&self, account: &str, image: &[u8], mime: &str) -> Result<stock_scan::StockScan, String> {
+        let hash = scan::hash(image);
+        let acc = {
+            let st = self.0.store.lock().unwrap();
+            st.accounts.iter().find(|a| a.id == account && a.kind == "stock").ok_or("找不到這個證券帳戶")?.clone()
+        };
+        let v = self.0.ai.ask_json_parts(stock_scan::parts(image, mime, &acc, &today()))?;
+        let st = self.0.store.lock().unwrap();
+        let already = st.scans.contains(&hash);
+        Ok(stock_scan::build(&v, hash, already, &acc, &st, &today()))
+    }
+
+    /// 查股票代號: 名稱、現價、手續費和稅的估算(依這個帳戶的折扣)
+    pub fn lookup(&self, account: &str, code: &str, shares: f64, price: f64) -> Result<serde_json::Value, String> {
+        let code = stock::norm_code(code)?;
+        let q = self.0.quotes.lookup(&code)?;
+        let info = self.0.store.lock().unwrap().accounts.iter().find(|a| a.id == account).and_then(|a| a.stock.clone()).unwrap_or_default();
+        let p = if price > 0.0 { price } else { q.price };
+        Ok(serde_json::json!({
+            "quote": q,
+            "fee": if shares > 0.0 { stock::estimate_fee(&info, shares, p) } else { 0.0 },
+            "tax": if shares > 0.0 { stock::estimate_tax(&code, shares, p) } else { 0.0 },
+        }))
     }
 
     /// 統計裡某個分類的交易(month 空字串 = 從 from 到今天)
@@ -786,6 +1039,12 @@ impl Shared {
     pub fn import(&self, req: &ImportReq) -> Result<usize, String> {
         self.edit(|st| apply_import(st, req))
     }
+}
+
+fn reorder(list: &mut [Account], ids: &[String]) {
+    let pos = |a: &Account| ids.iter().position(|x| *x == a.id).unwrap_or(usize::MAX);
+    // 穩定排序: 沒列到的(MAX)保持原本先後
+    list.sort_by_key(pos);
 }
 
 fn next_seq(st: &Store, account: &str, cur: &str, date: &str) -> i64 {
@@ -872,7 +1131,7 @@ fn apply_import(st: &mut Store, req: &ImportReq) -> Result<usize, String> {
             t.balance = Some(finite(b, "餘額")?);
         }
         // 先幫這邊建的那筆(等對方入帳), 現在銀行有紀錄了
-        if t.src == "auto" {
+        if t.src == "auto" || t.src == "trade" {
             t.src = "scan".into();
         }
         if let Some(d) = u.date.as_ref().filter(|d| valid_date(d) && !t.xfer.is_empty() && **d != t.date) {
@@ -1021,6 +1280,8 @@ mod tests {
             note: String::new(),
             wallets: vec![Wallet { cur: "TWD".into(), start_date: "2026-11-01".into(), start_balance: 1000.0 }],
             created: 0,
+            icon: 0,
+            stock: None,
             card: None,
         };
         let st = Store { accounts: vec![acc.clone()], categories: default_categories(), ..Default::default() };
@@ -1029,6 +1290,16 @@ mod tests {
 
     fn t(date: &str, amount: f64, balance: Option<f64>) -> TxnInput {
         TxnInput { date: date.into(), cur: "TWD".into(), amount, desc: "x".into(), category: String::new(), balance, note: String::new(), ..Default::default() }
+    }
+
+    #[test]
+    fn reorder_accounts() {
+        let (_, acc) = store();
+        let mk = |id: &str| Account { id: id.into(), ..acc.clone() };
+        let mut list = vec![mk("a"), mk("b"), mk("c"), mk("d")];
+        reorder(&mut list, &["c".into(), "a".into(), "zz".into()]);
+        let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b", "d"]);
     }
 
     #[test]
@@ -1094,7 +1365,7 @@ mod tests {
         assert_eq!(st.scans.len(), 1);
         let mut rates = BTreeMap::new();
         rates.insert("USD".to_string(), 32.0);
-        let v = account_view(&st, &st.accounts[0], &rates);
+        let v = account_view(&st, &st.accounts[0], &rates, &BTreeMap::new());
         assert_eq!(v.twd, 1000.0 + 600.0 * 32.0);
         // 不存在的分類、壞日期
         let mut bad = t("2026-13-01", 1.0, None);

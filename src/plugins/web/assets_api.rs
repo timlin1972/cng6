@@ -4,6 +4,9 @@
 //! - POST   /api/assets/accounts                新增帳戶 {name, bank, last4, note, wallets:[{cur, start_date, start_balance}]}
 //! - PUT    /api/assets/accounts/{id}           修改帳戶
 //! - DELETE /api/assets/accounts/{id}           刪除帳戶(連同交易)
+//! - PUT    /api/assets/accounts/order          帳戶順序 [id, ...]
+//! - PUT    /api/assets/accounts/{id}/icon      設定圖示(body 是裁好的 PNG); DELETE 拿掉
+//! - GET    /api/assets/icons/{id}?v=           圖示
 //! - GET    /api/assets/accounts/{id}/txns      交易(依時間先後, 含算出來的餘額)與對帳點
 //! - POST   /api/assets/accounts/{id}/txns      手動新增一筆
 //! - PUT    /api/assets/txns/{id}               修改一筆; DELETE 刪除
@@ -20,6 +23,11 @@
 //! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
 //! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
 //! - POST   /api/assets/import                  確認匯入
+//! - GET    /api/assets/stock/{id}/trades       證券帳戶的買賣(新的在前, 含已實現損益與交割戶那筆)
+//! - POST   /api/assets/stock/{id}/trades       新增 {trades:[...], hashes:[...]}(手動一筆或截圖匯入多筆)
+//! - PUT    /api/assets/trades/{id}             修改一筆; DELETE 刪除
+//! - GET    /api/assets/stock/{id}/lookup?code=&shares=&price=  查代號: 名稱、現價、手續費和稅的估算
+//! - PUT    /api/assets/stock/{id}/scan         上傳券商截圖, AI 讀出成交、股利、庫存(不存)
 
 use axum::Json;
 use axum::Router;
@@ -31,6 +39,7 @@ use axum::routing::{delete, get, post, put};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::plugins::assets::stock::TradeInput;
 use crate::plugins::assets::transfer::TransferInput;
 use crate::plugins::assets::{AccountInput, Category, CheckpointInput, ImportReq, Shared, TxnInput};
 
@@ -41,7 +50,10 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
     Router::new()
         .route("/api/assets", get(overview))
         .route("/api/assets/accounts", post(add_account))
+        .route("/api/assets/accounts/order", put(reorder))
         .route("/api/assets/accounts/{id}", put(update_account).delete(delete_account))
+        .route("/api/assets/accounts/{id}/icon", put(set_icon).delete(clear_icon))
+        .route("/api/assets/icons/{id}", get(icon))
         .route("/api/assets/accounts/{id}/txns", get(txns).post(add_txn))
         .route("/api/assets/accounts/{id}/checkpoints", post(add_checkpoint))
         .route("/api/assets/txns/{id}", put(update_txn).delete(delete_txn))
@@ -58,6 +70,10 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
         .route("/api/assets/scan", put(scan))
         .route("/api/assets/preview", post(preview))
         .route("/api/assets/import", post(import))
+        .route("/api/assets/stock/{id}/trades", get(trades).post(add_trades))
+        .route("/api/assets/trades/{id}", put(update_trade).delete(delete_trade))
+        .route("/api/assets/stock/{id}/lookup", get(lookup))
+        .route("/api/assets/stock/{id}/scan", put(stock_scan))
         .route_layer(axum::middleware::from_fn_with_state(ai, super::ai_api::dispatch))
         .layer(DefaultBodyLimit::max(MAX_IMAGE))
         .with_state(s)
@@ -89,6 +105,26 @@ async fn add_account(State(s): State<Shared>, Json(a): Json<AccountInput>) -> Re
 
 async fn update_account(State(s): State<Shared>, Path(id): Path<String>, Json(a): Json<AccountInput>) -> Response {
     reply(blocking(move || s.update_account(&id, &a)).await)
+}
+
+async fn reorder(State(s): State<Shared>, Json(ids): Json<Vec<String>>) -> Response {
+    reply(blocking(move || s.reorder(&ids).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn set_icon(State(s): State<Shared>, Path(id): Path<String>, body: Bytes) -> Response {
+    reply(blocking(move || s.set_icon(&id, &body).map(|v| json!({ "icon": v }))).await)
+}
+
+async fn clear_icon(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.clear_icon(&id).map(|_| json!({ "ok": true }))).await)
+}
+
+async fn icon(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    match s.icon(&id) {
+        // 網址帶版本號, 換圖示就換網址, 可以放心快取
+        Some(png) => ([(axum::http::header::CONTENT_TYPE, "image/png"), (axum::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable")], png).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn delete_account(State(s): State<Shared>, Path(id): Path<String>) -> Response {
@@ -212,4 +248,55 @@ async fn report_rows(State(s): State<Shared>, Query(q): Query<RowsQ>) -> Respons
 
 async fn transfer_matches(State(s): State<Shared>, Json(t): Json<TransferInput>) -> Response {
     reply(s.transfer_matches(&t))
+}
+
+#[derive(Deserialize)]
+struct AddTrades {
+    trades: Vec<TradeInput>,
+    #[serde(default)]
+    hashes: Vec<String>,
+    /// "manual" 或 "scan"
+    #[serde(default)]
+    src: String,
+}
+
+async fn trades(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(s.trades(&id))
+}
+
+async fn add_trades(State(s): State<Shared>, Path(id): Path<String>, Json(r): Json<AddTrades>) -> Response {
+    let src = if r.src == "scan" { "scan" } else { "manual" };
+    reply(blocking(move || s.add_trades(&id, &r.trades, src, &r.hashes)).await)
+}
+
+async fn update_trade(State(s): State<Shared>, Path(id): Path<String>, Json(t): Json<TradeInput>) -> Response {
+    reply(blocking(move || s.update_trade(&id, &t)).await)
+}
+
+async fn delete_trade(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.delete_trade(&id).map(|_| json!({ "ok": true }))).await)
+}
+
+#[derive(Deserialize)]
+struct LookupQ {
+    code: String,
+    #[serde(default)]
+    shares: f64,
+    #[serde(default)]
+    price: f64,
+}
+
+async fn lookup(State(s): State<Shared>, Path(id): Path<String>, Query(q): Query<LookupQ>) -> Response {
+    reply(blocking(move || s.lookup(&id, &q.code, q.shares, q.price)).await)
+}
+
+async fn stock_scan(State(s): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif") {
+        return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)");
+    }
+    if body.is_empty() {
+        return err("沒有收到圖片");
+    }
+    reply(blocking(move || s.stock_scan(&id, &body, &mime)).await)
 }

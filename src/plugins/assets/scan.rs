@@ -131,7 +131,7 @@ fn num(v: &Value) -> Option<f64> {
 }
 
 /// 比今天晚的日期改成前一年(AI 猜錯年份)
-fn fix_year(d: &str, today: &str) -> String {
+pub(super) fn fix_year(d: &str, today: &str) -> String {
     if d <= today {
         return d.to_string();
     }
@@ -266,6 +266,8 @@ mod tests {
             note: String::new(),
             wallets: vec![Wallet { cur: "TWD".into(), start_date: "2026-11-01".into(), start_balance: 1000.0 }],
             created: 0,
+            icon: 0,
+            stock: None,
             card: None,
         }
     }

@@ -30,6 +30,12 @@ const AssetsApp = (() => {
     const sign = x < 0 ? "-" : opts.plus && x > 0 ? "+" : "";
     return cur ? `${sign}${cur === "TWD" ? "NT$" : cur + " "}${n}` : `${sign}${n}`;
   }
+  // 台股習慣: 漲紅跌綠
+  const upDown = (x) => (x > 0.004 ? "at-rise" : x < -0.004 ? "at-fall" : "at-flat");
+  const int = (x) => (x == null ? x : Math.round(x));
+  const pct = (x) => `${x > 0 ? "+" : ""}${(x || 0).toFixed(2)}%`;
+  const shares = (n) => `${new Intl.NumberFormat("zh-TW").format(n)} 股`;
+  const SIDE_NAME = { buy: "買進", sell: "賣出", init: "初始持股", stock_div: "配股", cash_div: "現金股利", rebate: "手續費退款" };
   const todayStr = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -53,6 +59,72 @@ const AssetsApp = (() => {
     return j;
   }
 
+  // 帳戶圖示: 認得的銀行用簡稱和代表色, 其他用名稱第一個字和固定的顏色
+  const BANKS = [
+    [/臺灣銀行|台灣銀行|台銀|臺銀/, "台銀", "#00704a"],
+    [/土地銀行|土銀/, "土銀", "#3a7d2c"],
+    [/合作金庫|合庫/, "合庫", "#0b6e4f"],
+    [/第一銀行|第一商業|一銀/, "一銀", "#0071bc"],
+    [/華南/, "華南", "#c8102e"],
+    [/彰化銀行|彰銀/, "彰銀", "#d71920"],
+    [/兆豐/, "兆豐", "#9e1b32"],
+    [/國泰|cathay/i, "國泰", "#00a651"],
+    [/中國信託|中信|ctbc/i, "中信", "#00845a"],
+    [/台新|taishin/i, "台新", "#d6001c"],
+    [/玉山|e\.?sun/i, "玉山", "#00837a"],
+    [/富邦|fubon/i, "富邦", "#0067b1"],
+    [/永豐|sinopac/i, "永豐", "#cf2e2e"],
+    [/聯邦/, "聯邦", "#003f87"],
+    [/星展|dbs/i, "星展", "#e3141c"],
+    [/渣打/, "渣打", "#0072aa"],
+    [/滙豐|匯豐|hsbc/i, "匯豐", "#db0011"],
+    [/遠東|遠銀/, "遠銀", "#b2002d"],
+    [/元大/, "元大", "#004a98"],
+    [/凱基|kgi/i, "凱基", "#003b6f"],
+    [/新光/, "新光", "#e60012"],
+    [/上海商/, "上海", "#9c1c25"],
+    [/臺灣企銀|台灣企銀|台企|臺企/, "台企", "#004ea2"],
+    [/郵局|郵政/, "郵局", "#0d7a3e"],
+    [/將來/, "將來", "#4b2bc2"],
+    [/line\s*bank/i, "LINE", "#06a94d"],
+    [/樂天/, "樂天", "#bf0000"],
+    [/王道/, "王道", "#a2161a"],
+    [/安泰/, "安泰", "#004f9f"],
+    [/陽信/, "陽信", "#e17000"],
+    [/京城/, "京城", "#1c5aa6"],
+    [/統一證券|統一綜合|統一/, "統一", "#e5004f"],
+    [/群益/, "群益", "#c8102e"],
+    [/兆豐證/, "兆豐", "#9e1b32"],
+  ];
+  const ICON_COLORS = ["#5b6ee1", "#2f9e8f", "#c2577a", "#b7791f", "#6b7f2a", "#7a5bc7", "#3b82a6", "#a0522d"];
+  function bankIcon(a) {
+    const text = `${a.bank || ""} ${a.name || ""}`;
+    const hit = BANKS.find(([re]) => re.test(text));
+    const el = document.createElement("span");
+    el.className = "at-acc-ico" + (a.kind === "card" ? " card" : "");
+    el.setAttribute("aria-hidden", "true");
+    if (a.iconUrl || a.icon) {
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = a.iconUrl || `/api/assets/icons/${a.id}?v=${a.icon}`;
+      el.append(img);
+      el.classList.add("img");
+      return el;
+    }
+    if (hit) {
+      el.textContent = hit[1];
+      el.style.background = hit[2];
+    } else {
+      const key = (a.bank || a.name || "?").trim();
+      let n = 0;
+      for (const ch of key) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+      el.textContent = [...key][0] || "?";
+      el.style.background = ICON_COLORS[n % ICON_COLORS.length];
+    }
+    if ([...el.textContent].length > 1) el.classList.add("two");
+    return el;
+  }
+
   function mount(el, { device: kind = "pc" } = {}) {
     const mobile = kind === "mobile";
     const root = h("div", `at-root ${mobile ? "at-mobile" : "at-pc"}`);
@@ -69,11 +141,12 @@ const AssetsApp = (() => {
         <div class="at-add-row">
           <button class="at-btn ghost at-add-acc" type="button">+ 銀行帳戶</button>
           <button class="at-btn ghost at-add-card" type="button">+ 信用卡</button>
+          <button class="at-btn ghost at-add-stock" type="button">+ 證券</button>
         </div>
         <button class="at-link at-cats-btn" type="button">分類設定</button>
       </aside>
       <main class="at-main">
-        <div class="at-empty">還沒有帳戶。按「+ 銀行帳戶」或「+ 信用卡」開始, 給一個某天的餘額(或欠款)當起點, 之後把網銀、信用卡 App 的截圖匯入就好。</div>
+        <div class="at-empty">還沒有帳戶。按「+ 銀行帳戶」、「+ 信用卡」或「+ 證券」開始, 給一個某天的餘額(或欠款)當起點, 之後把網銀、信用卡 App 的截圖匯入就好。</div>
         <div class="at-report" hidden>
           <header class="at-head">
             <button class="at-back at-rback at-link" type="button">‹ 帳戶</button>
@@ -117,6 +190,7 @@ const AssetsApp = (() => {
             <div class="at-head-text"><h2></h2><span class="at-sub"></span></div>
             <button class="at-link at-edit-acc" type="button">設定</button>
           </header>
+          <div class="at-stockd" hidden></div>
           <div class="at-wallets"></div>
           <div class="at-cardsum" hidden></div>
           <div class="at-actions">
@@ -152,6 +226,10 @@ const AssetsApp = (() => {
     let sel = "";
     let txns = [];
     let cps = [];
+    // 證券帳戶的買賣, 與持股清單點選的代號(只看那一檔)
+    let trades = [];
+    let stockCode = "";
+    let refreshTimer = 0;
     let closed = false;
     let toastTimer = null;
     /** "account" 或 "report" */
@@ -242,12 +320,208 @@ const AssetsApp = (() => {
       return s;
     }
 
+    // ---- 圖示裁切: 拖動移位, 兩指/滾輪/拉桿縮放, 框外變暗, 下面有實際大小的預覽 ----
+    const ICON_OUT = 256;
+    function cropIcon(file, card) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          toast("讀不到這張圖片", false);
+          resolve(null);
+        };
+        img.onload = () => open();
+        img.src = url;
+        let done = false;
+        const finish = (v) => {
+          if (done) return;
+          done = true;
+          URL.revokeObjectURL(url);
+          resolve(v);
+        };
+        function open() {
+          const iw = img.naturalWidth, ih = img.naturalHeight;
+          const body = h("div", "at-crop");
+          const stage = h("div", "at-crop-stage");
+          const pic = img;
+          pic.className = "at-crop-img";
+          pic.draggable = false;
+          const frame = h("div", "at-crop-frame" + (card ? " card" : ""));
+          stage.append(pic, frame);
+          const zoom = inp("range", "", { min: "0", max: "1000", step: "1" });
+          const zrow = h("div", "at-crop-zoom");
+          zrow.append(h("span", null, "−"), zoom, h("span", null, "+"));
+          // 背景: 圖片沒蓋到的地方(透明的 PNG 或縮小時)
+          let bg = "#ffffff";
+          const bgs = h("div", "at-crop-bgs");
+          bgs.append(h("span", null, "背景"));
+          for (const [c, label] of [["#ffffff", "白"], ["#000000", "黑"], ["", "透明"]]) {
+            const b = h("button", "at-crop-bg" + (c === bg ? " on" : ""), label);
+            b.type = "button";
+            b.onclick = () => {
+              bg = c;
+              bgs.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+              draw();
+            };
+            bgs.append(b);
+          }
+          const prev = h("div", "at-crop-prev");
+          const big = h("canvas", "at-crop-big" + (card ? " card" : ""));
+          const row = h("div", "at-crop-row");
+          const small = h("canvas", "at-acc-ico img" + (card ? " card" : ""));
+          const rowText = h("div", "at-crop-rowtext");
+          rowText.append(h("b", null, "實際大小"), h("small", null, "帳戶清單裡看起來的樣子"));
+          row.append(small, rowText);
+          prev.append(big, row);
+          body.append(stage, zrow, bgs, prev);
+          const m = modal("調整圖示", body, [
+            { text: "取消", cls: "ghost", run: () => finish(null) },
+            { text: "重設", cls: "ghost", run: () => (reset(), false) },
+            {
+              text: "使用",
+              run: async () => {
+                const c = document.createElement("canvas");
+                c.width = c.height = ICON_OUT;
+                paint(c);
+                const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+                if (!blob) throw new Error("無法產生圖示");
+                finish(blob);
+              },
+            },
+          ]);
+          m.bg.classList.add("at-crop-modal");
+          // 點到外面關掉也算取消
+          const obs = new MutationObserver(() => !m.bg.isConnected && (obs.disconnect(), finish(null)));
+          obs.observe(m.bg.parentNode, { childList: true });
+
+          // 狀態: s = 圖片 1px 在畫面上幾 px; x, y = 圖片左上角相對裁切框左上角(畫面 px)
+          let F = 0, P = 0, s = 1, x = 0, y = 0, sMin = 0.1, sMax = 10;
+          function layout() {
+            const W = stage.clientWidth;
+            P = Math.round(W * 0.1);
+            F = W - 2 * P;
+          }
+          function reset() {
+            layout();
+            // 一開始整張圖放得進框裡
+            s = Math.min(F / iw, F / ih);
+            const cover = Math.max(F / iw, F / ih);
+            sMin = s * 0.5;
+            sMax = Math.max(cover * 8, s * 8);
+            x = (F - iw * s) / 2;
+            y = (F - ih * s) / 2;
+            apply();
+          }
+          // 拉桿用對數刻度, 放大縮小的手感比較平均
+          const toSlider = (v) => Math.round((Math.log(v / sMin) / Math.log(sMax / sMin)) * 1000);
+          const fromSlider = (t) => sMin * Math.pow(sMax / sMin, t / 1000);
+          function zoomAt(ns, px, py) {
+            ns = Math.min(sMax, Math.max(sMin, ns));
+            x = px - ((px - x) * ns) / s;
+            y = py - ((py - y) * ns) / s;
+            s = ns;
+          }
+          // 圖片至少要有一部分留在框裡
+          function clamp() {
+            const w = iw * s, hh = ih * s, keep = Math.min(F * 0.25, w, hh);
+            x = Math.min(F - keep, Math.max(keep - w, x));
+            y = Math.min(F - keep, Math.max(keep - hh, y));
+          }
+          let raf = 0;
+          function apply() {
+            clamp();
+            pic.style.transform = `translate(${P + x}px, ${P + y}px) scale(${s})`;
+            zoom.value = toSlider(s);
+            if (!raf) raf = requestAnimationFrame(() => ((raf = 0), draw()));
+          }
+          function paint(c) {
+            const ctx = c.getContext("2d");
+            const k = c.width / F;
+            ctx.clearRect(0, 0, c.width, c.height);
+            if (bg) {
+              ctx.fillStyle = bg;
+              ctx.fillRect(0, 0, c.width, c.height);
+            }
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(img, x * k, y * k, iw * s * k, ih * s * k);
+          }
+          function draw() {
+            const dpr = window.devicePixelRatio || 1;
+            for (const [c, size] of [[big, 88], [small, 38]]) {
+              c.width = c.height = Math.round(size * dpr);
+              paint(c);
+            }
+          }
+          zoom.oninput = () => {
+            zoomAt(fromSlider(Number(zoom.value)), F / 2, F / 2);
+            apply();
+          };
+          // 拖動與兩指縮放
+          const pts = new Map();
+          let last = null;
+          const local = (e) => {
+            const r = stage.getBoundingClientRect();
+            return { x: e.clientX - r.left - P, y: e.clientY - r.top - P };
+          };
+          const gesture = () => {
+            const v = [...pts.values()];
+            if (v.length === 1) return { x: v[0].x, y: v[0].y, d: 0 };
+            return { x: (v[0].x + v[1].x) / 2, y: (v[0].y + v[1].y) / 2, d: Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y) };
+          };
+          stage.addEventListener("pointerdown", (e) => {
+            stage.setPointerCapture(e.pointerId);
+            pts.set(e.pointerId, local(e));
+            last = gesture();
+          });
+          stage.addEventListener("pointermove", (e) => {
+            if (!pts.has(e.pointerId)) return;
+            pts.set(e.pointerId, local(e));
+            const g = gesture();
+            if (last && pts.size <= 2) {
+              if (g.d && last.d) zoomAt((s * g.d) / last.d, g.x, g.y);
+              x += g.x - last.x;
+              y += g.y - last.y;
+              apply();
+            }
+            last = g;
+          });
+          const up = (e) => {
+            pts.delete(e.pointerId);
+            last = pts.size ? gesture() : null;
+          };
+          stage.addEventListener("pointerup", up);
+          stage.addEventListener("pointercancel", up);
+          stage.addEventListener(
+            "wheel",
+            (e) => {
+              e.preventDefault();
+              const p = local(e);
+              zoomAt(s * Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+              apply();
+            },
+            { passive: false },
+          );
+          requestAnimationFrame(reset);
+        }
+      });
+    }
+    function pickImage() {
+      return new Promise((resolve) => {
+        const f = h("input");
+        f.type = "file";
+        f.accept = "image/*";
+        f.onchange = () => resolve(f.files[0] || null);
+        f.click();
+      });
+    }
+
     // ---- 帳戶設定 ----
     function editAccount(a, kind0) {
       const body = h("div", "at-form");
       let kind = a ? a.kind : kind0 || "bank";
       const seg = h("div", "at-seg at-kind");
-      for (const [k, label] of [["bank", "銀行帳戶"], ["card", "信用卡"]]) {
+      for (const [k, label] of [["bank", "銀行帳戶"], ["card", "信用卡"], ["stock", "證券"]]) {
         const b = h("button", k === kind ? "on" : "", label);
         b.type = "button";
         b.dataset.k = k;
@@ -270,10 +544,64 @@ const AssetsApp = (() => {
       days.append(field("每月結帳日", sday), field("繳款截止日", dday));
       const cardBox = h("div", "at-form");
       cardBox.append(days, field("信用額度", limit));
+      // 證券帳戶: 交割戶與手續費
+      const si = (a && a.stock) || { settle: "", discount: 1, min_fee: 20, min_fee_odd: 1 };
+      const settle = h("select");
+      settle.append(new Option("(不設定)", ""));
+      for (const x of data ? data.accounts : []) if (x.kind === "bank" && x.wallets.some((w) => w.cur === "TWD")) settle.append(new Option(x.bank ? `${x.name}(${x.bank})` : x.name, x.id));
+      settle.value = [...settle.options].some((o) => o.value === si.settle) ? si.settle : "";
+      const disc = inp("number", +(si.discount * 10).toFixed(2), { step: "any", min: "0.1", max: "10", placeholder: "10 = 不打折" });
+      const minFee = inp("number", si.min_fee, { step: "any", min: "0" });
+      const minOdd = inp("number", si.min_fee_odd, { step: "any", min: "0" });
+      const stockBox = h("div", "at-form");
+      const fees = h("div", "at-inline");
+      fees.append(field("手續費折數", disc), field("整股最低", minFee), field("零股最低", minOdd));
+      stockBox.append(field("交割戶", settle), h("div", "at-hint", "買賣的錢從這個銀行帳戶進出: 同一天的買賣淨額在 2 個工作天後自動記一筆(之前匯入的銀行截圖有同樣金額就直接連上)。現金股利也記在這裡。"), fees, h("div", "at-hint", "手續費 = 成交金額 × 0.1425% × 折數 / 10(例如 2.8 折填 2.8), 新增交易時用來預填; 截圖上有就用截圖的。月退(下單時收原價、之後每月退)的券商填 10, 每月的退款用「手續費退款」記。"));
       const bankField = field("銀行", bank);
       const last4Field = field("帳號末幾碼", last4);
       if (!a) body.append(seg);
-      body.append(field("名稱", name), bankField, last4Field, cardBox, field("備註", note));
+      if (a && a.kind === "stock") seg.hidden = true;
+      // 圖示: 自己選一張圖裁切; 沒設就用銀行簡稱
+      let iconBlob = null;
+      let iconUrl = "";
+      let iconGone = false;
+      const iconRow = h("div", "at-icon-row");
+      const iconBox = h("div", "at-icon-box");
+      const iconPick = h("button", "at-btn ghost", "選擇圖片");
+      iconPick.type = "button";
+      const iconDel = h("button", "at-link", "拿掉圖示");
+      iconDel.type = "button";
+      const paintIcon = () => {
+        const now = { id: a ? a.id : "", kind, name: name.value, bank: bank.value, icon: iconGone || !a ? 0 : a.icon, iconUrl };
+        iconBox.replaceChildren(bankIcon(now));
+        iconDel.hidden = !(now.icon || iconUrl);
+      };
+      iconPick.onclick = async () => {
+        const file = await pickImage();
+        if (!file) return;
+        const blob = await cropIcon(file, kind === "card");
+        if (!blob) return;
+        if (iconUrl) URL.revokeObjectURL(iconUrl);
+        iconBlob = blob;
+        iconUrl = URL.createObjectURL(blob);
+        iconGone = false;
+        paintIcon();
+      };
+      iconDel.onclick = () => {
+        if (iconUrl) URL.revokeObjectURL(iconUrl);
+        iconBlob = null;
+        iconUrl = "";
+        iconGone = true;
+        paintIcon();
+      };
+      name.addEventListener("input", paintIcon);
+      bank.addEventListener("input", paintIcon);
+      const iconSide = h("div", "at-icon-side");
+      iconSide.append(iconPick, iconDel);
+      iconRow.append(iconBox, iconSide);
+      const iconField = h("div", "at-field");
+      iconField.append(h("span", null, "圖示"), iconRow);
+      body.append(iconField, field("名稱", name), bankField, last4Field, cardBox, stockBox, field("備註", note));
       const wTitle = h("div", "at-form-title");
       const wHint = h("div", "at-hint");
       body.append(wTitle, wHint);
@@ -303,11 +631,15 @@ const AssetsApp = (() => {
       body.append(rows, more);
       function paintKind() {
         const c = isCard();
-        name.placeholder = c ? "例如 國泰 CUBE 卡" : "例如 薪轉戶、外幣帳戶";
-        bank.placeholder = c ? "例如 國泰世華(選填)" : "例如 國泰世華";
-        bankField.firstChild.textContent = c ? "發卡銀行" : "銀行";
+        const sk = kind === "stock";
+        name.placeholder = c ? "例如 國泰 CUBE 卡" : sk ? "例如 統一證券" : "例如 薪轉戶、外幣帳戶";
+        bank.placeholder = c ? "例如 國泰世華(選填)" : sk ? "例如 統一證券" : "例如 國泰世華";
+        bankField.firstChild.textContent = c ? "發卡銀行" : sk ? "券商" : "銀行";
         last4Field.firstChild.textContent = c ? "卡號末四碼" : "帳號末幾碼";
         cardBox.hidden = !c;
+        stockBox.hidden = !sk;
+        for (const x of [wTitle, wHint, rows, more]) x.hidden = sk;
+        paintIcon();
         wTitle.textContent = c ? "起始欠款" : "幣別";
         wHint.textContent = c
           ? "給一個起始日, 和那天結束時總共欠多少(含還沒出帳的, 沒有欠就填 0)。起始日當天與之前的消費不會算進去。"
@@ -332,19 +664,31 @@ const AssetsApp = (() => {
       buttons.push({
         text: a ? "儲存" : "新增",
         run: async () => {
-          const wallets = [...rows.children].map((r) => r.read());
+          const wallets = kind === "stock" ? [] : [...rows.children].map((r) => r.read());
           const body = { kind, name: name.value, bank: bank.value, last4: last4.value, note: note.value, wallets };
+          if (kind === "stock") {
+            const d = Number(disc.value || 10);
+            if (!(d > 0 && d <= 10)) throw new Error("手續費折數要在 0~10 之間");
+            body.stock = { settle: settle.value, discount: d / 10, min_fee: Number(minFee.value || 0), min_fee_odd: Number(minOdd.value || 0) };
+          }
           if (isCard()) {
             if (!sday.value || !dday.value) throw new Error("請填結帳日和繳款截止日");
             body.card = { statement_day: Number(sday.value), due_day: Number(dday.value), limit: Number(limit.value || 0) };
           }
           const r = a ? await api("PUT", `/api/assets/accounts/${a.id}`, body) : await api("POST", "/api/assets/accounts", body);
           sel = r.id;
+          try {
+            if (iconBlob) await api("PUT", `/api/assets/accounts/${r.id}/icon`, undefined, new File([iconBlob], "icon.png", { type: "image/png" }));
+            else if (iconGone && a && a.icon) await api("DELETE", `/api/assets/accounts/${r.id}/icon`);
+          } catch (e) {
+            toast(`圖示沒存到: ${e.message}`, false);
+          }
+          if (iconUrl) URL.revokeObjectURL(iconUrl);
           await load();
           toast(a ? "已儲存" : "已新增帳戶");
         },
       });
-      modal(a ? (a.kind === "card" ? "信用卡設定" : "帳戶設定") : "新增帳戶", body, buttons);
+      modal(a ? (a.kind === "card" ? "信用卡設定" : a.kind === "stock" ? "證券帳戶設定" : "帳戶設定") : "新增帳戶", body, buttons);
       if (!a) setTimeout(() => name.focus(), 50);
     }
 
@@ -1043,8 +1387,500 @@ const AssetsApp = (() => {
       if (mobile) fileIn.click();
     }
 
+    // ---- 證券帳戶 ----
+    const estFee = (info, n, p) => Math.max(Math.floor(n * p * 0.001425 * (info.discount || 1)), n < 1000 || n % 1000 ? info.min_fee_odd ?? 1 : info.min_fee ?? 20);
+    const estTax = (code, n, p) => Math.floor(n * p * (String(code).startsWith("00") ? 0.001 : 0.003));
+    const lotsText = (n) => (!n ? "" : n % 1000 === 0 ? `= ${n / 1000} 張` : n > 1000 ? `= ${Math.floor(n / 1000)} 張 ${n % 1000} 股` : "零股");
+    function quoteNote(sv) {
+      if (data.quote_error && sv.missing && sv.missing.length) return "抓不到報價";
+      if (sv.missing && sv.missing.length) return data.quotes_pending ? "報價讀取中…" : `${sv.missing.join("、")} 沒有報價`;
+      if (!sv.quote_time) return "";
+      const [d, t] = sv.quote_time.split(" ");
+      return data.market_open && d === todayStr() ? `盤中 ${t}` : `收盤 ${md(d)}`;
+    }
+
+    function paintStock(a) {
+      const box = $(".at-stockd");
+      box.replaceChildren();
+      const sv = a.stock_view || { value: 0, cost: 0, pnl: 0, pnl_pct: 0, day: 0, realized: 0, dividends: 0, holdings: [], missing: [] };
+      const sum = h("div", "at-cardsum at-ssum");
+      const item = (label, value, sub, cls = "") => {
+        const d = h("div", "at-cs");
+        d.append(h("span", null, label), h("b", cls, value));
+        if (sub) d.append(h("small", null, sub));
+        sum.append(d);
+      };
+      item("市值", money(int(sv.value), "TWD"), `成本 ${money(int(sv.cost), "")}`);
+      item("未實現損益", money(int(sv.pnl), "", { plus: true }), pct(sv.pnl_pct), upDown(sv.pnl));
+      item("今日損益", money(int(sv.day), "", { plus: true }), quoteNote(sv), upDown(sv.day));
+      item("已實現損益", money(int(sv.realized), "", { plus: true }), sv.rebates > 0 ? `含手續費退款 ${money(int(sv.rebates), "")}` : "扣掉手續費、稅", upDown(sv.realized));
+      item("現金股利", money(int(sv.dividends), ""), "全部合計");
+      box.append(sum);
+      if (!a.stock || !a.stock.settle) {
+        const w = h("div", "at-warnbox");
+        const b = h("button", "at-link", "設定交割戶");
+        b.type = "button";
+        b.onclick = () => editAccount(a);
+        w.append(h("span", null, "還沒設定交割戶, 買賣和股利不會記到銀行帳戶。"), b);
+        box.append(w);
+      }
+      const act = h("div", "at-sactions");
+      const imp = h("button", "at-btn", "匯入截圖");
+      imp.type = "button";
+      imp.onclick = () => openStockImport(a);
+      const add = h("button", "at-btn ghost", "新增交易");
+      add.type = "button";
+      add.onclick = () => editTrade(null, stockCode ? { code: stockCode } : {});
+      act.append(imp, add);
+      box.append(act);
+
+      // 持股
+      box.append(h("h3", "at-sec", "持股"));
+      const hl = h("div", "at-hlist");
+      for (const x of sv.holdings) {
+        const r = h("button", "at-h" + (stockCode === x.code ? " on" : ""));
+        r.type = "button";
+        const l = h("div", "at-h-l");
+        const nm = h("div", "at-h-name");
+        nm.append(h("b", null, x.name || x.code), h("span", null, x.code));
+        l.append(nm, h("small", null, `${shares(x.shares)} · 均價 ${money(x.avg, "")}`));
+        const rt = h("div", "at-h-r");
+        rt.append(h("b", null, money(int(x.value), "")), h("small", upDown(x.pnl), `${money(int(x.pnl), "", { plus: true })} (${pct(x.pnl_pct)})`));
+        if (x.price != null) {
+          const ch = x.prev != null ? x.price - x.prev : 0;
+          rt.append(h("small", upDown(ch), `${money(x.price, "")} ${ch > 0 ? "▲" : ch < 0 ? "▼" : ""}${ch ? money(Math.abs(ch), "") : ""}`));
+        }
+        r.append(l, rt);
+        r.onclick = () => {
+          stockCode = stockCode === x.code ? "" : x.code;
+          paintStock(a);
+        };
+        hl.append(r);
+      }
+      if (!sv.holdings.length) hl.append(h("div", "at-none", trades.length ? "目前沒有持股" : "還沒有記錄。可以匯入券商 App 的「庫存」截圖當起點, 或匯入「成交回報、對帳單」截圖。"));
+      box.append(hl);
+
+      // 交易紀錄
+      const head = h("div", "at-sec-row");
+      head.append(h("h3", "at-sec", "交易紀錄"));
+      if (stockCode) {
+        const chip = h("button", "at-chip", `${stockCode} ×`);
+        chip.type = "button";
+        chip.title = "看全部";
+        chip.onclick = () => {
+          stockCode = "";
+          paintStock(a);
+        };
+        head.append(chip);
+      }
+      box.append(head);
+      const list = h("div", "at-slist");
+      const shown = trades.filter((t) => !stockCode || t.code === stockCode);
+      if (sortAsc) shown.reverse();
+      for (const t of shown) {
+        const r = h("button", "at-t");
+        r.type = "button";
+        const mid = h("div", "at-tmid");
+        mid.append(h("span", "at-tdesc", `${SIDE_NAME[t.side] || t.side} ${t.name || t.code}`.trim()));
+        const tags = h("div", "at-ttags");
+        if (t.code) tags.append(h("span", `at-tag side-${t.side}`, t.code));
+        if (t.side === "buy" || t.side === "sell") tags.append(h("span", "at-tnote", `${shares(t.shares)} @ ${money(t.price, "")}`));
+        else if (t.side === "init") tags.append(h("span", "at-tnote", `${shares(t.shares)} · 均價 ${money(t.price, "")}`));
+        else if (t.side === "stock_div") tags.append(h("span", "at-tnote", `+${shares(t.shares)}`));
+        if (t.fee || t.tax) tags.append(h("span", "at-tnote", `手續費 ${money(t.fee, "")}${t.tax ? ` · 稅 ${money(t.tax, "")}` : ""}`));
+        if (t.settle) {
+          if (t.settle.mismatch) tags.append(h("span", "at-tag bad", `交割金額不符: 銀行 ${money(t.settle.amount, "")}`));
+          else if (t.settle.src === "trade") tags.append(h("span", "at-tag wait", `${md(t.settle.date)} ${t.side === "cash_div" || t.side === "rebate" ? "入帳" : "交割"} · 等銀行入帳`));
+          else tags.append(h("span", "at-tag xfer", `${md(t.settle.date)} ${t.side === "cash_div" || t.side === "rebate" ? "入帳" : "交割"}`));
+        }
+        if (t.note) tags.append(h("span", "at-tnote", t.note));
+        mid.append(tags);
+        const right = h("div", "at-tright");
+        if (t.side === "init") right.append(h("b", null, money(t.cost, "")));
+        else if (t.side === "stock_div") right.append(h("b", null, "—"));
+        else right.append(h("b", null, money(t.amount, "", { plus: true })));
+        if (t.realized != null) right.append(h("small", upDown(t.realized), `損益 ${money(t.realized, "", { plus: true })}`));
+        r.append(h("span", "at-tdate", md(t.date)), mid, right);
+        r.onclick = () => editTrade(t);
+        list.append(r);
+      }
+      if (!shown.length) list.append(h("div", "at-none", "還沒有交易"));
+      box.append(list);
+    }
+
+    function editTrade(t, preset = {}) {
+      const a = acc();
+      if (!a) return;
+      const info = a.stock || { discount: 1, min_fee: 20, min_fee_odd: 1 };
+      let side = t ? t.side : preset.side || "buy";
+      const body = h("div", "at-form");
+      const seg = h("div", "at-seg at-kind at-sides");
+      for (const k of ["buy", "sell", "cash_div", "stock_div", "rebate", "init"]) {
+        const b = h("button", k === side ? "on" : "", { buy: "買進", sell: "賣出", cash_div: "股利", stock_div: "配股", rebate: "手續費退款", init: "初始持股" }[k]);
+        b.type = "button";
+        b.onclick = () => {
+          side = k;
+          seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+          paintSideFields();
+        };
+        seg.append(b);
+      }
+      const date = inp("date", t ? t.date : todayStr());
+      const code = inp("text", t ? t.code : preset.code || "", { placeholder: "例如 2330、0050", maxLength: 8 });
+      code.autocapitalize = "characters";
+      let nameVal = t ? t.name : "";
+      const nameEl = h("small", "at-hint", nameVal);
+      const sh = inp("number", t && t.shares ? t.shares : "", { min: "1", step: "1", inputMode: "numeric", placeholder: "股數(1 張 = 1000 股)" });
+      const lots = h("small", "at-hint");
+      const price = inp("number", t && t.price ? t.price : "", { step: "any", min: "0", inputMode: "decimal" });
+      const fee = inp("number", t ? t.fee : "", { step: "any", min: "0", inputMode: "decimal" });
+      const tax = inp("number", t ? t.tax : "", { step: "any", min: "0", inputMode: "decimal" });
+      const amount = inp("number", t && (t.side === "cash_div" || t.side === "rebate") ? t.amount : "", { step: "any", min: "0", inputMode: "decimal", placeholder: "實際入帳金額" });
+      const cost = inp("number", t && t.side === "init" ? t.cost : "", { step: "any", min: "0", inputMode: "decimal", placeholder: "沒填就用 股數 × 均價" });
+      const note = inp("text", t ? t.note : "", { placeholder: "選填", maxLength: 200 });
+      const total = h("div", "at-ttotal");
+      let feeTouched = !!t;
+      let taxTouched = !!t;
+      fee.addEventListener("input", () => (feeTouched = true));
+      tax.addEventListener("input", () => (taxTouched = true));
+      const fDate = field("成交日", date);
+      const fCode = field("股票代號", code);
+      fCode.append(nameEl);
+      const fSh = field("股數", sh);
+      fSh.append(lots);
+      const fPrice = field("成交價", price);
+      const fFees = h("div", "at-inline");
+      const fFee = field("手續費", fee);
+      const fTax = field("交易稅", tax);
+      fFees.append(fFee, fTax);
+      const fAmount = field("股利金額", amount);
+      const rebHint = h("div", "at-hint", "月退: 下單時照原價收手續費, 之後每月把折扣退到交割戶。記在這裡會算進已實現損益; 交割戶已經有這筆入帳(匯入的銀行截圖)會直接連上。備註可以寫是哪個月的。");
+      const fCost = field("總成本", cost);
+      if (!t) body.append(seg);
+      body.append(fDate, fCode, fSh, fPrice, fFees, fAmount, rebHint, fCost, field("備註", note), total);
+      function recalc() {
+        const n = Number(sh.value) || 0;
+        const p = Number(price.value) || 0;
+        const v = Math.round(n * p);
+        lots.textContent = lotsText(n);
+        if (side === "buy" || side === "sell") {
+          if (!feeTouched) fee.value = n && p ? estFee(info, n, p) : "";
+          if (!taxTouched) tax.value = side === "sell" && n && p ? estTax(code.value.trim(), n, p) : "";
+          const f = Number(fee.value) || 0;
+          const x = Number(tax.value) || 0;
+          total.textContent = n && p ? (side === "buy" ? `應付 ${money(v + f, "TWD")}` : `應收 ${money(v - f - x, "TWD")}`) + `(成交金額 ${money(v, "")})` : "";
+        } else if (side === "init") {
+          const c = Number(cost.value) || v;
+          total.textContent = n && c ? `成本 ${money(c, "TWD")} · 均價 ${money(c / n, "")}` : "";
+        } else total.textContent = "";
+      }
+      function paintSideFields() {
+        const trade = side === "buy" || side === "sell";
+        const reb = side === "rebate";
+        fDate.firstChild.textContent = side === "cash_div" ? "發放日" : reb ? "入帳日" : side === "init" ? "開始記錄的日期" : side === "stock_div" ? "配股日" : "成交日";
+        fCode.hidden = reb;
+        rebHint.hidden = !reb;
+        fSh.hidden = side === "cash_div" || reb;
+        fPrice.hidden = !(trade || side === "init");
+        fPrice.firstChild.textContent = side === "init" ? "成本均價" : "成交價";
+        fFees.hidden = !trade;
+        fTax.hidden = side !== "sell";
+        fAmount.hidden = side !== "cash_div" && !reb;
+        fAmount.firstChild.textContent = reb ? "退款金額" : "股利金額";
+        fCost.hidden = side !== "init";
+        recalc();
+      }
+      for (const x of [sh, price, fee, tax, cost]) x.addEventListener("input", recalc);
+      // 代號: 查名稱與現價
+      let lookTimer = 0;
+      let lookSeq = 0;
+      const look = async () => {
+        const c = code.value.trim().toUpperCase();
+        if (c.length < 4) return;
+        const my = ++lookSeq;
+        nameEl.textContent = "查詢中…";
+        try {
+          const j = await api("GET", `/api/assets/stock/${a.id}/lookup?${new URLSearchParams({ code: c })}`);
+          if (my !== lookSeq) return;
+          nameVal = j.quote.name;
+          nameEl.textContent = `${j.quote.name} · ${j.quote.market === "otc" ? "上櫃" : "上市"} · 現價 ${money(j.quote.price, "")}`;
+          if (!price.value && (side === "buy" || side === "sell" || side === "init")) price.value = j.quote.price;
+          recalc();
+        } catch (e) {
+          if (my !== lookSeq) return;
+          nameVal = "";
+          nameEl.textContent = e.message;
+        }
+      };
+      code.addEventListener("input", () => {
+        clearTimeout(lookTimer);
+        nameVal = "";
+        lookTimer = setTimeout(look, 500);
+      });
+      paintSideFields();
+      const buttons = [];
+      if (t) {
+        buttons.push({
+          text: "刪除",
+          cls: "danger",
+          run: async () => {
+            if (!confirm("刪除這筆交易?")) return false;
+            await api("DELETE", `/api/assets/trades/${t.id}`);
+            await load();
+            toast("已刪除");
+          },
+        });
+      }
+      buttons.push({ text: "取消", cls: "ghost" });
+      buttons.push({
+        text: t ? "儲存" : "新增",
+        run: async () => {
+          const b = { date: date.value, code: code.value.trim().toUpperCase(), name: nameVal, side, note: note.value };
+          if (side === "rebate") b.code = "";
+          else if (!b.code) throw new Error("請輸入股票代號");
+          if (side !== "cash_div") b.shares = Number(sh.value) || 0;
+          if (side === "buy" || side === "sell" || side === "init") b.price = Number(price.value) || 0;
+          if (side === "buy" || side === "sell") {
+            b.fee = Number(fee.value) || 0;
+            b.tax = side === "sell" ? Number(tax.value) || 0 : 0;
+          }
+          if (side === "cash_div" || side === "rebate") b.amount = Number(amount.value) || 0;
+          if (side === "init" && cost.value) b.cost = Number(cost.value);
+          if (t) await api("PUT", `/api/assets/trades/${t.id}`, b);
+          else await api("POST", `/api/assets/stock/${a.id}/trades`, { trades: [b] });
+          await load();
+          toast(t ? "已儲存" : "已新增");
+        },
+      });
+      modal(t ? [SIDE_NAME[t.side], t.name || t.code].filter(Boolean).join(" · ") : "新增交易", body, buttons);
+      if (!t && !code.value) code.focus();
+      if (code.value && !nameVal) look();
+    }
+
+    // 券商截圖: 成交、股利、庫存
+    function openStockImport(a) {
+      const f = h("input");
+      f.type = "file";
+      f.accept = "image/*";
+      f.multiple = true;
+      f.onchange = () => f.files.length && runStockImport(a, [...f.files]);
+      f.click();
+    }
+    async function runStockImport(a, files) {
+      const body = h("div", "at-form at-simp");
+      const status = h("div", "at-hint", "AI 讀取中…");
+      body.append(status);
+      let ready = false;
+      const items = [];
+      const holds = [];
+      const hashes = [];
+      const m = modal("匯入券商截圖", body, [
+        { text: "取消", cls: "ghost" },
+        {
+          text: "匯入",
+          run: async () => {
+            if (!ready) return false;
+            const list = items.filter((x) => x.chk.checked).map((x) => x.t);
+            if (initChk && initChk.checked) for (const x of holds) list.push({ date: initDate.value, code: x.code, name: x.name, side: "init", shares: x.shares, price: x.avg, cost: x.cost || undefined });
+            if (!list.length) throw new Error("沒有勾選要匯入的");
+            const r = await api("POST", `/api/assets/stock/${a.id}/trades`, { trades: list, hashes, src: "scan" });
+            await load();
+            toast(`已匯入 ${r.length} 筆`);
+          },
+        },
+      ]);
+      const go = m.bg.querySelector(".at-dialog-foot .at-btn:last-child");
+      go.disabled = true;
+      let initChk = null;
+      let initDate = null;
+      const notes = [];
+      for (let i = 0; i < files.length; i++) {
+        status.textContent = `AI 讀取中… ${i + 1}/${files.length}`;
+        try {
+          const r = await api("PUT", `/api/assets/stock/${a.id}/scan`, undefined, files[i]);
+          if (r.already) notes.push(`第 ${i + 1} 張匯入過了`);
+          if (r.note) notes.push(`第 ${i + 1} 張: ${r.note}`);
+          hashes.push(r.hash);
+          for (const t of r.trades) {
+            // 多張截圖重疊: 一樣的只留一筆
+            const k = JSON.stringify([t.date, t.code, t.side, t.shares, t.price, t.amount]);
+            if (items.some((x) => x.k === k)) continue;
+            items.push({ k, t: { date: t.date, code: t.code, name: t.name, side: t.side, shares: t.shares, price: t.price, fee: t.fee, tax: t.tax, amount: t.amount, cost: t.cost, note: t.note }, dup: t.dup, est: t.estimated });
+          }
+          for (const x of r.holdings) if (!holds.some((y) => y.code === x.code)) holds.push(x);
+        } catch (e) {
+          notes.push(`第 ${i + 1} 張: ${e.message}`);
+        }
+        if (!m.bg.isConnected) return;
+      }
+      status.textContent = notes.join("\n");
+      status.hidden = !notes.length;
+      items.sort((x, y) => (x.t.date < y.t.date ? -1 : x.t.date > y.t.date ? 1 : 0));
+      if (items.length) {
+        body.append(h("div", "at-form-title", `交易 ${items.length} 筆`));
+        const box = h("div", "at-simp-list");
+        for (const x of items) {
+          const t = x.t;
+          const row = h("label", "at-simp-row" + (x.dup ? " dup" : ""));
+          x.chk = h("input");
+          x.chk.type = "checkbox";
+          x.chk.checked = !x.dup;
+          const mid = h("div", "at-tmid");
+          mid.append(h("span", "at-tdesc", `${md(t.date)} ${SIDE_NAME[t.side]} ${t.name || t.code}`.trim()));
+          const tags = h("div", "at-ttags");
+          if (t.code) tags.append(h("span", "at-tag", t.code));
+          if (t.note) tags.append(h("span", "at-tnote", t.note));
+          if (t.side === "buy" || t.side === "sell") tags.append(h("span", "at-tnote", `${shares(t.shares)} @ ${money(t.price, "")} · 手續費 ${money(t.fee, "")}${t.tax ? ` · 稅 ${money(t.tax, "")}` : ""}`));
+          if (t.side === "stock_div") tags.append(h("span", "at-tnote", `+${shares(t.shares)}`));
+          if (x.est) tags.append(h("span", "at-tag wait", "手續費、稅是估的"));
+          if (x.dup) tags.append(h("span", "at-tag", "已經有了"));
+          mid.append(tags);
+          const amt = t.amount != null ? (t.side === "buy" ? -t.amount : t.amount) : t.side === "buy" ? -(Math.round(t.shares * t.price) + t.fee) : t.side === "sell" ? Math.round(t.shares * t.price) - t.fee - t.tax : null;
+          row.append(x.chk, mid, h("b", amt == null ? null : amt < 0 ? "neg" : "pos", amt == null ? "" : money(amt, "", { plus: true })));
+          box.append(row);
+        }
+        body.append(box);
+      }
+      if (holds.length) {
+        body.append(h("div", "at-form-title", "庫存"));
+        const box = h("div", "at-simp-list");
+        for (const x of holds) {
+          const ok = Math.abs(x.have - x.shares) < 1e-9;
+          const row = h("div", "at-simp-row");
+          const mid = h("div", "at-tmid");
+          mid.append(h("span", "at-tdesc", `${x.name || x.code} ${x.code}`));
+          mid.append(h("small", "at-tnote", `截圖 ${shares(x.shares)} · 均價 ${money(x.avg, "")}${trades.length ? ` · 記錄 ${shares(x.have)}` : ""}`));
+          row.append(mid);
+          if (trades.length) row.append(h("b", ok ? "at-ok" : "neg", ok ? "✓ 相符" : "不符"));
+          box.append(row);
+        }
+        body.append(box);
+        if (!trades.length) {
+          const r = h("label", "at-check");
+          initChk = h("input");
+          initChk.type = "checkbox";
+          initChk.checked = !items.length;
+          initDate = inp("date", todayStr());
+          r.append(initChk, h("span", null, "用這些庫存當起點(初始持股), 日期:"), initDate);
+          body.append(r, h("div", "at-hint", "之前的買賣不用補; 之後的成交再匯入成交回報或對帳單。"));
+        } else if (holds.some((x) => Math.abs(x.have - x.shares) > 1e-9)) {
+          body.append(h("div", "at-hint", "記錄和庫存不符: 可能有成交還沒匯入, 或是配股、減資沒記到。"));
+        }
+      }
+      if (!items.length && !holds.length && !notes.length) {
+        status.hidden = false;
+        status.textContent = "沒有讀到東西";
+      }
+      ready = true;
+      go.disabled = false;
+    }
+
     // ---- 畫面 ----
+    // ---- 帳戶清單拖拉排序(同一組內): 手機長按後拖, 滑鼠直接拖 ----
+    let drag = null;
+    let dragDone = false;
+    function dragStart(e, b) {
+      if (e.button !== 0 || drag) return;
+      const touch = e.pointerType !== "mouse";
+      const d = { b, id: e.pointerId, x: e.clientX, y: e.clientY, active: false, timer: 0, touch };
+      drag = d;
+      dragDone = false;
+      if (touch) d.timer = setTimeout(() => drag === d && activate(d), 380);
+      window.addEventListener("pointermove", dragMove);
+      window.addEventListener("pointerup", dragEnd);
+      window.addEventListener("pointercancel", dragEnd);
+    }
+    function scroller() {
+      return mobile ? root : $(".at-side");
+    }
+    function activate(d) {
+      d.active = true;
+      d.sc = scroller();
+      d.scroll0 = d.sc.scrollTop;
+      d.top0 = d.b.offsetTop;
+      d.y0 = d.y;
+      d.b.classList.add("at-dragging");
+      root.classList.add("at-sorting");
+      try {
+        d.b.setPointerCapture(d.id);
+      } catch {}
+      if (navigator.vibrate) navigator.vibrate(12);
+      const tick = () => {
+        if (drag !== d) return;
+        const r = d.sc.getBoundingClientRect();
+        const edge = 48;
+        const v = d.y < r.top + edge ? -Math.ceil((r.top + edge - d.y) / 6) : d.y > r.bottom - edge ? Math.ceil((d.y - r.bottom + edge) / 6) : 0;
+        if (v) {
+          d.sc.scrollTop += v;
+          place(d);
+        }
+        d.raf = requestAnimationFrame(tick);
+      };
+      d.raf = requestAnimationFrame(tick);
+    }
+    // 跟著手指移動; 越過鄰居的中線就跟它交換
+    function place(d) {
+      const b = d.b;
+      const top = d.top0 + d.y - d.y0 + (d.sc.scrollTop - d.scroll0);
+      const mid = top + b.offsetHeight / 2;
+      const sameGroup = (x) => x && x.classList.contains("at-acc") && x.dataset.group === b.dataset.group;
+      for (;;) {
+        const prev = b.previousElementSibling;
+        const next = b.nextElementSibling;
+        if (sameGroup(prev) && mid < prev.offsetTop + prev.offsetHeight / 2) b.parentNode.insertBefore(b, prev);
+        else if (sameGroup(next) && mid > next.offsetTop + next.offsetHeight / 2) b.parentNode.insertBefore(next, b);
+        else break;
+      }
+      b.style.transform = `translateY(${top - b.offsetTop}px)`;
+    }
+    function dragMove(e) {
+      const d = drag;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.active) {
+        const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+        if (d.touch) {
+          // 長按前就移動 = 捲動, 不排序
+          if (moved > 8) dragEnd(e);
+          return;
+        }
+        if (Math.abs(e.clientY - d.y) < 6) return;
+        activate(d);
+      }
+      d.y = e.clientY;
+      place(d);
+    }
+    async function dragEnd(e) {
+      const d = drag;
+      if (!d || (e && e.pointerId !== d.id)) return;
+      drag = null;
+      clearTimeout(d.timer);
+      cancelAnimationFrame(d.raf);
+      window.removeEventListener("pointermove", dragMove);
+      window.removeEventListener("pointerup", dragEnd);
+      window.removeEventListener("pointercancel", dragEnd);
+      if (!d.active) return;
+      dragDone = true;
+      setTimeout(() => (dragDone = false), 0);
+      d.b.classList.remove("at-dragging");
+      d.b.style.transform = "";
+      root.classList.remove("at-sorting");
+      const ids = [...$(".at-accs").querySelectorAll(".at-acc")].map((x) => x.dataset.id);
+      const before = data.accounts.map((a) => a.id).join();
+      if (ids.join() === before) return;
+      data.accounts.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      try {
+        await api("PUT", "/api/assets/accounts/order", ids);
+      } catch (err) {
+        toast(err.message, false);
+        load().catch(() => {});
+      }
+    }
+    // 長按時不要跳出選單或選字; 拖的時候不要捲動頁面
+    $(".at-accs").addEventListener("contextmenu", (e) => drag && e.preventDefault());
+    $(".at-accs").addEventListener("touchmove", (e) => drag && drag.active && e.cancelable && e.preventDefault(), { passive: false });
+
     function paintSide() {
+      if (drag && drag.active) return;
       $(".at-total-num").textContent = data ? money(data.total_twd, "TWD") : "—";
       const fx = data ? data.fx : null;
       $(".at-fx").textContent = fx && fx.date ? `匯率 ${fx.date}${data.missing_rate ? " · 有幣別沒有匯率" : ""}` : data && data.accounts.some((a) => a.views.some((v) => v.cur !== "TWD")) ? "匯率更新中…" : "";
@@ -1054,11 +1890,12 @@ const AssetsApp = (() => {
       const box = $(".at-accs");
       box.replaceChildren();
       const list = data ? data.accounts : [];
-      const hasCards = list.some((a) => a.kind === "card");
-      for (const [kind, title] of [["bank", "銀行帳戶"], ["card", "信用卡"]]) {
-        const group = list.filter((a) => (a.kind === "card") === (kind === "card"));
+      const groupOf = (a) => (a.kind === "card" || a.kind === "stock" ? a.kind : "bank");
+      const groups = new Set(list.map(groupOf));
+      for (const [kind, title] of [["bank", "銀行帳戶"], ["card", "信用卡"], ["stock", "證券"]]) {
+        const group = list.filter((a) => groupOf(a) === kind);
         if (!group.length) continue;
-        if (hasCards) box.append(h("div", "at-group", title));
+        if (groups.size > 1) box.append(h("div", "at-group", title));
         for (const a of group) {
           const b = h("button", "at-acc" + (a.id === sel && view === "account" ? " on" : ""));
           b.type = "button";
@@ -1067,17 +1904,31 @@ const AssetsApp = (() => {
           if (a.views.some((v) => v.issue)) top.append(h("span", "at-badge", "對帳不符"));
           const cv = a.card_view;
           if (cv && cv.remaining > 0 && cv.days_left <= 7) top.append(h("span", "at-badge", cv.days_left < 0 ? "逾期" : "快到期"));
-          b.append(top);
+          // 左邊: 名稱與銀行; 右邊: 餘額(電腦上排成一欄, 手機上左右兩邊)
+          const left = h("div", "at-acc-l");
+          const right = h("div", "at-acc-r");
+          left.append(top);
           const sub = [a.bank, a.last4 ? `末 ${a.last4}` : ""].filter(Boolean).join(" · ");
-          if (sub) b.append(h("small", null, sub));
-          if (cv) {
-            b.append(h("div", "at-acc-bal", owedText(cv.owed, cv.cur)));
-            b.append(h("small", null, cv.remaining > 0 ? `${md(cv.due_date)} 前繳 ${money(cv.remaining, "")}` : cv.statement_owed > 0 ? "上期已繳清" : "沒有待繳"));
+          if (sub) left.append(h("small", null, sub));
+          const sv = a.stock_view;
+          if (sv) {
+            right.append(h("div", "at-acc-bal", money(int(sv.value), "TWD")));
+            if (sv.cost > 0) right.append(h("small", upDown(sv.pnl), `${money(int(sv.pnl), "", { plus: true })} (${pct(sv.pnl_pct)})`));
+          } else if (cv) {
+            right.append(h("div", "at-acc-bal", owedText(cv.owed, cv.cur)));
+            right.append(h("small", null, cv.remaining > 0 ? `${md(cv.due_date)} 前繳 ${money(cv.remaining, "")}` : cv.statement_owed > 0 ? "上期已繳清" : "沒有待繳"));
           } else {
-            for (const v of a.views) b.append(h("div", "at-acc-bal", money(v.balance, v.cur)));
-            if (a.views.length > 1 || (a.views[0] && a.views[0].cur !== "TWD")) b.append(h("small", "at-acc-twd", `≈ ${money(a.twd, "TWD")}`));
+            for (const v of a.views) right.append(h("div", "at-acc-bal", money(v.balance, v.cur)));
+            if (a.views.length > 1 || (a.views[0] && a.views[0].cur !== "TWD")) right.append(h("small", "at-acc-twd", `≈ ${money(a.twd, "TWD")}`));
           }
-          b.onclick = () => select(a.id);
+          b.append(bankIcon(a), left, right);
+          b.dataset.id = a.id;
+          b.dataset.group = kind;
+          b.onclick = () => {
+            if (dragDone) return;
+            select(a.id);
+          };
+          b.addEventListener("pointerdown", (e) => dragStart(e, b));
           box.append(b);
         }
       }
@@ -1095,6 +1946,15 @@ const AssetsApp = (() => {
       if (!a) return;
       $(".at-detail .at-head h2").textContent = a.name;
       $(".at-detail .at-sub").textContent = [a.bank, a.last4 ? `末 ${a.last4}` : ""].filter(Boolean).join(" · ");
+      // 證券帳戶: 自己的畫面(持股、交易)
+      const isStock = a.kind === "stock";
+      $(".at-stockd").hidden = !isStock;
+      for (const x of [".at-wallets", ".at-actions", ".at-filter", ".at-list"]) $(x).hidden = isStock;
+      if (isStock) {
+        $(".at-cardsum").hidden = true;
+        paintStock(a);
+        return;
+      }
       const ws = $(".at-wallets");
       ws.replaceChildren();
       const card = a.kind === "card";
@@ -1218,11 +2078,13 @@ const AssetsApp = (() => {
         const mid = h("div", "at-tmid");
         mid.append(h("span", "at-tdesc", t.desc || "(沒有摘要)"));
         const tags = h("div", "at-ttags");
-        if (t.peer) tags.append(h("span", "at-tag xfer", t.xfer === "in" ? `← ${t.peer.account === t.account ? t.peer.cur : t.peer.name}` : `→ ${t.peer.account === t.account ? t.peer.cur : t.peer.name}`));
+        if (t.peer && t.xfer === "stock") tags.append(h("span", "at-tag xfer", `${t.amount > 0 ? "←" : "→"} ${t.peer.name}`));
+        else if (t.peer) tags.append(h("span", "at-tag xfer", t.xfer === "in" ? `← ${t.peer.account === t.account ? t.peer.cur : t.peer.name}` : `→ ${t.peer.account === t.account ? t.peer.cur : t.peer.name}`));
         if (t.category) tags.append(h("span", `at-cat k-${catKind(t.category)}`, t.category));
         else tags.append(h("span", "at-cat none", "未分類"));
         if (t.running == null) tags.append(h("span", "at-tag", "起始日前"));
         if (t.src === "auto") tags.append(h("span", "at-tag wait", "等對方入帳"));
+        if (t.src === "trade") tags.append(h("span", "at-tag wait", "等銀行入帳"));
         if (t.bad) tags.append(h("span", "at-tag bad", `截圖餘額 ${money(t.balance, "")}`));
         if (t.note) tags.append(h("span", "at-tnote", t.note));
         mid.append(tags);
@@ -1230,7 +2092,8 @@ const AssetsApp = (() => {
         right.append(h("b", t.amount < 0 ? "neg" : "pos", money(t.amount, multi ? t.cur : "", { plus: true })));
         if (t.running != null) right.append(h("small", null, a.kind === "card" ? owedText(-t.running, "") : money(t.running, "")));
         r.append(h("span", "at-tdate", md(t.date)), mid, right);
-        r.onclick = () => (t.link ? openTransfer(t.link) : editTxn(t));
+        // 股票交割: 到證券帳戶看那天的交易
+        r.onclick = () => (t.xfer === "stock" && t.peer ? select(t.peer.account) : t.link ? openTransfer(t.link) : editTxn(t));
         box.append(r);
       }
       if (!shown) box.append(h("div", "at-none", txns.length || cps.length ? "沒有符合的交易" : "還沒有交易。按「匯入截圖」把網銀的交易明細截圖傳上來。"));
@@ -1298,6 +2161,7 @@ const AssetsApp = (() => {
       if (mobile) root.scrollTop = 0;
     }
 
+    let repTimer = 0;
     async function loadReport() {
       const q = new URLSearchParams({ months: $(".at-rrange").value, account: $(".at-racc").value });
       rep = await api("GET", `/api/assets/report?${q}`);
@@ -1310,6 +2174,13 @@ const AssetsApp = (() => {
       paintCats();
       const notes = [];
       if (rep.missing.length) notes.push(`${rep.missing.join("、")} 沒有匯率, 沒算進去。`);
+      if (rep.accounts.some((x) => data && data.accounts.some((a) => a.id === x.id && a.kind === "stock"))) {
+        notes.push(rep.stock_pending ? "正在抓歷史股價, 股票暫時用成本算, 等一下會自動更新。" : "股票用每天的收盤價算市值。");
+      }
+      if (rep.stock_pending) {
+        clearTimeout(repTimer);
+        repTimer = setTimeout(() => !closed && view === "report" && loadReport().catch(() => {}), 5000);
+      }
       notes.push("外幣用交易當天的匯率換成台幣(開始記錄匯率之前的日子用最早的匯率)。轉帳、換匯不算收支。");
       $(".at-note").textContent = notes.join(" ");
     }
@@ -1552,6 +2423,14 @@ const AssetsApp = (() => {
         cps = [];
         return;
       }
+      const a = acc();
+      if (a && a.kind === "stock") {
+        trades = await api("GET", `/api/assets/stock/${sel}/trades`);
+        txns = [];
+        cps = [];
+        return;
+      }
+      trades = [];
       const j = await api("GET", `/api/assets/accounts/${sel}/txns`);
       txns = j.txns || [];
       cps = j.checkpoints || [];
@@ -1569,6 +2448,11 @@ const AssetsApp = (() => {
       if (view === "report") loadReport().catch(() => {});
       // 匯率還在抓: 等一下再更新一次
       if (!data.fx.date && data.accounts.some((a) => a.views.some((v) => v.cur !== "TWD"))) setTimeout(() => !closed && load().catch(() => {}), 4000);
+      // 股票報價: 還在抓就等一下再讀; 盤中每分鐘更新
+      clearTimeout(refreshTimer);
+      if (data.accounts.some((a) => a.kind === "stock") && (data.quotes_pending || data.market_open)) {
+        refreshTimer = setTimeout(() => !closed && !document.hidden && load().catch(() => {}), data.quotes_pending ? 3000 : 60000);
+      }
     }
 
     async function select(id) {
@@ -1586,6 +2470,7 @@ const AssetsApp = (() => {
 
     $(".at-add-acc").onclick = () => editAccount(null, "bank");
     $(".at-add-card").onclick = () => editAccount(null, "card");
+    $(".at-add-stock").onclick = () => editAccount(null, "stock");
     $(".at-pay").onclick = () => {
       const a = acc();
       if (!a) return;

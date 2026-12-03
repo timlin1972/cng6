@@ -333,8 +333,8 @@ impl Plugin for Web {
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}
 }
 
-/// 手機底部分頁的預設值(總覽、音樂、天氣、書、郵件)
-const DEFAULT_MOBILE_TABS: &str = "overview,music,weather,books,mail";
+/// 手機底部分頁的預設值(總覽、音樂、天氣、資產、郵件)
+const DEFAULT_MOBILE_TABS: &str = "overview,music,weather,assets,mail";
 
 fn check_mobile_tabs(value: &str) -> Result<(), String> {
     let items: Vec<&str> = value

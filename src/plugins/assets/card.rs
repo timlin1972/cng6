@@ -154,6 +154,8 @@ mod tests {
             note: String::new(),
             wallets: vec![Wallet { cur: "TWD".into(), start_date: "2026-10-31".into(), start_balance: -1000.0 }],
             created: 0,
+            icon: 0,
+            stock: None,
             card: Some(CardInfo { statement_day: 25, due_day: 10, limit: 50000.0 }),
         };
         let mut st = Store { accounts: vec![acc.clone()], categories: default_categories(), ..Default::default() };
