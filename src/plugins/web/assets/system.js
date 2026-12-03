@@ -657,6 +657,8 @@ const SystemApp = (() => {
         ["核心", `${info.kernel} · ${info.arch}`],
         ["處理器", `${info.cpu} × ${info.cores}`],
         ["開機", last ? fmtUptime(last.uptime) : "–"],
+        // cng6 這個程式跑了多久(重新啟動、更新後歸零)
+        ["程式", last && last.run ? fmtUptime(last.run) : "–"],
         ["程序", last ? String(last.procs) : "–"],
       ];
       for (const [k, v] of items) {

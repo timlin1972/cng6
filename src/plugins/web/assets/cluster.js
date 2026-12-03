@@ -74,19 +74,17 @@ const ClusterApp = (() => {
     );
     c.append(meters);
     if (!full) {
-      // 重點: 溫度 · 開機 · 負載, 其他點進去看
+      // 重點: 溫度 · 開機 · 程式, 其他點進去看
       const bits = [];
       if (i.temp != null) bits.push(`${i.temp.toFixed(0)}°C`);
       bits.push(`開機 ${dur(i.uptime)}`);
       // cng6 這個程式跑了多久(重新啟動、更新後會歸零)
       if (i.started) bits.push(`程式 ${dur(now - i.started)}`);
-      bits.push(`負載 ${i.load[0].toFixed(2)}`);
       c.append(h("div", `cl-summary ${live ? "" : "dim"}`, bits.join(" · ")));
       return c;
     }
     const dl = h("dl", "cl-facts");
     const add = (k, val) => val && dl.append(h("dt", null, k), h("dd", null, val));
-    add("負載", i.load.map((x) => x.toFixed(2)).join("  "));
     if (i.temp != null) add("溫度", `${i.temp.toFixed(1)}°C`);
     add("開機", dur(i.uptime));
     add("cng6", `${i.version} · 執行 ${dur(now - i.started)}`);

@@ -80,6 +80,8 @@ struct Sample {
     disk_write: f64,
     disks: Vec<DiskSpace>,
     uptime: u64,
+    /// cng6 這個程式跑了多久(秒)
+    run: u64,
     procs: usize,
 }
 
@@ -124,6 +126,16 @@ impl Collector {
             cores: self.sys.cpus().len(),
             interval_ms: INTERVAL.as_millis() as u64,
         }
+    }
+
+    /// 本程式從啟動到現在幾秒(用 process 的啟動時間, 拿不到就算 0)
+    fn run_secs(&self) -> u64 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        sysinfo::get_current_pid()
+            .ok()
+            .and_then(|pid| self.sys.process(pid))
+            .map(|p| now.saturating_sub(p.start_time()))
+            .unwrap_or(0)
     }
 
     fn sample(&mut self) -> Sample {
@@ -200,6 +212,7 @@ impl Collector {
             disk_write: write as f64 / secs,
             disks,
             uptime: System::uptime(),
+            run: self.run_secs(),
             // Linux 上 thread 也會被列出來, 只算真正的 process
             procs: self
                 .sys
