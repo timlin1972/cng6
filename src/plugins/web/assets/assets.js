@@ -149,7 +149,7 @@ const AssetsApp = (() => {
         <div class="at-empty">還沒有帳戶。按「+ 銀行帳戶」、「+ 信用卡」或「+ 證券」開始, 給一個某天的餘額(或欠款)當起點, 之後把網銀、信用卡 App 的截圖匯入就好。</div>
         <div class="at-report" hidden>
           <header class="at-head">
-            <button class="at-back at-rback at-link" type="button">‹ 帳戶</button>
+            <button class="at-back at-rback at-link" type="button" data-edge-back>‹ 帳戶</button>
             <div class="at-head-text"><h2>收支統計</h2></div>
           </header>
           <div class="at-filter">
@@ -186,7 +186,7 @@ const AssetsApp = (() => {
         </div>
         <div class="at-detail" hidden>
           <header class="at-head">
-            <button class="at-back at-link" type="button">‹ 帳戶</button>
+            <button class="at-back at-link" type="button" data-edge-back>‹ 帳戶</button>
             <div class="at-head-text"><h2></h2><span class="at-sub"></span></div>
             <button class="at-link at-edit-acc" type="button">設定</button>
           </header>
@@ -1935,6 +1935,8 @@ const AssetsApp = (() => {
     }
 
     function paintDetail() {
+      // 換畫面(回帳戶清單、打開帳戶): 統計圖的提示框收起來
+      root.querySelectorAll(".at-tip").forEach((t) => (t.hidden = true));
       const a = view === "account" ? acc() : null;
       const reporting = view === "report";
       $(".at-empty").hidden = !!a || reporting || (mobile && data && data.accounts.length > 0);
@@ -2147,6 +2149,8 @@ const AssetsApp = (() => {
       tip.style.top = `${Math.max(8, y - box.top - th - 10)}px`;
     }
     const hideTip = () => (tip.hidden = true);
+    // 手機點了月份後不會有 pointerleave: 點到圖表以外的地方就收起來
+    root.addEventListener("pointerdown", (e) => !e.target.closest(".at-chart") && hideTip());
 
     function openReport() {
       view = "report";
