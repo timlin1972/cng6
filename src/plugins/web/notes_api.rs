@@ -8,8 +8,9 @@
 //! - POST /api/notes/delete      {path}(移到 .trash/)
 //! - POST /api/notes/pin         {path, pinned}
 //! - GET  /api/notes/backlinks?path=  {items}: 連到這個筆記的其他筆記
-//! - PUT  /api/notes/image?ext=  圖片內容 → {path}(存到 附件/)
+//! - PUT  /api/notes/image?ext=&note=  圖片內容 → {path}(存到 附件/; 共用筆記存到 共用/附件/)
 //! - GET  /notes/image?path=     筆記裡的圖片
+//! - GET  /api/notes/shared?path=&hash=  共用資料夾裡的檔案(cluster 同步時其他機器來拿; hash 要一樣)
 
 use axum::Json;
 use axum::body::Bytes;
@@ -117,10 +118,27 @@ pub async fn backlinks(State(s): State<Shared>, Query(q): Query<PathQ>) -> Respo
 #[derive(Deserialize)]
 pub struct ImageQ {
     ext: String,
+    #[serde(default)]
+    note: String,
 }
 
 pub async fn save_image(State(s): State<Shared>, Query(q): Query<ImageQ>, body: Bytes) -> Response {
-    run(move || s.save_image(&q.ext, &body).map(|p| json!({ "path": p }))).await
+    run(move || s.save_image(&q.note, &q.ext, &body).map(|p| json!({ "path": p }))).await
+}
+
+#[derive(Deserialize)]
+pub struct SharedQ {
+    path: String,
+    #[serde(default)]
+    hash: String,
+}
+
+pub async fn shared_file(State(s): State<Shared>, Query(q): Query<SharedQ>) -> Response {
+    let dir = s.shared_dir();
+    match tokio::task::spawn_blocking(move || dir.read_if(&q.path, &q.hash)).await {
+        Ok(Some(data)) => ([(header::CONTENT_TYPE, "application/octet-stream")], data).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 pub async fn image(State(s): State<Shared>, Query(q): Query<PathQ>, req: Request) -> Response {

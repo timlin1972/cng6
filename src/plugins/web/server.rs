@@ -338,6 +338,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
             put(notes_api::save_image).layer(DefaultBodyLimit::max(crate::plugins::notes::MAX_IMAGE + 1024)),
         )
         .route("/notes/image", get(notes_api::image))
+        .route("/api/notes/shared", get(notes_api::shared_file))
         .with_state(state.services.notes.clone());
     let photos = Router::new()
         .route("/api/photos", get(photos_api::list))

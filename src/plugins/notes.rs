@@ -7,6 +7,8 @@
 //! - 圖片: 貼上或插入的圖片存到 `附件/`, 筆記裡寫成 `![](附件/…)`(相對於筆記的位置)
 //! - 連結: `[[筆記名稱]]` 或 `[[筆記名稱|顯示文字]]`; 改名時一起更新其他筆記裡的連結
 //! - 釘選: 釘選的筆記排在最前面, 記在資料夾裡的 `.pinned.json`
+//! - 共用: 「共用/」底下的筆記其實放在共用資料夾(`library/shared/`), 會在 cluster 的機器之間同步
+//!   (見 [`crate::plugins::shared_dir`]); 共用筆記貼上的圖片存到 `共用/附件/`
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -17,6 +19,7 @@ use ratatui::layout::Rect;
 use serde::Serialize;
 
 use crate::plugin::{Ctx, Plugin, complete_from_help};
+use crate::plugins::shared_dir::{self, SharedDir};
 use crate::webui::{Card, WebMeta};
 
 const DEFAULT_DIR: &str = crate::library_path!("notebook");
@@ -28,6 +31,8 @@ pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 /// 一張圖片最大多少(位元組)
 pub const MAX_IMAGE: usize = 20 * 1024 * 1024;
 const EXTS: &[&str] = &["md", "markdown", "txt"];
+/// 共用資料夾在筆記裡的名稱
+pub const SHARED: &str = "共用";
 /// 一個筆記最大多少(位元組)
 pub const MAX_SIZE: usize = 2 * 1024 * 1024;
 /// 最多列出幾個檔案、往下找幾層資料夾
@@ -59,7 +64,10 @@ pub struct Hit {
 }
 
 #[derive(Clone)]
-pub struct Shared(Arc<RwLock<PathBuf>>);
+pub struct Shared {
+    dir: Arc<RwLock<PathBuf>>,
+    shared: SharedDir,
+}
 
 impl Default for Shared {
     fn default() -> Self {
@@ -78,6 +86,11 @@ fn mtime_ms(p: &Path) -> i64 {
 fn is_note(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(s, e)| !s.is_empty() && EXTS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// 「共用/…」: 共用資料夾裡的路徑
+fn shared_rest(path: &str) -> Option<&str> {
+    path.strip_prefix(SHARED).and_then(|r| r.strip_prefix('/')).filter(|r| !r.is_empty())
 }
 
 fn title_of(path: &str) -> String {
@@ -225,15 +238,37 @@ fn snippet(text: &str, words: &[String]) -> String {
 
 impl Shared {
     pub fn new() -> Self {
-        Self(Arc::new(RwLock::new(DEFAULT_DIR.into())))
+        Self {
+            dir: Arc::new(RwLock::new(DEFAULT_DIR.into())),
+            shared: SharedDir::new(),
+        }
     }
 
     pub fn dir(&self) -> PathBuf {
-        self.0.read().unwrap().clone()
+        self.dir.read().unwrap().clone()
+    }
+
+    /// 共用資料夾(cluster 同步用)
+    pub fn shared_dir(&self) -> SharedDir {
+        self.shared.clone()
+    }
+
+    /// 筆記裡的路徑 → 實際位置(「共用/…」在共用資料夾)
+    fn abs(&self, rel: &str) -> PathBuf {
+        match shared_rest(rel) {
+            Some(rest) => self.shared.dir().join(rest),
+            None => self.dir().join(rel),
+        }
+    }
+
+    /// 檢查路徑並換成實際位置
+    fn file(&self, path: &str) -> Result<PathBuf, String> {
+        check(path)?;
+        Ok(self.abs(path))
     }
 
     fn info(&self, rel: &str, text: Option<&str>) -> Option<NoteInfo> {
-        let p = self.dir().join(rel);
+        let p = self.abs(rel);
         let meta = std::fs::metadata(&p).ok()?;
         let preview = match text {
             Some(t) => preview_of(t),
@@ -258,13 +293,14 @@ impl Shared {
     /// 所有筆記的相對路徑
     fn paths(&self) -> Vec<String> {
         fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+            // 根目錄真的有「共用」資料夾時不列(這個名稱是共用資料夾)
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
                 if out.len() >= MAX_FILES {
                     return;
                 }
                 let Ok(name) = e.file_name().into_string() else { continue };
-                if name.starts_with('.') {
+                if name.starts_with('.') || (prefix.is_empty() && name == SHARED) {
                     continue;
                 }
                 let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
@@ -278,6 +314,7 @@ impl Shared {
         }
         let mut out = Vec::new();
         walk(&self.dir(), "", 0, &mut out);
+        walk(&self.shared.dir(), SHARED, 1, &mut out);
         out
     }
 
@@ -316,8 +353,8 @@ impl Shared {
 
     /// 釘選或取消釘選
     pub fn set_pin(&self, path: &str, on: bool) -> Result<(), String> {
-        let rel = check(path)?;
-        if !self.dir().join(rel).is_file() {
+        check(path)?;
+        if !self.abs(path).is_file() {
             return Err(format!("找不到 {path}"));
         }
         let mut pins = self.pins();
@@ -337,7 +374,7 @@ impl Shared {
             .into_iter()
             .filter(|n| n.path != path && (n.size as usize) <= MAX_SIZE)
             .filter(|n| {
-                std::fs::read_to_string(self.dir().join(&n.path))
+                std::fs::read_to_string(self.abs(&n.path))
                     .is_ok_and(|t| wiki_links(&t).iter().any(|l| targets.iter().any(|x| x.eq_ignore_ascii_case(l))))
             })
             .collect()
@@ -351,7 +388,7 @@ impl Shared {
         let new_path = to.rsplit_once('.').map_or(to, |(s, _)| s).to_string();
         let mut n = 0;
         for p in self.paths() {
-            let Ok(text) = std::fs::read_to_string(self.dir().join(&p)) else { continue };
+            let Ok(text) = std::fs::read_to_string(self.abs(&p)) else { continue };
             let out = replace_links(&text, &olds, &new, &new_path);
             if out != text && self.write(&p, &out, None).is_ok() {
                 n += 1;
@@ -362,8 +399,8 @@ impl Shared {
 
     // ------------------------------------------------------------ 圖片
 
-    /// 存一張貼上的圖片到 附件/, 回傳相對於筆記資料夾的路徑
-    pub fn save_image(&self, ext: &str, data: &[u8]) -> Result<String, String> {
+    /// 存一張貼上的圖片到 附件/(共用筆記存到 共用/附件/), 回傳相對於筆記資料夾的路徑
+    pub fn save_image(&self, note: &str, ext: &str, data: &[u8]) -> Result<String, String> {
         let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
         if !IMAGE_EXTS.contains(&ext.as_str()) {
             return Err("只接受 PNG、JPG、GIF、WebP 圖片".into());
@@ -374,7 +411,8 @@ impl Shared {
         if data.len() > MAX_IMAGE {
             return Err("圖片太大(最多 20 MB)".into());
         }
-        let dir = self.dir().join(ATTACH_DIR);
+        let prefix = if shared_rest(note).is_some() { format!("{SHARED}/{ATTACH_DIR}") } else { ATTACH_DIR.to_string() };
+        let dir = self.abs(&prefix);
         std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾: {e}"))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
         let name = (1..1000)
@@ -384,7 +422,7 @@ impl Shared {
         let tmp = dir.join(format!(".{name}.tmp"));
         std::fs::write(&tmp, data).map_err(|e| format!("無法儲存圖片: {e}"))?;
         std::fs::rename(&tmp, dir.join(&name)).map_err(|e| format!("無法儲存圖片: {e}"))?;
-        Ok(format!("{ATTACH_DIR}/{name}"))
+        Ok(format!("{prefix}/{name}"))
     }
 
     /// 筆記裡的圖片(只有圖片檔, 不能有 ..、隱藏檔)
@@ -396,13 +434,13 @@ impl Shared {
         if !IMAGE_EXTS.contains(&ext.as_str()) {
             return None;
         }
-        let mut out = self.dir();
         for c in Path::new(path).components() {
             match c {
-                Component::Normal(s) if !s.to_str()?.starts_with('.') => out.push(s),
+                Component::Normal(s) if !s.to_str()?.starts_with('.') => {}
                 _ => return None,
             }
         }
+        let out = self.abs(path);
         out.is_file().then_some(out)
     }
 
@@ -417,7 +455,7 @@ impl Shared {
             if info.size as usize > MAX_SIZE {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(self.dir().join(&info.path)) else { continue };
+            let Ok(text) = std::fs::read_to_string(self.abs(&info.path)) else { continue };
             let hay = crate::zhfold::fold(&format!("{}\n{text}", info.path));
             if words.iter().all(|w| hay.contains(w.as_str())) {
                 out.push(Hit { snippet: snippet(&text, &words), info });
@@ -431,7 +469,7 @@ impl Shared {
 
     /// 讀一個筆記: (內容, 修改時間)
     pub fn read(&self, path: &str) -> Result<(String, i64), String> {
-        let p = self.dir().join(check(path)?);
+        let p = self.file(path)?;
         let meta = std::fs::metadata(&p).map_err(|_| format!("找不到 {path}"))?;
         if meta.len() as usize > MAX_SIZE {
             return Err("檔案太大, 請用檔案管理員打開".into());
@@ -443,11 +481,10 @@ impl Shared {
 
     /// 儲存; base 是開啟時的修改時間, 檔案在那之後被改過(或刪掉)時不覆蓋。回傳新的修改時間
     pub fn write(&self, path: &str, text: &str, base: Option<i64>) -> Result<i64, String> {
-        let rel = check(path)?;
+        let p = self.file(path)?;
         if text.len() > MAX_SIZE {
             return Err("內容太長".into());
         }
-        let p = self.dir().join(&rel);
         if let Some(b) = base {
             if !p.exists() {
                 return Err("CONFLICT: 這個筆記已經被刪除或改名".into());
@@ -478,8 +515,7 @@ impl Shared {
         };
         for n in 1..1000 {
             let path = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} {n}.{ext}") };
-            let rel = check(&path)?;
-            let p = self.dir().join(&rel);
+            let p = self.file(&path)?;
             if !p.exists() {
                 self.write(&path, text, None)?;
                 return Ok(path);
@@ -490,14 +526,14 @@ impl Shared {
 
     /// 改名(可以移到子資料夾); 只給名稱時沿用原本的副檔名
     pub fn rename(&self, from: &str, to: &str) -> Result<String, String> {
-        let src = self.dir().join(check(from)?);
+        let src = self.file(from)?;
         let to = to.trim();
         let to = if is_note(to) {
             to.to_string()
         } else {
             format!("{to}.{}", from.rsplit_once('.').map_or("md", |(_, e)| e))
         };
-        let dst = self.dir().join(check(&to)?);
+        let dst = self.file(&to)?;
         if !src.is_file() {
             return Err(format!("找不到 {from}"));
         }
@@ -519,14 +555,18 @@ impl Shared {
 
     /// 刪除: 移到 .trash/(檔名加上時間)
     pub fn delete(&self, path: &str) -> Result<(), String> {
-        let src = self.dir().join(check(path)?);
+        let src = self.file(path)?;
         if !src.is_file() {
             return Err(format!("找不到 {path}"));
         }
-        let trash = self.dir().join(TRASH);
+        // 共用筆記移到共用資料夾的 .trash/
+        let (trash, rel) = match shared_rest(path) {
+            Some(rest) => (self.shared.dir().join(shared_dir::TRASH), rest),
+            None => (self.dir().join(TRASH), path),
+        };
         std::fs::create_dir_all(&trash).map_err(|e| format!("無法刪除: {e}"))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let name = path.replace('/', "_");
+        let name = rel.replace('/', "_");
         std::fs::rename(&src, trash.join(format!("{stamp} {name}"))).map_err(|e| format!("無法刪除: {e}"))?;
         let mut pins = self.pins();
         if pins.iter().any(|p| p == path) {
@@ -576,16 +616,23 @@ impl Plugin for Notes {
     }
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
-        vec![("dir", "筆記資料夾", DEFAULT_DIR.into())]
+        vec![
+            ("dir", "筆記資料夾", DEFAULT_DIR.into()),
+            ("shared_dir", "共用資料夾(在 cluster 的機器之間同步)", shared_dir::DEFAULT_DIR.into()),
+        ]
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
             "dir" if !value.trim().is_empty() => {
-                *self.shared.0.write().unwrap() = PathBuf::from(value.trim());
+                *self.shared.dir.write().unwrap() = PathBuf::from(value.trim());
                 Ok(())
             }
-            "dir" => Err("請輸入資料夾".into()),
+            "shared_dir" if !value.trim().is_empty() => {
+                self.shared.shared.set_dir(PathBuf::from(value.trim()));
+                Ok(())
+            }
+            "dir" | "shared_dir" => Err("請輸入資料夾".into()),
             _ => Err(format!("不支援的設定 '{key}'")),
         }
     }
@@ -665,7 +712,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cng6-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let s = Shared::new();
-        *s.0.write().unwrap() = dir.clone();
+        *s.dir.write().unwrap() = dir.clone();
         let p = s.create("購物", "# 清單\n買牛奶和雞蛋\n電費單").unwrap();
         assert_eq!(p, "購物.md");
         assert_eq!(s.create("購物", "").unwrap(), "購物 2.md");
@@ -711,7 +758,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cng6-notes2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let s = Shared::new();
-        *s.0.write().unwrap() = dir.clone();
+        *s.dir.write().unwrap() = dir.clone();
         let a = s.create("購物", "牛奶").unwrap();
         let b = s.create("日記", "今天買了 [[購物|東西]]").unwrap();
         // b 比較新, 排在前面; 釘選 a 之後 a 在前
@@ -730,15 +777,47 @@ mod tests {
         assert!(s.pins().is_empty());
         assert!(s.set_pin("沒有.md", true).is_err());
         // 圖片
-        let img = s.save_image("PNG", b"\x89PNG").unwrap();
+        let img = s.save_image(&b, "PNG", b"\x89PNG").unwrap();
         assert!(img.starts_with("附件/") && img.ends_with(".png"));
         assert!(s.image_path(&img).is_some());
-        assert_ne!(s.save_image("png", b"x").unwrap(), img);
-        assert!(s.save_image("svg", b"<svg>").is_err());
+        assert_ne!(s.save_image(&b, "png", b"x").unwrap(), img);
+        assert!(s.save_image(&b, "svg", b"<svg>").is_err());
         assert!(s.image_path("../x.png").is_none());
         assert!(s.image_path(&b).is_none());
         // 附件不會出現在筆記清單
         assert!(s.list().iter().all(|n| !n.path.starts_with("附件")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shared_folder() {
+        let base = std::env::temp_dir().join(format!("cng6-notes3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let s = Shared::new();
+        *s.dir.write().unwrap() = base.join("notebook");
+        s.shared.set_dir(base.join("shared"));
+        let p = s.create("共用/會議", "共用的").unwrap();
+        assert_eq!(p, "共用/會議.md");
+        assert!(base.join("shared/會議.md").is_file());
+        s.create("自己的", "x").unwrap();
+        // 筆記資料夾裡真的叫「共用」的資料夾不列
+        std::fs::create_dir_all(base.join("notebook/共用")).unwrap();
+        std::fs::write(base.join("notebook/共用/假的.md"), "x").unwrap();
+        let mut paths: Vec<String> = s.list().into_iter().map(|n| n.path).collect();
+        paths.sort();
+        assert_eq!(paths, vec!["共用/會議.md", "自己的.md"]);
+        assert_eq!(s.read(&p).unwrap().0, "共用的");
+        // 共用筆記的圖片存到 共用/附件/
+        let img = s.save_image(&p, "png", b"x").unwrap();
+        assert!(img.starts_with("共用/附件/"), "{img}");
+        assert!(s.image_path(&img).is_some());
+        assert!(base.join("shared/附件").is_dir());
+        assert!(s.save_image("自己的.md", "png", b"x").unwrap().starts_with("附件/"));
+        // 移進共用 = 分享; 刪除進共用資料夾的 .trash
+        assert_eq!(s.rename("自己的.md", "共用/自己的").unwrap(), "共用/自己的.md");
+        s.delete(&p).unwrap();
+        assert_eq!(std::fs::read_dir(base.join("shared/.trash")).unwrap().count(), 1);
+        assert_eq!(s.shared_dir().files().iter().filter(|e| e.path.ends_with(".md")).count(), 1);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

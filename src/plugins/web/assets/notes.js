@@ -5,6 +5,7 @@
 // - .md 可以切換成預覽(Markdown)
 // - 手機: 清單和編輯分成兩頁, 從左邊滑回清單
 // - 圖片: 直接貼上(或拖進來、按圖片按鈕)就存到 附件/, 在游標處插入 ![](附件/…)
+// - 共用: 「共用/」底下的筆記放在共用資料夾, 會同步到 cluster 的其他機器; 清單上方可以只看共用的
 // - 連結: [[筆記名稱]] 或 [[筆記名稱|顯示文字]]; 打 [[ 會列出筆記可以選; 預覽時點連結打開(還沒有就新增),
 //   預覽最下面列出連到這個筆記的其他筆記; 改名時伺服器會一起更新其他筆記裡的連結
 // - 釘選: 按圖釘, 釘選的筆記排在最上面
@@ -62,9 +63,14 @@ const NotesApp = (() => {
   }
   /** 從筆記連到筆記資料夾裡某個檔案的相對路徑 */
   function relFrom(notePath, target) {
-    const depth = notePath.split("/").length - 1;
-    return "../".repeat(depth) + target;
+    const from = notePath.split("/").slice(0, -1);
+    const to = target.split("/");
+    let i = 0;
+    while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
+    return "../".repeat(from.length - i) + to.slice(i).join("/");
   }
+  const SHARED = "共用/";
+  const isShared = (p) => p.startsWith(SHARED);
 
   /** 打開某個筆記(全域搜尋、AI 用): 視窗開著就直接切過去 */
   const openers = new Set();
@@ -82,6 +88,9 @@ const NotesApp = (() => {
         <div class="nt-side-head">
           <input class="nt-search" type="search" placeholder="搜尋筆記" spellcheck="false" enterkeyhint="search">
           <button class="nt-new" title="新筆記" aria-label="新筆記">＋</button>
+        </div>
+        <div class="nt-scope" role="tablist">
+          <button data-scope="all">全部</button><button data-scope="shared" title="共用資料夾的筆記, 會同步到 cluster 的其他機器">共用</button>
         </div>
         <div class="nt-list"></div>
       </aside>
@@ -130,6 +139,11 @@ const NotesApp = (() => {
     try {
       mode = localStorage.getItem("cng6.notes.mode") || "edit";
     } catch {}
+    /** 清單範圍: "all" 或 "shared"(只看共用的; 新筆記也建在共用) */
+    let scope = "all";
+    try {
+      scope = localStorage.getItem("cng6.notes.scope") === "shared" ? "shared" : "all";
+    } catch {}
     let saveTimer = null;
     let saving = null;
     let closed = false;
@@ -165,18 +179,21 @@ const NotesApp = (() => {
     function renderList() {
       listEl.replaceChildren();
       const q = search.value.trim();
-      for (const it of items) {
+      const shown = scope === "shared" ? items.filter((it) => isShared(it.path)) : items;
+      root.querySelectorAll(".nt-scope button").forEach((b) => b.classList.toggle("on", b.dataset.scope === scope));
+      for (const it of shown) {
         const b = h("button", `nt-item ${cur && cur.path === it.path ? "on" : ""} ${it.pinned ? "pinned" : ""}`);
         const top = h("div", "nt-item-top");
-        const t = h("span", "nt-item-title", stemOf(it.path));
+        const t = h("span", "nt-item-title", scope === "shared" ? stemOf(it.path).slice(SHARED.length) : stemOf(it.path));
         if (it.pinned) t.insertAdjacentHTML("afterbegin", `<i class="nt-pinmark" title="已釘選">${PIN}</i>`);
         top.append(t, h("span", "nt-item-date", when(it.modified)));
         b.append(top, h("div", "nt-item-sub", (q ? it.snippet : it.preview) || "(空白)"));
         b.onclick = () => openPath(it.path);
         listEl.append(b);
       }
-      if (!items.length) {
-        listEl.append(h("div", "nt-list-empty", q ? `找不到「${q}」` : `${root.dataset.dir || "notebook"} 裡還沒有筆記, 按 ＋ 新增`));
+      if (!shown.length) {
+        const none = scope === "shared" ? "還沒有共用的筆記, 按 ＋ 新增(會同步到 cluster 的其他機器)" : `${root.dataset.dir || "notebook"} 裡還沒有筆記, 按 ＋ 新增`;
+        listEl.append(h("div", "nt-list-empty", q ? `找不到「${q}」` : none));
       }
     }
 
@@ -252,7 +269,8 @@ const NotesApp = (() => {
       const found = findNote(name);
       if (found) return openPath(found.path, { keepMode: true });
       try {
-        const d = await send("POST", "/api/notes/new", { name });
+        // 共用筆記裡連到還沒有的筆記: 也建在共用
+        const d = await send("POST", "/api/notes/new", { name: cur && isShared(cur.path) && !name.includes("/") ? SHARED + name : name });
         await loadList();
         await openPath(d.path);
         setMode("edit");
@@ -316,7 +334,7 @@ const NotesApp = (() => {
       const links = [];
       for (const f of files) {
         try {
-          const r = await fetch(`/api/notes/image?ext=${EXT[f.type]}`, { method: "PUT", body: f });
+          const r = await fetch(`/api/notes/image?ext=${EXT[f.type]}&note=${encodeURIComponent(c.path)}`, { method: "PUT", body: f });
           const d = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
           // 中文照原樣寫(看得懂), 只把會弄壞 Markdown 的字元編碼
@@ -560,9 +578,20 @@ const NotesApp = (() => {
     });
     titleIn.addEventListener("blur", rename);
 
+    root.querySelectorAll(".nt-scope button").forEach(
+      (b) =>
+        (b.onclick = () => {
+          scope = b.dataset.scope;
+          try {
+            localStorage.setItem("cng6.notes.scope", scope);
+          } catch {}
+          renderList();
+        }),
+    );
+
     $(".nt-new").onclick = async () => {
       try {
-        const d = await send("POST", "/api/notes/new", { name: "" });
+        const d = await send("POST", "/api/notes/new", { name: scope === "shared" ? `${SHARED}新筆記` : "" });
         search.value = "";
         await loadList();
         await openPath(d.path);

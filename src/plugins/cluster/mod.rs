@@ -169,6 +169,7 @@ pub struct Cluster {
 }
 
 impl Cluster {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         shared: Shared,
         remote: remote::Sender,
@@ -177,6 +178,7 @@ impl Cluster {
         wallpaper: wallpaper::Shared,
         todo: crate::plugins::todo::Shared,
         calendar: crate::plugins::calendar::Shared,
+        shared_dir: crate::plugins::shared_dir::SharedDir,
     ) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (log_tx, log) = mpsc::channel();
@@ -190,8 +192,12 @@ impl Cluster {
                 wallpaper,
                 todo,
                 calendar,
+                shared_dir,
                 remote,
                 settings: shared.settings.clone(),
+                bus: shared.bus.clone(),
+                state: shared.state.clone(),
+                log: log_tx.clone(),
             },
         };
         mqtt::spawn(shared.state.clone(), rx, log_tx, extra);

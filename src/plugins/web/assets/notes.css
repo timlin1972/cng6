@@ -72,6 +72,32 @@
   padding: 10px;
 }
 
+/* 全部 / 共用 */
+.nt-scope {
+  display: flex;
+  margin: -4px 10px 8px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--nt-code);
+}
+
+.nt-scope button {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nt-scope button.on {
+  background: var(--nt-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  font-weight: 600;
+}
+
 .nt-search {
   flex: 1;
   min-width: 0;

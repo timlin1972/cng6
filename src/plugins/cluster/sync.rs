@@ -1,4 +1,4 @@
-//! 同步: 書的閱讀進度與書籤、音樂播放清單、天氣與世界時間的城市、桌布設定、待辦清單。
+//! 同步: 書的閱讀進度與書籤、音樂播放清單、天氣與世界時間的城市、桌布設定、待辦清單、共用資料夾。
 //!
 //! 每一項是一個保留訊息(retain), 新加入的機器馬上拿到群組目前的資料。
 //! 衝突時以最後修改的為準(時間較新的勝出)。
@@ -6,23 +6,29 @@
 //! - 本機定時檢查每一項的內容(雜湊值), 改變了就送出
 //! - 收到比較新的就套用; 套用後內容和收到的一樣, 不會再被當成本機修改送回去
 //! - 已知的狀態存在 cluster-sync.json, 重新啟動後不會把舊資料當成新的
+//! - 共用資料夾(`shared:路徑`): 訊息裡只有內容的雜湊值與大小, 檔案本身透過 [`Bus`] 跟有這個版本的機器拿
+//!   (先問發出的那台, 不在線上就問其他在線上的機器); 拿不到就稍後再試。
+//!   兩邊都改了不會互相蓋掉, 見 [`shared_dir::plan`]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::http::Method;
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::bus::{Bus, Conn};
+use super::mqtt::SharedState;
 use crate::plugins::books;
 use crate::plugins::books::library::Progress;
 use crate::plugins::music;
 use crate::plugins::music::library as mlib;
 use crate::plugins::{calendar, todo};
+use crate::plugins::shared_dir::{self, Plan, SharedDir};
 use crate::plugins::wallpaper;
 use crate::remote;
 
@@ -38,6 +44,11 @@ pub const SETTING_KEYS: &[&str] = &[
 const STATE_FILE: &str = crate::data_path!("cluster-sync.json");
 /// 連線後先等保留訊息到齊, 才開始送本機的資料
 const WARMUP: Duration = Duration::from_secs(8);
+/// 共用資料夾的檔案
+const SHARED_KEY: &str = "shared:";
+/// 拿不到檔案時多久再試(乘上失敗次數, 最多 10 倍), 最多試幾次
+const FETCH_RETRY: Duration = Duration::from_secs(60);
+const FETCH_TRIES: u32 = 60;
 
 /// 同步需要用到的其他 plugin
 #[derive(Clone)]
@@ -47,9 +58,38 @@ pub struct Deps {
     pub wallpaper: wallpaper::Shared,
     pub todo: todo::Shared,
     pub calendar: calendar::Shared,
+    pub shared_dir: SharedDir,
     pub remote: remote::Sender,
     /// 目前的設定值與是否為預設值(由 plugin 從 SettingsChanged 更新)
     pub settings: Arc<RwLock<BTreeMap<String, (String, bool)>>>,
+    pub bus: Arc<Bus>,
+    /// 群組裡的機器(找誰拿共用檔案)
+    pub state: SharedState,
+    /// 記錄到 Message 的訊息 (是不是警告, 內容)
+    pub log: Sender<(bool, String)>,
+}
+
+/// 共用資料夾裡一個檔案在同步訊息裡的內容
+fn file_value(e: &shared_dir::Entry) -> Value {
+    json!({ "h": e.hash, "n": e.size })
+}
+
+/// 本機這個共用檔案目前的狀態(和 Known.hash 一樣的算法), 沒有就是 None
+fn local_hash(dir: &SharedDir, rel: &str) -> Option<String> {
+    let p = dir.abs(rel)?;
+    let size = std::fs::metadata(&p).ok().filter(|m| m.is_file())?.len();
+    let h = dir.hash_of(rel)?;
+    Some(hash(&json!({ "h": h, "n": size })))
+}
+
+/// 等著從別台拿的共用檔案
+struct Pending {
+    msg: SyncMsg,
+    /// 收到時本機已知的版本(上次同步的)
+    base: Option<String>,
+    next: Instant,
+    running: bool,
+    tries: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -110,6 +150,9 @@ pub struct Sync {
     path: PathBuf,
     dirty: bool,
     ready_at: Option<Instant>,
+    /// 共用檔案: 等著拿的, 與拿到後要記下的已知狀態
+    pending: Arc<Mutex<HashMap<String, Pending>>>,
+    applied: Arc<Mutex<Vec<(String, Known)>>>,
 }
 
 impl Sync {
@@ -127,6 +170,8 @@ impl Sync {
             path,
             dirty: false,
             ready_at: None,
+            pending: Arc::default(),
+            applied: Arc::default(),
         }
     }
 
@@ -136,6 +181,10 @@ impl Sync {
         self.ready_at = Some(Instant::now() + WARMUP);
         // 先記下本機每一項目前的狀態(用它本身的時間), 群組裡比較舊的資料才不會蓋掉本機的
         for (key, (value, natural)) in self.local_items() {
+            // 共用檔案: 還沒同步過的要和群組的比對(可能兩邊都有不同內容的同名檔案), 不先記下
+            if key.starts_with(SHARED_KEY) {
+                continue;
+            }
             self.known.entry(key).or_insert_with(|| Known {
                 hash: hash(&value),
                 ts: natural,
@@ -174,6 +223,11 @@ impl Sync {
                 out.insert(format!("setting:{k}"), (Value::from(v.clone()), if *is_default { 0 } else { 1 }));
             }
         }
+        drop(settings);
+        // 共用資料夾: 每個檔案一筆
+        for e in self.deps.shared_dir.files() {
+            out.insert(format!("{SHARED_KEY}{}", e.path), (file_value(&e), e.mtime));
+        }
         out
     }
 
@@ -182,9 +236,15 @@ impl Sync {
         if self.ready_at.is_none_or(|t| Instant::now() < t) {
             return;
         }
+        self.take_applied();
+        // 正在從別台拿的檔案: 寫到一半不要當成本機修改
+        let running: HashSet<String> = self.pending.lock().unwrap().iter().filter(|(_, p)| p.running).map(|(k, _)| k.clone()).collect();
         let items = self.local_items();
         let mut send: Vec<(String, Value, Known)> = Vec::new();
         for (key, (value, natural)) in &items {
+            if running.contains(key) {
+                continue;
+            }
             let h = hash(value);
             let known = self.known.get(key).cloned();
             let k = match &known {
@@ -217,7 +277,10 @@ impl Sync {
             .known
             .iter()
             .filter(|(k, v)| {
-                (k.starts_with("playlist:") || k.starts_with("todo:") || k.starts_with("event:")) && v.hash != DELETED && !items.contains_key(*k)
+                (k.starts_with("playlist:") || k.starts_with("todo:") || k.starts_with("event:") || k.starts_with(SHARED_KEY))
+                    && v.hash != DELETED
+                    && !items.contains_key(*k)
+                    && !running.contains(*k)
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -247,6 +310,93 @@ impl Sync {
                 .try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload);
         }
         self.save();
+        self.run_pending();
+    }
+
+    /// 拿到的共用檔案: 記下已知的狀態
+    fn take_applied(&mut self) {
+        let done: Vec<(String, Known)> = std::mem::take(&mut *self.applied.lock().unwrap());
+        for (key, k) in done {
+            self.known.insert(key, k);
+            self.dirty = true;
+        }
+    }
+
+    /// 收到共用檔案的新版本: 排進等著拿的清單
+    fn queue_shared(&mut self, m: &SyncMsg, known: Option<&Known>) {
+        let rel = &m.key[SHARED_KEY.len()..];
+        let ok_value = m.value.is_null() || m.value.get("h").and_then(Value::as_str).is_some_and(|h| h.len() == 32);
+        if shared_dir::safe(rel).is_none() || !ok_value {
+            return;
+        }
+        let base = known.filter(|k| k.hash != DELETED).map(|k| k.hash.clone());
+        let mut pending = self.pending.lock().unwrap();
+        let (running, tries) = pending.get(&m.key).map_or((false, 0), |p| (p.running, p.tries));
+        pending.insert(
+            m.key.clone(),
+            Pending {
+                msg: m.clone(),
+                base,
+                next: Instant::now(),
+                running,
+                tries,
+            },
+        );
+    }
+
+    /// 開始拿到時間的共用檔案(每個檔案同時只有一個在拿)
+    fn run_pending(&self) {
+        let now = Instant::now();
+        let due: Vec<(String, SyncMsg, Option<String>)> = self
+            .pending
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|(_, p)| !p.running && p.next <= now)
+            .map(|(k, p)| {
+                p.running = true;
+                (k.clone(), p.msg.clone(), p.base.clone())
+            })
+            .collect();
+        for (key, msg, base) in due {
+            let deps = self.deps.clone();
+            let pending = self.pending.clone();
+            let applied = self.applied.clone();
+            tokio::spawn(async move {
+                let r = fetch_shared(&deps, &key, &msg, base).await;
+                let mut pend = pending.lock().unwrap();
+                let same = pend.get(&key).is_some_and(|p| p.msg.hash == msg.hash && p.msg.ts == msg.ts);
+                match r {
+                    Ok(note) => {
+                        if same {
+                            pend.remove(&key);
+                        } else if let Some(p) = pend.get_mut(&key) {
+                            // 拿的時候又來了更新的版本: 下次以這次的版本為準
+                            p.running = false;
+                            p.base = (!msg.value.is_null()).then(|| msg.hash.clone());
+                        }
+                        applied.lock().unwrap().push((key.clone(), Known { hash: msg.hash.clone(), ts: msg.ts }));
+                        if let Some((warn, text)) = note {
+                            let _ = deps.log.send((warn, format!("cluster: {text}")));
+                        }
+                    }
+                    Err(e) => {
+                        let Some(p) = pend.get_mut(&key) else { return };
+                        p.running = false;
+                        if !same {
+                            return;
+                        }
+                        p.tries += 1;
+                        if p.tries >= FETCH_TRIES {
+                            pend.remove(&key);
+                            let _ = deps.log.send((true, format!("cluster: 拿不到共用檔案 {}, 放棄: {e}", &key[SHARED_KEY.len()..])));
+                        } else {
+                            p.next = Instant::now() + FETCH_RETRY * p.tries.min(10);
+                        }
+                    }
+                }
+            });
+        }
     }
 
     fn save(&mut self) {
@@ -288,6 +438,10 @@ impl Sync {
             _ => {}
         }
         if m.origin == conn.me {
+            return None;
+        }
+        if m.key.starts_with(SHARED_KEY) {
+            self.queue_shared(&m, known.as_ref());
             return None;
         }
         let note = self.apply(bus, &m)?;
@@ -382,6 +536,69 @@ impl Sync {
             _ => None,
         }
     }
+}
+
+/// 要記錄的訊息 (是不是警告, 內容)
+type Note = Option<(bool, String)>;
+
+/// 套用一個共用檔案的新版本(需要時跟別台拿內容); 回傳要記錄的訊息 (是不是警告, 內容)
+async fn fetch_shared(deps: &Deps, key: &str, msg: &SyncMsg, base: Option<String>) -> Result<Note, String> {
+    let rel = key[SHARED_KEY.len()..].to_string();
+    let origin = msg.origin.clone();
+    let incoming = (!msg.value.is_null()).then(|| msg.hash.clone());
+    let dir = deps.shared_dir.clone();
+    let blocking = |f: Box<dyn FnOnce() -> Result<Note, String> + Send>| async move {
+        tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    };
+    let (d, r, b, i, o) = (dir.clone(), rel.clone(), base.clone(), incoming.clone(), origin.clone());
+    let first = blocking(Box::new(move || {
+        match shared_dir::plan(local_hash(&d, &r).as_deref(), b.as_deref(), i.as_deref()) {
+            Plan::Nothing => Ok(Some((false, String::new()))),
+            Plan::Trash => d.trash(&r).map(|()| Some((false, format!("同步刪除 共用/{r}(來自 {o})")))),
+            Plan::Write | Plan::Conflict => Ok(None),
+        }
+    }))
+    .await?;
+    if let Some((warn, text)) = first {
+        return Ok((!text.is_empty()).then_some((warn, text)));
+    }
+    // 跟發出的那台拿, 不在線上就問其他在線上的機器(內容一樣才收)
+    let want = msg.value.get("h").and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut nodes = vec![origin.clone()];
+    nodes.extend(
+        deps.state
+            .read()
+            .unwrap()
+            .nodes
+            .values()
+            .filter(|n| n.online && !n.me && n.name != origin)
+            .map(|n| n.name.clone()),
+    );
+    let uri = format!("/api/notes/shared?path={}&hash={want}", urlencode(&rel));
+    let mut data = None;
+    let mut err = String::from("沒有機器在線上");
+    for n in nodes {
+        match deps.bus.call(&n, Method::GET, &uri, None, Vec::new()).await {
+            Ok((200, d)) if shared_dir::hash_bytes(&d) == want => {
+                data = Some(d);
+                break;
+            }
+            Ok((code, _)) => err = format!("{n} 回應 {code}"),
+            Err(e) => err = format!("{n}: {e}"),
+        }
+    }
+    let data = data.ok_or(err)?;
+    // 拿的時候本機可能又改了: 重新判斷
+    blocking(Box::new(move || match shared_dir::plan(local_hash(&dir, &rel).as_deref(), base.as_deref(), incoming.as_deref()) {
+        Plan::Write => dir.write(&rel, &data).map(|()| Some((false, format!("同步 共用/{rel}(來自 {origin})")))),
+        Plan::Conflict => {
+            let name = dir.conflict_name(&rel, &origin);
+            dir.write(&name, &data)?;
+            Ok(Some((true, format!("共用/{rel} 兩邊都改了: 這台的版本留著, {origin} 的版本存成 共用/{name}"))))
+        }
+        Plan::Nothing | Plan::Trash => Ok(None),
+    }))
+    .await
 }
 
 fn urlencode(s: &str) -> String {
