@@ -71,6 +71,8 @@ const NotesApp = (() => {
   }
   const SHARED = "共用/";
   const isShared = (p) => p.startsWith(SHARED);
+  /** 檔名框顯示的名稱: 共用筆記不顯示「共用/」(前面有標籤), 改名時才不會被蓋掉 */
+  const nameOf = (p) => (isShared(p) ? stemOf(p).slice(SHARED.length) : stemOf(p));
 
   /** 打開某個筆記(全域搜尋、AI 用): 視窗開著就直接切過去 */
   const openers = new Set();
@@ -97,6 +99,7 @@ const NotesApp = (() => {
       <section class="nt-main">
         <header class="nt-head">
           <button class="nt-back" data-edge-back aria-label="回到清單">‹</button>
+          <span class="nt-shared-tag" title="共用資料夾的筆記, 會同步到 cluster 的其他機器" hidden>共用</span>
           <input class="nt-title" spellcheck="false" aria-label="檔名">
           <span class="nt-ext"></span>
           <span class="nt-status"></span>
@@ -476,8 +479,9 @@ const NotesApp = (() => {
           text.setSelectionRange(pos[0], pos[1]);
           text.scrollTop = pos[2];
         }
-        titleIn.value = stemOf(d.path);
+        titleIn.value = nameOf(d.path);
         $(".nt-ext").textContent = extOf(d.path);
+        $(".nt-shared-tag").hidden = !isShared(d.path);
         status.textContent = "";
         conflictBar.hidden = true;
         showEditor(true);
@@ -550,19 +554,20 @@ const NotesApp = (() => {
     // 改檔名(按 Enter 或離開輸入框)
     async function rename() {
       const name = titleIn.value.trim();
-      if (!cur || !name || name === stemOf(cur.path)) {
-        if (cur) titleIn.value = stemOf(cur.path);
+      if (!cur || !name || name === nameOf(cur.path)) {
+        if (cur) titleIn.value = nameOf(cur.path);
         return;
       }
       await flush();
       try {
-        const d = await send("POST", "/api/notes/rename", { from: cur.path, to: name + extOf(cur.path) });
+        const to = (isShared(cur.path) ? SHARED : "") + name + extOf(cur.path);
+        const d = await send("POST", "/api/notes/rename", { from: cur.path, to });
         cur.path = d.path;
-        titleIn.value = stemOf(d.path);
+        titleIn.value = nameOf(d.path);
         toast("已改名(其他筆記裡的 [[連結]] 也一起更新)");
         loadList();
       } catch (e) {
-        titleIn.value = stemOf(cur.path);
+        titleIn.value = nameOf(cur.path);
         toast(e.message, false);
       }
     }
@@ -572,7 +577,7 @@ const NotesApp = (() => {
         titleIn.blur();
       }
       if (e.key === "Escape") {
-        titleIn.value = stemOf(cur.path);
+        titleIn.value = nameOf(cur.path);
         titleIn.blur();
       }
     });
