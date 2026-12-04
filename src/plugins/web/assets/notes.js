@@ -69,6 +69,81 @@ const NotesApp = (() => {
     while (i < from.length && i < to.length - 1 && from[i] === to[i]) i++;
     return "../".repeat(from.length - i) + to.slice(i).join("/");
   }
+  /** 兩組文字行的差異: [{s, e, lines}] = 把 a[s..e) 換成 lines */
+  function diffLines(a, b) {
+    let p = 0;
+    while (p < a.length && p < b.length && a[p] === b[p]) p++;
+    let q = 0;
+    while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+    const A = a.slice(p, a.length - q);
+    const B = b.slice(p, b.length - q);
+    const n = A.length;
+    const m = B.length;
+    if (!n && !m) return [];
+    // 中間改太多: 當成一整段
+    if (n * m > 4e6) return [{ s: p, e: p + n, lines: B }];
+    const dp = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const out = [];
+    let cur = null;
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && A[i] === B[j]) {
+        if (cur) out.push(cur);
+        cur = null;
+        i++;
+        j++;
+      } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+        cur = cur || { s: p + i, e: p + i, lines: [] };
+        cur.lines.push(B[j++]);
+      } else {
+        cur = cur || { s: p + i, e: p + i, lines: [] };
+        cur.e = p + ++i;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  /** 三方合併(以行為單位): 兩邊改到不同的地方就合在一起; 改到同一段回傳 null */
+  function merge3(base, mine, theirs) {
+    if (mine === theirs || base === theirs) return mine;
+    if (base === mine) return theirs;
+    const B = base.split("\n");
+    const hunks = [...diffLines(B, mine.split("\n")).map((h) => ({ ...h, w: 0 })), ...diffLines(B, theirs.split("\n")).map((h) => ({ ...h, w: 1 }))];
+    hunks.sort((x, y) => x.s - y.s || x.e - y.e);
+    const out = [];
+    let pos = 0;
+    for (let k = 0; k < hunks.length; ) {
+      const g = [hunks[k++]];
+      let s = g[0].s;
+      let e = g[0].e;
+      while (k < hunks.length) {
+        const h = hunks[k];
+        // 範圍重疊, 或在同一個位置插入: 算同一段
+        if (h.s < e || (h.s === e && (h.s === h.e || s === e))) {
+          g.push(h);
+          e = Math.max(e, h.e);
+          k++;
+        } else break;
+      }
+      const sides = new Set(g.map((h) => h.w));
+      if (sides.size > 1) {
+        // 兩邊改得一模一樣才算沒衝突
+        const [x, y] = [g.filter((h) => h.w === 0), g.filter((h) => h.w === 1)];
+        const same = x.length === y.length && x.every((h, i) => h.s === y[i].s && h.e === y[i].e && h.lines.join("\n") === y[i].lines.join("\n"));
+        if (!same) return null;
+        g.splice(0, g.length, ...x);
+      }
+      for (const h of g) {
+        out.push(...B.slice(pos, h.s), ...h.lines);
+        pos = h.e;
+      }
+    }
+    out.push(...B.slice(pos));
+    return out.join("\n");
+  }
+
   const SHARED = "共用/";
   const isShared = (p) => p.startsWith(SHARED);
   /** 檔名框顯示的名稱: 共用筆記不顯示「共用/」(前面有標籤), 改名時才不會被蓋掉 */
@@ -113,7 +188,7 @@ const NotesApp = (() => {
           </button>
         </header>
         <div class="nt-conflict" hidden>
-          <span>這個筆記在別的地方被修改過, 你的修改還沒儲存。</span>
+          <span>這個筆記在別的地方也改了同一段, 你的修改還沒儲存。</span>
           <button class="nt-c-load">載入別處的版本</button>
           <button class="nt-c-keep">用我的版本覆蓋</button>
         </div>
@@ -494,22 +569,55 @@ const NotesApp = (() => {
       }
     }
 
+    /** 換掉編輯中的文字, 游標盡量留在原本的地方 */
+    function replaceText(next) {
+      const old = text.value;
+      if (old === next) return;
+      let p = 0;
+      while (p < old.length && p < next.length && old[p] === next[p]) p++;
+      const shift = (x) => (x <= p ? x : Math.max(p, x + next.length - old.length));
+      const [a, b, top] = [shift(text.selectionStart), shift(text.selectionEnd), text.scrollTop];
+      text.value = next;
+      text.setSelectionRange(a, b);
+      text.scrollTop = top;
+    }
+
     async function save({ force = false } = {}) {
+      if (saving) await saving;
       if (!cur || (!dirty() && !force)) return;
       const c = cur;
-      const body = text.value;
+      const typed = text.value;
+      let body = typed;
       status.textContent = "儲存中…";
       saving = (async () => {
+        let merged = false;
         try {
-          const d = await send("PUT", "/api/notes/file", { path: c.path, text: body, base: force ? null : c.base });
-          c.base = d.modified;
-          c.saved = body;
+          for (let tries = 0; ; tries++) {
+            try {
+              const d = await send("PUT", "/api/notes/file", { path: c.path, text: body, base: force ? null : c.base });
+              c.base = d.modified;
+              c.saved = body;
+              const it = items.find((i) => i.path === c.path);
+              if (it) it.modified = d.modified;
+              break;
+            } catch (e) {
+              if (e.status !== 409 || tries >= 3) throw e;
+              // 別的地方(另一個視窗、其他機器同步過來)改過: 兩邊改的地方不同就自動合併
+              const disk = await req(`/api/notes/file?path=${encodeURIComponent(c.path)}`);
+              const m = merge3(c.saved, body, disk.text);
+              if (m == null) throw e;
+              if (m !== body) merged = true;
+              c.base = disk.modified;
+              body = m;
+            }
+          }
           if (cur === c) {
+            // 合併的時候又打了字: 把剛打的也合進來
+            if (merged) replaceText(merge3(typed, text.value, c.saved) ?? text.value);
             status.textContent = dirty() ? "" : "已儲存";
             conflictBar.hidden = true;
+            if (merged) toast("已合併別處的修改");
           }
-          const it = items.find((i) => i.path === c.path);
-          if (it) it.modified = d.modified;
         } catch (e) {
           if (cur !== c) return toast(`${stemOf(c.path)}: ${e.message}`, false);
           status.textContent = "";
