@@ -171,6 +171,11 @@ const AssetsApp = (() => {
             <button class="at-back at-rback at-link" type="button" data-edge-back>‹ 帳戶</button>
             <div class="at-head-text"><h2>收支統計</h2></div>
           </header>
+          <div class="at-scope" role="tablist">
+            <button type="button" role="tab" data-scope="" class="on">總資產</button>
+            <button type="button" role="tab" data-scope="life">生活資產</button>
+            <button type="button" role="tab" data-scope="stock">證券資產</button>
+          </div>
           <div class="at-filter">
             <select class="at-rrange">
               <option value="6">近 6 個月</option>
@@ -181,7 +186,7 @@ const AssetsApp = (() => {
             <select class="at-racc"></select>
           </div>
           <section class="at-card">
-            <div class="at-card-head"><h3>總資產</h3><span class="at-hero"></span><span class="at-delta"></span></div>
+            <div class="at-card-head"><h3 class="at-trend-title">總資產</h3><span class="at-hero"></span><span class="at-delta"></span></div>
             <div class="at-chart at-trend"></div>
           </section>
           <section class="at-card">
@@ -262,6 +267,9 @@ const AssetsApp = (() => {
     let rep = null;
     let repMonth = "";
     let repKind = "out";
+    /** 統計範圍: ""(總資產)、"life"(生活資產: 證券以外)、"stock"(證券資產: 證券帳戶與交割戶) */
+    let repScope = "";
+    const SCOPE_NAME = { "": "總資產", life: "生活資產", stock: "證券資產" };
     let repCat = "";
 
     function toast(msg, ok = true) {
@@ -2179,19 +2187,22 @@ const AssetsApp = (() => {
       sel = mobile ? "" : sel;
       paintSide();
       paintDetail();
-      const ra = $(".at-racc");
-      const keep = ra.value;
-      ra.replaceChildren(new Option("全部帳戶", ""), ...data.accounts.map((a) => new Option(a.name, a.id)));
-      ra.value = data.accounts.some((a) => a.id === keep) ? keep : "";
       loadReport().catch((e) => toast(e.message, false));
       if (mobile) root.scrollTop = 0;
     }
 
     let repTimer = 0;
     async function loadReport() {
-      const q = new URLSearchParams({ months: $(".at-rrange").value, account: $(".at-racc").value });
+      const ra = $(".at-racc");
+      const q = new URLSearchParams({ scope: repScope, months: $(".at-rrange").value, account: ra.value });
       rep = await api("GET", `/api/assets/report?${q}`);
       if (closed) return;
+      // 帳戶選單只列這個範圍的帳戶(選了單一帳戶時保留原本的選單)
+      if (!ra.value) {
+        ra.replaceChildren(new Option("全部帳戶", ""), ...rep.accounts.map((a) => new Option(a.name, a.id)));
+        ra.value = "";
+      }
+      $(".at-trend-title").textContent = SCOPE_NAME[repScope];
       if (repMonth && !rep.months.some((m) => m.month === repMonth)) repMonth = "";
       repCat = "";
       paintTrend();
@@ -2238,7 +2249,7 @@ const AssetsApp = (() => {
       hi = tk[tk.length - 1];
       const x = (i) => pad.l + (pts.length < 2 ? 0 : (i / (pts.length - 1)) * (W - pad.l - pad.r));
       const y = (v) => pad.t + (1 - (v - lo) / (hi - lo || 1)) * (H - pad.t - pad.b);
-      const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "at-svg", role: "img", "aria-label": `總資產走勢, 最新 ${money(last.v, "TWD")}` });
+      const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "at-svg", role: "img", "aria-label": `${SCOPE_NAME[repScope]}走勢, 最新 ${money(last.v, "TWD")}` });
       for (const v of tk) {
         sv("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "base" : "grid" }, svg);
         sv("text", { x: pad.l - 6, y: y(v) + 4, class: "ytick" }, svg).textContent = compact(v);
@@ -2275,7 +2286,7 @@ const AssetsApp = (() => {
         hot.setAttribute("cx", x(i));
         hot.setAttribute("cy", y(p.v));
         hot.setAttribute("visibility", "visible");
-        const rows = [[`總資產 · ${p.d}`, money(p.v, "TWD")]];
+        const rows = [[`${SCOPE_NAME[repScope]} · ${p.d}`, money(p.v, "TWD")]];
         if (rep.accounts.length > 1) rep.accounts.forEach((a, k) => rows.push([a.name, money(p.acc[k], "TWD")]));
         showTip(ev.clientX, ev.clientY, rows);
       };
@@ -2413,7 +2424,7 @@ const AssetsApp = (() => {
     async function loadCatRows() {
       const out = $(".at-crows-list");
       out.replaceChildren(h("div", "at-hint", "載入中…"));
-      const q = new URLSearchParams({ account: $(".at-racc").value, month: repMonth, from: rep.from, cat: repCat, kind: repKind });
+      const q = new URLSearchParams({ scope: repScope, account: $(".at-racc").value, month: repMonth, from: rep.from, cat: repCat, kind: repKind });
       let list;
       try {
         list = await api("GET", `/api/assets/report/rows?${q}`);
@@ -2526,6 +2537,17 @@ const AssetsApp = (() => {
       t.hidden = !t.hidden;
       $(".at-rtable-btn").textContent = t.hidden ? "表格" : "隱藏表格";
     };
+    root.querySelectorAll(".at-scope button").forEach(
+      (b) =>
+        (b.onclick = () => {
+          if (repScope === b.dataset.scope) return;
+          repScope = b.dataset.scope;
+          root.querySelectorAll(".at-scope button").forEach((x) => x.classList.toggle("on", x === b));
+          $(".at-racc").value = "";
+          repMonth = "";
+          loadReport().catch((e) => toast(e.message, false));
+        }),
+    );
     root.querySelectorAll(".at-seg button").forEach(
       (b) =>
         (b.onclick = () => {

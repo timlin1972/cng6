@@ -139,10 +139,36 @@ impl<'a> Series<'a> {
     }
 }
 
+/// 證券資產: 證券帳戶與它們的交割戶
+fn stock_side(st: &Store) -> Vec<&str> {
+    st.accounts
+        .iter()
+        .filter(|a| a.kind == "stock")
+        .flat_map(|a| std::iter::once(a.id.as_str()).chain(a.stock.as_ref().map(|s| s.settle.as_str()).filter(|s| !s.is_empty())))
+        .collect()
+}
+
+/// 帳戶在不在統計範圍: scope 是 ""(全部)、"life"(生活資產)、"stock"(證券資產); account 有給就只看那一個
+pub(super) fn in_scope(st: &Store, scope: &str, account: &str) -> impl Fn(&str) -> bool {
+    let stock: Vec<String> = stock_side(st).into_iter().map(String::from).collect();
+    let scope = scope.to_string();
+    let account = account.to_string();
+    move |id: &str| {
+        let side = match scope.as_str() {
+            "life" => !stock.iter().any(|s| s == id),
+            "stock" => stock.iter().any(|s| s == id),
+            _ => true,
+        };
+        side && (account.is_empty() || account == id)
+    }
+}
+
 /// stock_value: 證券帳戶某天的市值(台幣)
-pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, account: &str, months: u32, today: &str, stock_value: &dyn Fn(&str, &str) -> f64) -> Report {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, scope: &str, account: &str, months: u32, today: &str, stock_value: &dyn Fn(&str, &str) -> f64) -> Report {
     let kinds: BTreeMap<String, String> = st.categories.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
-    let accs: Vec<&Account> = st.accounts.iter().filter(|a| account.is_empty() || a.id == account).collect();
+    let pick = in_scope(st, scope, account);
+    let accs: Vec<&Account> = st.accounts.iter().filter(|a| pick(&a.id)).collect();
     let txns: Vec<&Txn> = st.txns.iter().filter(|t| accs.iter().any(|a| a.id == t.account)).collect();
     let today_d = parse(today).unwrap_or_else(|| chrono::Local::now().date_naive());
     // 範圍: 最近 n 個月(0 = 全部), 不早於最早的資料
@@ -244,13 +270,14 @@ pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, acc
 
 /// 某個月(或整段範圍)某個分類的交易, 金額大的在前
 #[allow(clippy::too_many_arguments)]
-pub(super) fn rows(st: &Store, hist: &History, now: &BTreeMap<String, f64>, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<Row> {
+pub(super) fn rows(st: &Store, hist: &History, now: &BTreeMap<String, f64>, scope: &str, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<Row> {
+    let pick = in_scope(st, scope, account);
     let kinds: BTreeMap<String, String> = st.categories.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
     let name = |id: &str| st.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
     let mut out: Vec<Row> = st
         .txns
         .iter()
-        .filter(|t| account.is_empty() || t.account == account)
+        .filter(|t| pick(&t.account))
         .filter(|t| if month.is_empty() { t.date.as_str() >= from } else { t.date.starts_with(month) })
         .filter(|t| classify(t, &kinds).is_some_and(|(inc, c)| inc == income && c == cat))
         .filter_map(|t| {
@@ -313,7 +340,7 @@ mod tests {
         let mut hist = History::new();
         hist.insert("2026-11-01".into(), BTreeMap::from([("USD".to_string(), 30.0)]));
         let now = BTreeMap::from([("USD".to_string(), 32.0)]);
-        let r = build(&st, &hist, &now, "", 3, "2026-11-30", &|_, _| 0.0);
+        let r = build(&st, &hist, &now, "", "", 3, "2026-11-30", &|_, _| 0.0);
         assert_eq!(r.months.iter().map(|m| m.month.as_str()).collect::<Vec<_>>(), vec!["2026-10", "2026-11"]);
         let oct = &r.months[0];
         assert_eq!((oct.income, oct.expense), (5000.0, 310.0));
@@ -333,18 +360,42 @@ mod tests {
         assert_eq!(at("2026-11-30").acc[1], 3060.0);
         assert_eq!(r.trend.last().unwrap().v, 5700.0 - 200.0 + 50.0 - 1000.0 - 99.0 + 3060.0);
         // 分類明細
-        let rows = rows(&st, &hist, &now, "", "2026-11", "", "餐飲", false);
+        let rows = rows(&st, &hist, &now, "", "", "2026-11", "", "餐飲", false);
         assert_eq!(rows.iter().map(|x| x.amount).collect::<Vec<_>>(), vec![-200.0, 50.0]);
-        let rows2 = super::rows(&st, &hist, &now, "b", "", "2026-01-01", "利息", true);
+        let rows2 = super::rows(&st, &hist, &now, "", "b", "", "2026-01-01", "利息", true);
         assert_eq!((rows2.len(), rows2[0].twd), (1, 60.0));
     }
 
     #[test]
     fn long_range_is_sampled() {
         let st = store();
-        let r = build(&st, &History::new(), &BTreeMap::new(), "a", 0, "2029-12-31", &|_, _| 0.0);
+        let r = build(&st, &History::new(), &BTreeMap::new(), "", "a", 0, "2029-12-31", &|_, _| 0.0);
         assert!(r.trend.len() <= MAX_POINTS + 1);
         assert_eq!(r.trend.last().unwrap().d, "2029-12-31");
         assert_eq!(months_back(parse("2026-03-15").unwrap(), 6), parse("2025-10-01").unwrap());
+    }
+
+    #[test]
+    fn life_and_stock_scopes() {
+        let mut st = store();
+        // b 當交割戶, s 是證券帳戶
+        let mut s = st.accounts[0].clone();
+        s.id = "s".into();
+        s.kind = "stock".into();
+        s.wallets.clear();
+        s.stock = Some(super::super::stock::StockInfo { settle: "b".into(), ..Default::default() });
+        st.accounts.push(s);
+        let ids = |scope: &str, acc: &str| {
+            let r = build(&st, &History::new(), &BTreeMap::from([("USD".to_string(), 30.0)]), scope, acc, 0, "2026-11-30", &|_, _| 0.0);
+            r.accounts.into_iter().map(|a| a.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids("", ""), vec!["a", "b", "s"]);
+        assert_eq!(ids("life", ""), vec!["a"]);
+        assert_eq!(ids("stock", ""), vec!["b", "s"]);
+        assert_eq!(ids("stock", "b"), vec!["b"]);
+        assert!(ids("life", "b").is_empty());
+        let now = BTreeMap::from([("USD".to_string(), 30.0)]);
+        assert_eq!(rows(&st, &History::new(), &now, "life", "", "", "2026-01-01", "利息", true).len(), 0);
+        assert_eq!(rows(&st, &History::new(), &now, "stock", "", "", "2026-01-01", "利息", true).len(), 1);
     }
 }

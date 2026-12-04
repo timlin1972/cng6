@@ -903,8 +903,8 @@ impl Shared {
         Ok(account_view(&copy, acc, &fx.rates, &BTreeMap::new()).views)
     }
 
-    /// 統計: 每月收支與總資產走勢(account 空字串 = 全部帳戶; months 0 = 全部)
-    pub fn report(&self, account: &str, months: u32) -> report::Report {
+    /// 統計: 每月收支與總資產走勢(scope: ""/"life"/"stock"; account 空字串 = 範圍內全部帳戶; months 0 = 全部)
+    pub fn report(&self, scope: &str, account: &str, months: u32) -> report::Report {
         let now = self.0.fx.get().rates;
         let hist = self.0.fx.history();
         let st = self.0.store.lock().unwrap();
@@ -912,7 +912,7 @@ impl Shared {
         let pending = self.0.quotes.ensure_history(&stock::traded_codes(&st, ""));
         let closes = self.0.quotes.closes();
         let price = |code: &str, d: &str| closes.get(code).and_then(|m| m.range(..=d.to_string()).next_back().map(|(_, v)| *v));
-        let mut r = report::build(&st, &hist, &now, account, months, &today(), &|acc: &str, d: &str| stock::value_on(&st, acc, d, &price));
+        let mut r = report::build(&st, &hist, &now, scope, account, months, &today(), &|acc: &str, d: &str| stock::value_on(&st, acc, d, &price));
         r.stock_pending = pending;
         r
     }
@@ -1016,11 +1016,11 @@ impl Shared {
     }
 
     /// 統計裡某個分類的交易(month 空字串 = 從 from 到今天)
-    pub fn report_rows(&self, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<report::Row> {
+    pub fn report_rows(&self, scope: &str, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<report::Row> {
         let now = self.0.fx.get().rates;
         let hist = self.0.fx.history();
         let st = self.0.store.lock().unwrap();
-        report::rows(&st, &hist, &now, account, month, from, cat, income)
+        report::rows(&st, &hist, &now, scope, account, month, from, cat, income)
     }
 
     pub fn import(&self, req: &ImportReq) -> Result<usize, String> {
