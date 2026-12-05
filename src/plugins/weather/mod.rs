@@ -2,14 +2,17 @@
 //!
 //! 資料來自 Open-Meteo(免費, 不需要 API key), 在背景 thread 定時更新;
 //! 網頁伺服器透過 [`Shared`] 讀取。地點存在設定 `weather.locations`(名稱@緯度,經度;…)。
+//!
+//! 「目前位置」: 網頁用瀏覽器的定位(連進來的那台裝置的位置, 不是這台 server 的)要天氣,
+//! 見 [`Shared::here`]; 同一帶(約 5 公里)的結果共用 15 分鐘。
 
 pub mod api;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -22,6 +25,10 @@ use api::{Forecast, Location};
 /// 預設沒有城市, 用 weather add 加入
 const DEFAULT_LOCATIONS: &str = "";
 const DEFAULT_INTERVAL_MIN: u64 = 15;
+/// 目前位置的天氣多久重抓一次
+const HERE_TTL: Duration = Duration::from_secs(15 * 60);
+/// 目前位置的快取: 經緯度四捨五入到 0.05 度(約 5 公里)
+const HERE_GRID: f64 = 20.0;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct City {
@@ -37,6 +44,8 @@ pub struct City {
 struct Inner {
     cities: RwLock<Vec<City>>,
     version: AtomicU64,
+    /// 目前位置: 格子 → (抓的時間, 天氣)
+    here: Mutex<HashMap<(i64, i64), (Instant, City)>>,
 }
 
 /// 和網頁伺服器共用的狀態
@@ -58,6 +67,40 @@ impl Shared {
 
     fn bump(&self) {
         self.0.version.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 某個位置(瀏覽器定位)的天氣; 會連網, 在 blocking thread 呼叫
+    pub fn here(&self, lat: f64, lon: f64) -> Result<City, String> {
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err("經緯度超出範圍".into());
+        }
+        let key = ((lat * HERE_GRID).round() as i64, (lon * HERE_GRID).round() as i64);
+        let old = self.0.here.lock().unwrap().get(&key).cloned();
+        if let Some((t, c)) = &old
+            && t.elapsed() < HERE_TTL
+        {
+            return Ok(c.clone());
+        }
+        // 地名不會變: 用上次查到的
+        let name = match &old {
+            Some((_, c)) => c.loc.name.clone(),
+            None => api::reverse_name(lat, lon).unwrap_or_else(|| "目前位置".into()),
+        };
+        let loc = Location { name, lat, lon };
+        let forecast = api::fetch(&loc)?;
+        let city = City {
+            loc,
+            forecast: Some(forecast),
+            updated: Some(chrono::Local::now().format("%H:%M").to_string()),
+            error: None,
+        };
+        let mut here = self.0.here.lock().unwrap();
+        // 不要無限增加(很多不同地點連進來)
+        if here.len() > 50 {
+            here.retain(|_, (t, _)| t.elapsed() < HERE_TTL);
+        }
+        here.insert(key, (Instant::now(), city.clone()));
+        Ok(city)
     }
 
     /// 換成新的地點清單(保留同名地點已經抓到的資料)

@@ -273,6 +273,51 @@ fn nominatim(
     }))
 }
 
+#[derive(Deserialize)]
+struct NomReverse {
+    address: Option<NomReverseAddress>,
+}
+
+#[derive(Deserialize)]
+struct NomReverseAddress {
+    suburb: Option<String>,
+    city_district: Option<String>,
+    town: Option<String>,
+    village: Option<String>,
+    city: Option<String>,
+    county: Option<String>,
+    state: Option<String>,
+}
+
+/// 經緯度 → 地名(行政區, 例如「新店區」), 用 OpenStreetMap Nominatim; 找不到是 None
+pub fn reverse_name(lat: f64, lon: f64) -> Option<String> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .new_agent();
+    let r: NomReverse = agent
+        .get("https://nominatim.openstreetmap.org/reverse")
+        .header("User-Agent", "cng6-weather/0.1")
+        .query("lat", format!("{lat:.4}"))
+        .query("lon", format!("{lon:.4}"))
+        .query("format", "jsonv2")
+        .query("zoom", "14")
+        .query("accept-language", "zh-TW")
+        .call()
+        .ok()?
+        .body_mut()
+        .read_json()
+        .ok()?;
+    let a = r.address?;
+    a.suburb
+        .or(a.city_district)
+        .or(a.town)
+        .or(a.village)
+        .or(a.city)
+        .or(a.county)
+        .or(a.state)
+}
+
 /// 找地點: 內建縣市 → Nominatim(台灣, 可以寫「台北市中山區」) → Open-Meteo(全球)
 pub fn find_location(query: &str) -> Result<Found, String> {
     if let Some(loc) = builtin(query) {

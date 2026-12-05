@@ -1,4 +1,5 @@
 // cng6 天氣: 目前天氣、警示、逐小時與 7 天預報(PC 視窗與手機共用)
+// 「目前位置」: 用瀏覽器的定位(看網頁的這台裝置的位置, 不是 server 的), 第一次要按按鈕允許定位
 "use strict";
 
 const WeatherApp = (() => {
@@ -40,6 +41,14 @@ const WeatherApp = (() => {
     75: "大雪", 77: "雪粒", 80: "陣雨", 81: "較強陣雨", 82: "強陣雨", 85: "陣雪", 86: "陣雪", 95: "雷雨", 96: "雷雨伴有冰雹", 99: "雷雨伴有冰雹",
   };
   const desc = (c) => DESC[c] || "未知";
+  /** 定位圖示 + 文字 */
+  function pinLabel(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.innerHTML = `<svg class="wx-pin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12zM12 12.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z" fill="currentColor" fill-rule="evenodd"/></svg>`;
+    el.append(text);
+    return el;
+  }
   function icon(code, day = true, cls = "wx-icon") {
     const s = document.createElement("span");
     s.className = cls;
@@ -87,6 +96,54 @@ const WeatherApp = (() => {
     let selected = null;
     let closed = false;
     let lastKey = "";
+    // ---- 目前位置 ----
+    const HERE = "\u0000here";
+    const HERE_KEY = "cng6.weather.here";
+    let hereOn = false;
+    try {
+      hereOn = localStorage.getItem(HERE_KEY) === "1";
+    } catch {}
+    /** { city, error, busy, at } */
+    const here = { city: null, error: "", busy: false, at: 0 };
+    if (hereOn) selected = HERE;
+
+    function locate() {
+      if (here.busy) return;
+      if (!window.isSecureContext || !navigator.geolocation) {
+        here.error = "這個瀏覽器不能定位(要用 https 連線)";
+        return render();
+      }
+      here.busy = true;
+      here.error = "";
+      render();
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          try {
+            const r = await fetch(`/api/weather/here?lat=${pos.coords.latitude.toFixed(4)}&lon=${pos.coords.longitude.toFixed(4)}`, { cache: "no-store" });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+            here.city = d;
+            here.at = Date.now();
+            if (!hereOn) {
+              hereOn = true;
+              try {
+                localStorage.setItem(HERE_KEY, "1");
+              } catch {}
+            }
+          } catch (e) {
+            here.error = `取得天氣失敗: ${e.message}`;
+          }
+          here.busy = false;
+          if (!closed) render();
+        },
+        (err) => {
+          here.busy = false;
+          here.error = err.code === 1 ? "沒有定位權限: 請在瀏覽器的網站設定允許「位置」" : `無法定位: ${err.message}`;
+          if (!closed) render();
+        },
+        { enableHighAccuracy: false, timeout: 20000, maximumAge: 10 * 60 * 1000 },
+      );
+    }
 
     function toast(text, ok = true) {
       toastEl.textContent = text;
@@ -105,7 +162,10 @@ const WeatherApp = (() => {
       return r;
     }
 
-    el.querySelector('[data-act="refresh"]').addEventListener("click", () => run("/weather refresh"));
+    el.querySelector('[data-act="refresh"]').addEventListener("click", () => {
+      if (selected === HERE) return locate();
+      run("/weather refresh");
+    });
     el.querySelector('[data-act="add"]').addEventListener("click", () => {
       const name = prompt("加入城市(例如 台北、花蓮、新店區、Tokyo)");
       if (name && name.trim()) run(`/weather add ${name.trim()}`);
@@ -113,24 +173,40 @@ const WeatherApp = (() => {
 
     function render() {
       const cities = data.cities;
-      if (!cities.find((c) => c.name === selected)) selected = cities[0]?.name;
-      // 城市切換
+      if (selected !== HERE && !cities.find((c) => c.name === selected)) selected = hereOn ? HERE : (cities[0]?.name ?? (data.loaded ? HERE : null));
+      // 城市切換(第一個是目前位置)
       citiesEl.replaceChildren();
-      citiesEl.hidden = cities.length < 2;
-      for (const c of cities) {
-        const b = h("button", `wx-city ${c.name === selected ? "on" : ""}`);
-        b.append(h("span", null, c.name));
-        if (c.forecast) b.append(h("b", null, t(c.forecast.current.temp)));
-        if (c.forecast?.alerts.length) b.append(h("span", "wx-city-alert", "▲"));
+      const tabs = [{ key: HERE, label: "目前位置", c: here.city }, ...cities.map((c) => ({ key: c.name, label: c.name, c }))];
+      for (const { key, label, c } of tabs) {
+        const b = h("button", `wx-city ${key === selected ? "on" : ""}`);
+        b.append(key === HERE ? pinLabel("span", null, label) : h("span", null, label));
+        if (c?.forecast) b.append(h("b", null, t(c.forecast.current.temp)));
+        if (c?.forecast?.alerts.length) b.append(h("span", "wx-city-alert", "▲"));
         b.addEventListener("click", () => {
-          selected = c.name;
+          selected = key;
+          // 開過定位: 切過來時資料太舊就重新定位
+          if (key === HERE && hereOn && Date.now() - here.at > 10 * 60 * 1000) locate();
           render();
         });
         citiesEl.appendChild(b);
       }
-      const city = cities.find((c) => c.name === selected);
+      const isHere = selected === HERE;
+      const city = isHere ? here.city : cities.find((c) => c.name === selected);
       updatedEl.textContent = city?.updated ? `${city.updated} 更新` : "";
       content.replaceChildren();
+      if (isHere && (!city || here.busy || here.error)) {
+        const box = h("div", "wx-empty wx-here");
+        if (here.busy) box.append(h("div", null, "定位中…"));
+        else {
+          if (here.error) box.append(h("div", "wx-here-err", here.error));
+          box.append(h("div", null, "用這台裝置(手機、電腦)現在的位置看天氣, 不是 server 的位置。"));
+          const b = h("button", "wx-btn", here.error ? "再試一次" : "使用這台裝置的位置");
+          b.addEventListener("click", locate);
+          box.append(b);
+        }
+        content.append(box);
+        return;
+      }
       if (!city) {
         content.append(h("div", "wx-empty", data.loaded ? "還沒有設定城市, 按右上角「＋ 城市」加入" : "讀取中…"));
         return;
@@ -145,7 +221,7 @@ const WeatherApp = (() => {
       // ---- 目前天氣 ----
       const hero = h("section", "wx-hero");
       const left = h("div", "wx-hero-main");
-      left.append(h("div", "wx-place", city.name));
+      left.append(isHere ? pinLabel("div", "wx-place", city.name) : h("div", "wx-place", city.name));
       const tempRow = h("div", "wx-temp-row");
       tempRow.append(icon(f.current.code, f.current.is_day, "wx-icon big"), h("span", "wx-temp", t(f.current.temp)));
       left.append(tempRow, h("div", "wx-desc", desc(f.current.code)));
@@ -163,7 +239,8 @@ const WeatherApp = (() => {
       }
       const more = h("button", "wx-more", "⋯");
       more.title = "城市設定";
-      hero.append(left, right, more);
+      hero.append(left, right);
+      if (!isHere) hero.append(more);
       content.append(hero);
       // ⋯: 展開城市設定按鈕
       const acts = h("div", "wx-city-actions");
@@ -287,8 +364,15 @@ const WeatherApp = (() => {
         render();
       }
     }
-    const timer = setInterval(() => !closed && !document.hidden && load(), 30000);
+    const timer = setInterval(() => {
+      if (closed || document.hidden) return;
+      load();
+      // 目前位置: 每 15 分鐘重新定位、更新
+      if (hereOn && selected === HERE && Date.now() - here.at > 15 * 60 * 1000) locate();
+    }, 30000);
     load();
+    // 之前允許過定位: 直接定位(不會再跳出詢問)
+    if (hereOn) locate();
     return () => {
       closed = true;
       clearInterval(timer);

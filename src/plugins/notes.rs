@@ -713,6 +713,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let s = Shared::new();
         *s.dir.write().unwrap() = dir.clone();
+        // 不要讀到這台真正的共用資料夾
+        s.shared.set_dir(dir.join(".no-shared"));
         let p = s.create("購物", "# 清單\n買牛奶和雞蛋\n電費單").unwrap();
         assert_eq!(p, "購物.md");
         assert_eq!(s.create("購物", "").unwrap(), "購物 2.md");
@@ -759,6 +761,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let s = Shared::new();
         *s.dir.write().unwrap() = dir.clone();
+        // 不要讀到這台真正的共用資料夾
+        s.shared.set_dir(dir.join(".no-shared"));
         let a = s.create("購物", "牛奶").unwrap();
         let b = s.create("日記", "今天買了 [[購物|東西]]").unwrap();
         // b 比較新, 排在前面; 釘選 a 之後 a 在前

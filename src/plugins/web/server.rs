@@ -379,6 +379,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .with_state(state.services.worldclock.clone());
     let weather = Router::new()
         .route("/api/weather", get(weather_api::info))
+        .route("/api/weather/here", get(weather_api::here))
         .with_state(state.services.weather.clone());
     let music = Router::new()
         .route("/api/music", get(music_api::info))

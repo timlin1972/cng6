@@ -500,3 +500,22 @@
 .wx-mobile .wx-updated {
   margin-right: auto;
 }
+
+/* 目前位置: 還沒定位時的說明與按鈕 */
+.wx-here {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.wx-here-err {
+  color: var(--wx-critical);
+}
+
+.wx-pin {
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 3px;
+  vertical-align: -0.12em;
+}
