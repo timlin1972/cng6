@@ -39,6 +39,7 @@ use super::mail_api;
 use super::term_api;
 use super::todo_api;
 use super::calendar_api;
+use super::claude_api;
 use super::drop_api;
 use super::invoice_api;
 use super::music_api;
@@ -139,6 +140,7 @@ pub struct Services {
     pub ai: crate::plugins::ai::Shared,
     pub oldplace: crate::plugins::oldplace::Shared,
     pub assets: crate::plugins::assets::Shared,
+    pub claude: crate::plugins::claude::Shared,
 }
 
 /// 啟動伺服器。成功時回傳 handle 與要顯示的提示訊息。
@@ -377,6 +379,10 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
     let worldclock = Router::new()
         .route("/api/worldclock", get(worldclock_api::info))
         .with_state(state.services.worldclock.clone());
+    let claude = Router::new()
+        .route("/api/claude/usage", get(claude_api::usage))
+        .route("/api/claude/statusline", post(claude_api::statusline))
+        .with_state(state.services.claude.clone());
     let weather = Router::new()
         .route("/api/weather", get(weather_api::info))
         .route("/api/weather/here", get(weather_api::here))
@@ -406,6 +412,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(music)
         .merge(weather)
         .merge(worldclock)
+        .merge(claude)
         .merge(update)
         .merge(mail)
         .merge(term)

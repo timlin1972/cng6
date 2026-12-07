@@ -1,0 +1,25 @@
+{
+  "Author": "cng6",
+  "Name": "Claude Usage",
+  "Description": "Claude Code 5 小時 / 每週額度用量(資料來自 cng6)",
+  "Icon": "resources/icon.png",
+  "Version": "1.0.0",
+  "CodePath": "plugin/app.js",
+  "Type": "JavaScript",
+  "UUID": "com.ulanzi.ulanzistudio.claudeusage",
+  "Actions": [
+    {
+      "Name": "Claude 5H / 7D",
+      "Icon": "resources/icon.png",
+      "PropertyInspectorPath": "property-inspector/inspector.html",
+      "Tooltip": "顯示 Claude Code 5 小時與每週用量, 按一下立即更新",
+      "UUID": "com.ulanzi.ulanzistudio.claudeusage.usage",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "resources/icon.png" }]
+    }
+  ],
+  "OS": [
+    { "Platform": "windows", "MinimumVersion": "10" },
+    { "Platform": "mac", "MinimumVersion": "10.11" }
+  ]
+}

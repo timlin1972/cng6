@@ -2,6 +2,7 @@ pub mod ai;
 pub mod assets;
 pub mod books;
 pub mod calendar;
+pub mod claude;
 pub mod cluster;
 pub mod drop;
 pub mod files;

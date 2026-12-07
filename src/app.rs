@@ -187,6 +187,9 @@ impl App {
         app.register(Box::new(Weather::new(weather.clone())));
         let worldclock = worldclock::Shared::new();
         app.register(Box::new(WorldClock::new(worldclock.clone())));
+        // Claude Code 額度: statusLine 送來的用量, 給 Ulanzi 按鍵讀
+        let claude = crate::plugins::claude::Shared::new();
+        app.register(Box::new(crate::plugins::claude::Claude::new(claude.clone())));
         // 電子書: plugin 負責書庫與轉檔, web 提供閱讀器
         let books = books::Shared::new();
         app.register(Box::new(Books::new(books.clone())));
@@ -369,6 +372,7 @@ impl App {
                 push,
                 ai,
                 oldplace,
+                claude,
                 assets,
             },
         )));

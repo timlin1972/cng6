@@ -7,6 +7,7 @@
 mod ai_api;
 mod assets_api;
 mod books_api;
+mod claude_api;
 mod cli_api;
 mod cluster_api;
 mod files_api;
