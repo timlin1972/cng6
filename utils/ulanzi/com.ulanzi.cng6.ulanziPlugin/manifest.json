@@ -1,0 +1,45 @@
+{
+  "Author": "cng6",
+  "Name": "CNG6",
+  "Description": "cng6 的資訊按鍵: Claude Code 額度、天氣、世界時間",
+  "Icon": "resources/plugin.png",
+  "Category": "CNG6",
+  "CategoryIcon": "resources/plugin.png",
+  "Version": "2.0.0",
+  "CodePath": "plugin/app.js",
+  "Type": "JavaScript",
+  "UUID": "com.ulanzi.ulanzistudio.cng6",
+  "Actions": [
+    {
+      "Name": "Claude 5H / 7D",
+      "Icon": "resources/claude.png",
+      "PropertyInspectorPath": "property-inspector/inspector.html",
+      "Tooltip": "Claude Code 5 小時與每週額度用量, 按一下立即更新",
+      "UUID": "com.ulanzi.ulanzistudio.cng6.claude",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "resources/claude.png" }]
+    },
+    {
+      "Name": "天氣",
+      "Icon": "resources/weather.png",
+      "PropertyInspectorPath": "property-inspector/inspector.html",
+      "Tooltip": "cng6 天氣, 按一下換下一個城市",
+      "UUID": "com.ulanzi.ulanzistudio.cng6.weather",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "resources/weather.png" }]
+    },
+    {
+      "Name": "世界時間",
+      "Icon": "resources/worldclock.png",
+      "PropertyInspectorPath": "property-inspector/inspector.html",
+      "Tooltip": "cng6 世界時間, 按一下換下一個城市",
+      "UUID": "com.ulanzi.ulanzistudio.cng6.worldclock",
+      "Controllers": ["Keypad"],
+      "States": [{ "Image": "resources/worldclock.png" }]
+    }
+  ],
+  "OS": [
+    { "Platform": "windows", "MinimumVersion": "10" },
+    { "Platform": "mac", "MinimumVersion": "10.11" }
+  ]
+}
