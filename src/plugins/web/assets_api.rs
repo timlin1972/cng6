@@ -23,7 +23,7 @@
 //! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
 //! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
 //! - POST   /api/assets/import                  確認匯入
-//! - GET    /api/assets/stock/{id}/trades       證券帳戶的買賣(新的在前, 含已實現損益與交割戶那筆)
+//! - GET    /api/assets/stock/{id}/trades       證券帳戶的買賣(新的在前, 含已實現損益)
 //! - POST   /api/assets/stock/{id}/trades       新增 {trades:[...], hashes:[...]}(手動一筆或截圖匯入多筆)
 //! - PUT    /api/assets/trades/{id}             修改一筆; DELETE 刪除
 //! - GET    /api/assets/stock/{id}/lookup?code=&shares=&price=  查代號: 名稱、現價、手續費和稅的估算

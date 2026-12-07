@@ -8,7 +8,7 @@
 //! - 轉帳(`transfer`): 自己的帳戶之間(或同一帳戶的不同幣別: 換匯), 兩邊各一筆交易, 用 link 連在一起
 //! - 匯率(`fx`): 每天抓一次, 外幣換成台幣算總資產
 //! - 統計(`report`): 每月收支(依分類)、總資產走勢
-//! - 證券帳戶(`stock`): 台股每筆買賣、持股與損益, 交割戶自動入帳; 報價(`quotes`)
+//! - 證券帳戶(`stock`): 台股每筆買賣、持股與損益(和銀行帳戶各記各的); 報價(`quotes`)
 //! - 全部存在 `assets.json`, 只存一台(和 AI 同一台, 網頁的請求會轉過去)
 
 use std::collections::BTreeMap;
@@ -68,7 +68,7 @@ pub struct Account {
     /// 自己設定的圖示(assets-icons/<id>.png)的版本; 0 = 沒有
     #[serde(default, skip_serializing_if = "is_zero")]
     pub icon: i64,
-    /// 證券帳戶: 交割戶、手續費
+    /// 證券帳戶: 對應的銀行帳戶、手續費
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock: Option<stock::StockInfo>,
 }
@@ -560,6 +560,16 @@ impl Shared {
                 }
             }
         }
+        // 證券帳戶和銀行帳戶不再連動: 舊版自動記到銀行帳戶的交割、股利刪掉(只做一次, 之後就沒有了)
+        let before = (st.txns.len(), st.txns.iter().filter(|t| t.xfer == "stock").count());
+        let stocks: Vec<String> = st.accounts.iter().filter(|a| a.kind == "stock").map(|a| a.id.clone()).collect();
+        for id in &stocks {
+            stock::sync(&mut st, id);
+        }
+        if before != (st.txns.len(), st.txns.iter().filter(|t| t.xfer == "stock").count()) {
+            // 存不了也沒關係: 記憶體裡已經改好, 下次修改資料時會一起存
+            let _ = self.save(&st);
+        }
         *self.0.store.lock().unwrap() = st;
         let fx_path = path.with_file_name("assets-fx.json");
         self.0.fx.set_file(fx_path);
@@ -614,11 +624,7 @@ impl Shared {
             all.extend(compute(&st, acc, w, &fx.rates).1);
         }
         for v in all.iter_mut() {
-            v.peer = transfer::peer_of(&st, &v.txn).or_else(|| {
-                let id = stock::peer_account(&v.txn)?;
-                let a = st.accounts.iter().find(|a| a.id == id)?;
-                Some(transfer::Peer { id: String::new(), account: id, name: a.name.clone(), cur: "TWD".into(), amount: -v.txn.amount, date: v.txn.date.clone() })
-            });
+            v.peer = transfer::peer_of(&st, &v.txn);
         }
         let cps = st.checkpoints.iter().filter(|c| c.account == account).cloned().collect();
         Ok((all, cps))
@@ -671,11 +677,11 @@ impl Shared {
             if (acc.kind == "stock") != (kind == "stock") {
                 return Err("證券帳戶和銀行帳戶、信用卡不能互換".into());
             }
-            // 當別人的交割戶時要有台幣
+            // 是證券帳戶對應的銀行帳戶時要有台幣
             if (kind != "bank" || !wallets.iter().any(|w| w.cur == "TWD"))
                 && let Some(o) = st.accounts.iter().find(|o| o.stock.as_ref().is_some_and(|i| i.settle == id))
             {
-                return Err(format!("這個帳戶是「{}」的交割戶, 要是有台幣的銀行帳戶", o.name));
+                return Err(format!("這個帳戶是「{}」對應的銀行帳戶, 要是有台幣的銀行帳戶", o.name));
             }
             let info = if kind == "stock" { Some(stock::check_info(&input.stock.clone().unwrap_or_default(), st, id)?) } else { None };
             for w in &acc.wallets {
@@ -718,7 +724,7 @@ impl Shared {
             st.txns.retain(|t| t.account != id);
             st.checkpoints.retain(|c| c.account != id);
             st.trades.retain(|t| t.account != id);
-            // 證券帳戶: 交割戶那邊自動記的刪掉, 銀行截圖來的留著
+            // 舊版自動記到銀行帳戶的交割刪掉
             stock::sync(st, id);
             transfer::tidy_links(st);
             Ok(())
@@ -936,7 +942,7 @@ impl Shared {
         self.0.quotes.cached_name(&code).or_else(|| self.0.quotes.lookup(&code).ok().map(|q| q.name)).unwrap_or_default()
     }
 
-    /// 改完交易: 算一遍(不能賣超過持有), 交割戶跟著更新
+    /// 改完交易: 算一遍(不能賣超過持有)
     fn after_trades(st: &mut Store, account: &str) -> Result<(), String> {
         stock::replay(st, account, None)?;
         stock::sync(st, account);

@@ -139,7 +139,7 @@ impl<'a> Series<'a> {
     }
 }
 
-/// 證券資產: 證券帳戶與它們的交割戶
+/// 證券資產: 證券帳戶與它們對應的銀行帳戶
 fn stock_side(st: &Store) -> Vec<&str> {
     st.accounts
         .iter()
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn life_and_stock_scopes() {
         let mut st = store();
-        // b 當交割戶, s 是證券帳戶
+        // b 是對應的銀行帳戶, s 是證券帳戶
         let mut s = st.accounts[0].clone();
         s.id = "s".into();
         s.kind = "stock".into();

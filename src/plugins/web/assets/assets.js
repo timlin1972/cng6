@@ -267,7 +267,7 @@ const AssetsApp = (() => {
     let rep = null;
     let repMonth = "";
     let repKind = "out";
-    /** 統計範圍: ""(總資產)、"life"(生活資產: 證券以外)、"stock"(證券資產: 證券帳戶與交割戶) */
+    /** 統計範圍: ""(總資產)、"life"(生活資產: 證券以外)、"stock"(證券資產: 證券帳戶與對應的銀行帳戶) */
     let repScope = "";
     const SCOPE_NAME = { "": "總資產", life: "生活資產", stock: "證券資產" };
     let repCat = "";
@@ -571,7 +571,7 @@ const AssetsApp = (() => {
       days.append(field("每月結帳日", sday), field("繳款截止日", dday));
       const cardBox = h("div", "at-form");
       cardBox.append(days, field("信用額度", limit));
-      // 證券帳戶: 交割戶與手續費
+      // 證券帳戶: 對應的銀行帳戶與手續費
       const si = (a && a.stock) || { settle: "", discount: 1, min_fee: 20, min_fee_odd: 1 };
       const settle = h("select");
       settle.append(new Option("(不設定)", ""));
@@ -583,7 +583,7 @@ const AssetsApp = (() => {
       const stockBox = h("div", "at-form");
       const fees = h("div", "at-inline");
       fees.append(field("手續費折數", disc), field("整股最低", minFee), field("零股最低", minOdd));
-      stockBox.append(field("交割戶", settle), h("div", "at-hint", "買賣的錢從這個銀行帳戶進出: 同一天的買賣淨額在 2 個工作天後自動記一筆(之前匯入的銀行截圖有同樣金額就直接連上)。現金股利也記在這裡。"), fees, h("div", "at-hint", "手續費 = 成交金額 × 0.1425% × 折數 / 10(例如 2.8 折填 2.8), 新增交易時用來預填; 截圖上有就用截圖的。月退(下單時收原價、之後每月退)的券商填 10, 每月的退款用「手續費退款」記。"));
+      stockBox.append(field("對應的銀行帳戶", settle), h("div", "at-hint", "只用來在收支統計把它算進「證券資產」。證券帳戶只管股票, 買賣、股利不會記到這個銀行帳戶; 銀行帳戶的進出照樣匯入銀行的明細。"), fees, h("div", "at-hint", "手續費 = 成交金額 × 0.1425% × 折數 / 10(例如 2.8 折填 2.8), 新增交易時用來預填; 截圖上有就用截圖的。月退(下單時收原價、之後每月退)的券商填 10, 每月的退款用「手續費退款」記。"));
       const bankField = field("銀行", bank);
       const last4Field = field("帳號末幾碼", last4);
       if (!a) body.append(seg);
@@ -1443,14 +1443,6 @@ const AssetsApp = (() => {
       item("已實現損益", money(int(sv.realized), "", { plus: true }), sv.rebates > 0 ? `含手續費退款 ${money(int(sv.rebates), "")}` : "扣掉手續費、稅", upDown(sv.realized));
       item("現金股利", money(int(sv.dividends), ""), "全部合計");
       box.append(sum);
-      if (!a.stock || !a.stock.settle) {
-        const w = h("div", "at-warnbox");
-        const b = h("button", "at-link", "設定交割戶");
-        b.type = "button";
-        b.onclick = () => editAccount(a);
-        w.append(h("span", null, "還沒設定交割戶, 買賣和股利不會記到銀行帳戶。"), b);
-        box.append(w);
-      }
       const act = h("div", "at-sactions");
       const imp = h("button", "at-btn", "匯入截圖");
       imp.type = "button";
@@ -1515,11 +1507,6 @@ const AssetsApp = (() => {
         else if (t.side === "init") tags.append(h("span", "at-tnote", `${shares(t.shares)} · 均價 ${money(t.price, "")}`));
         else if (t.side === "stock_div") tags.append(h("span", "at-tnote", `+${shares(t.shares)}`));
         if (t.fee || t.tax) tags.append(h("span", "at-tnote", `手續費 ${money(t.fee, "")}${t.tax ? ` · 稅 ${money(t.tax, "")}` : ""}`));
-        if (t.settle) {
-          if (t.settle.mismatch) tags.append(h("span", "at-tag bad", `交割金額不符: 銀行 ${money(t.settle.amount, "")}`));
-          else if (t.settle.src === "trade") tags.append(h("span", "at-tag wait", `${md(t.settle.date)} ${t.side === "cash_div" || t.side === "rebate" ? "入帳" : "交割"} · 等銀行入帳`));
-          else tags.append(h("span", "at-tag xfer", `${md(t.settle.date)} ${t.side === "cash_div" || t.side === "rebate" ? "入帳" : "交割"}`));
-        }
         if (t.note) tags.append(h("span", "at-tnote", t.note));
         mid.append(tags);
         const right = h("div", "at-tright");
@@ -1581,7 +1568,7 @@ const AssetsApp = (() => {
       const fTax = field("交易稅", tax);
       fFees.append(fFee, fTax);
       const fAmount = field("股利金額", amount);
-      const rebHint = h("div", "at-hint", "月退: 下單時照原價收手續費, 之後每月把折扣退到交割戶。記在這裡會算進已實現損益; 交割戶已經有這筆入帳(匯入的銀行截圖)會直接連上。備註可以寫是哪個月的。");
+      const rebHint = h("div", "at-hint", "月退: 下單時照原價收手續費, 之後每月退回。記在這裡會算進已實現損益(銀行帳戶那筆入帳照樣從銀行明細匯入)。備註可以寫是哪個月的。");
       const fCost = field("總成本", cost);
       if (!t) body.append(seg);
       body.append(fDate, fCode, fSh, fPrice, fFees, fAmount, rebHint, fCost, field("備註", note), total);
@@ -2109,8 +2096,7 @@ const AssetsApp = (() => {
         const mid = h("div", "at-tmid");
         mid.append(h("span", "at-tdesc", t.desc || "(沒有摘要)"));
         const tags = h("div", "at-ttags");
-        if (t.peer && t.xfer === "stock") tags.append(h("span", "at-tag xfer", `${t.amount > 0 ? "←" : "→"} ${t.peer.name}`));
-        else if (t.peer) tags.append(h("span", "at-tag xfer", t.xfer === "in" ? `← ${t.peer.account === t.account ? t.peer.cur : t.peer.name}` : `→ ${t.peer.account === t.account ? t.peer.cur : t.peer.name}`));
+        if (t.peer) tags.append(h("span", "at-tag xfer", t.xfer === "in" ? `← ${t.peer.account === t.account ? t.peer.cur : t.peer.name}` : `→ ${t.peer.account === t.account ? t.peer.cur : t.peer.name}`));
         if (t.category) tags.append(h("span", `at-cat k-${catKind(t.category)}`, t.category));
         else tags.append(h("span", "at-cat none", "未分類"));
         if (t.running == null) tags.append(h("span", "at-tag", "起始日前"));
@@ -2124,8 +2110,7 @@ const AssetsApp = (() => {
         right.append(h("b", t.amount < 0 ? "neg" : "pos", money(Math.abs(t.amount), multi ? t.cur : "")));
         if (t.running != null) right.append(h("small", null, a.kind === "card" ? owedText(-t.running, "") : money(t.running, "")));
         r.append(h("span", "at-tdate", md(t.date)), mid, right);
-        // 股票交割: 到證券帳戶看那天的交易
-        r.onclick = () => (t.xfer === "stock" && t.peer ? select(t.peer.account) : t.link ? openTransfer(t.link) : editTxn(t));
+        r.onclick = () => (t.link ? openTransfer(t.link) : editTxn(t));
         box.append(r);
       }
       if (!shown) box.append(h("div", "at-none", txns.length || cps.length ? "沒有符合的交易" : "還沒有交易。按「匯入截圖」把網銀的交易明細截圖傳上來。"));

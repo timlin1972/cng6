@@ -1,19 +1,18 @@
 //! 證券帳戶(台股): 記每一筆買賣, 算持股(平均成本法)、未實現與已實現損益、股利
 //!
 //! - 交易種類: buy(買進)、sell(賣出)、init(開始記錄前就有的持股, 只記股數和成本)、
-//!   stock_div(配股: 股數增加、成本不變)、cash_div(現金股利: 錢進交割戶)、
-//!   rebate(手續費退款: 月退的券商下單時收原價, 之後每月把折扣退到交割戶; 算進已實現損益, 不用代號)
+//!   stock_div(配股: 股數增加、成本不變)、cash_div(現金股利)、
+//!   rebate(手續費退款: 月退的券商下單時收原價, 之後每月退; 算進已實現損益, 不用代號)
 //! - 零股: 股數不必是 1000 的倍數
-//! - 交割戶(一個台幣銀行帳戶): 同一天的買賣淨額 T+2 在交割戶自動記一筆(分類「證券交割」, 不算收支);
-//!   交割戶已經有同樣金額的交易(之前匯入的銀行截圖)就直接連上, 不重複
-//! - 現金股利: 交割戶記一筆收入(分類「股利」)
+//! - 證券帳戶只管股票(持股、成本、損益、股利), 和銀行帳戶各記各的: 買賣、股利不會記到銀行帳戶,
+//!   銀行那邊的進出由銀行帳戶自己匯入明細。「對應的銀行帳戶」(settle)只用來在收支統計
+//!   把它算進「證券資產」
 
 use std::collections::BTreeMap;
 
-use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 
-use super::{Store, Txn, TxnInput, clean, finite, make_txn, new_id, next_seq, now, valid_date};
+use super::{Store, Txn, clean, finite, new_id, now, valid_date};
 use super::quotes::Quote;
 
 pub const SETTLE: &str = "證券交割";
@@ -30,7 +29,7 @@ fn twenty() -> f64 {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StockInfo {
-    /// 交割戶(銀行帳戶的 id, 空的 = 沒設定)
+    /// 對應的銀行帳戶(id, 空的 = 沒設定): 收支統計把它算進「證券資產」
     #[serde(default)]
     pub settle: String,
     /// 手續費折扣(1 = 不打折, 0.28 = 2.8 折)
@@ -149,7 +148,7 @@ pub struct StockView {
     pub quote_time: String,
     /// 還沒有報價的代號
     pub missing: Vec<String>,
-    /// 交割戶名稱(空的 = 沒設定)
+    /// 對應的銀行帳戶名稱(空的 = 沒設定)
     pub settle_name: String,
 }
 
@@ -160,20 +159,6 @@ pub struct TradeView {
     /// 賣出: 這筆的已實現損益
     #[serde(skip_serializing_if = "Option::is_none")]
     pub realized: Option<f64>,
-    /// 交割戶那邊的交易
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub settle: Option<SettleRef>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SettleRef {
-    pub id: String,
-    pub date: String,
-    pub amount: f64,
-    /// 銀行截圖上的金額和這天的交易加起來對不上
-    pub mismatch: bool,
-    /// "trade"(自動記的, 等銀行截圖)或 "scan"(銀行截圖有了)
-    pub src: String,
 }
 
 fn r2(x: f64) -> f64 {
@@ -188,9 +173,9 @@ pub(super) fn check_info(i: &StockInfo, st: &Store, me: &str) -> Result<StockInf
         return Err("最低手續費不對".into());
     }
     if !i.settle.is_empty() {
-        let a = st.accounts.iter().find(|a| a.id == i.settle && a.id != me).ok_or("找不到交割戶")?;
+        let a = st.accounts.iter().find(|a| a.id == i.settle && a.id != me).ok_or("找不到對應的銀行帳戶")?;
         if a.kind != "bank" || !a.wallets.iter().any(|w| w.cur == "TWD") {
-            return Err("交割戶要是有台幣的銀行帳戶".into());
+            return Err("對應的銀行帳戶要是有台幣的銀行帳戶".into());
         }
     }
     Ok(i.clone())
@@ -446,188 +431,24 @@ pub(super) fn trade_views(st: &Store, account: &str) -> Vec<TradeView> {
         .trades
         .iter()
         .filter(|t| t.account == account)
-        .map(|t| {
-            let link = link_of(t);
-            let settle = st.txns.iter().find(|x| x.xfer == "stock" && x.link == link).map(|x| SettleRef {
-                id: x.id.clone(),
-                date: x.date.clone(),
-                amount: x.amount,
-                mismatch: x.src != "trade" && want_amount(st, t).is_some_and(|w| (w - x.amount).abs() > 0.5),
-                src: x.src.clone(),
-            });
-            TradeView { realized: r.as_ref().and_then(|r| r.per_trade.get(&t.id).copied()), settle, trade: t.clone() }
-        })
+        .map(|t| TradeView { realized: r.as_ref().and_then(|r| r.per_trade.get(&t.id).copied()), trade: t.clone() })
         .collect();
     list.sort_by(|a, b| (b.trade.date.as_str(), b.trade.created).cmp(&(a.trade.date.as_str(), a.trade.created)));
     list
 }
 
-// ---- 交割戶 ----
+// ---- 銀行帳戶 ----
 
-fn link_of(t: &Trade) -> String {
-    match t.side.as_str() {
-        "buy" | "sell" => format!("stk-{}-{}", t.account, t.date),
-        "cash_div" | "rebate" => format!("div-{}-{}", t.account, t.id),
-        _ => String::new(),
-    }
-}
-
-/// 這筆交易所在那組(同一天的買賣)應該交割的金額
-fn want_amount(st: &Store, t: &Trade) -> Option<f64> {
-    match t.side.as_str() {
-        "buy" | "sell" => Some(r2(st.trades.iter().filter(|x| x.account == t.account && x.date == t.date && matches!(x.side.as_str(), "buy" | "sell")).map(|x| x.amount).sum())),
-        "cash_div" | "rebate" => Some(t.amount),
-        _ => None,
-    }
-}
-
-/// 加 n 個工作天(不算週末; 國定假日沒算, 銀行截圖匯入時會對到正確的日期)
-pub fn plus_workdays(d: &str, n: u32) -> String {
-    let Ok(mut x) = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d") else { return d.to_string() };
-    let mut left = n;
-    while left > 0 {
-        x = x.succ_opt().unwrap_or(x);
-        if x.weekday().num_days_from_monday() < 5 {
-            left -= 1;
-        }
-    }
-    x.format("%Y-%m-%d").to_string()
-}
-
-fn day_gap(a: &str, b: &str) -> i64 {
-    let p = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
-    match (p(a), p(b)) {
-        (Some(x), Some(y)) => (y - x).num_days(),
-        _ => i64::MAX / 2,
-    }
-}
-
-struct Want {
-    link: String,
-    /// 成交日(找銀行那筆用)
-    trade_date: String,
-    date: String,
-    amount: f64,
-    desc: String,
-    cat: &'static str,
-}
-
-fn names(list: &[&Trade]) -> String {
-    let mut n: Vec<String> = Vec::new();
-    for t in list {
-        let s = if t.name.is_empty() { t.code.clone() } else { t.name.clone() };
-        if !n.contains(&s) {
-            n.push(s);
-        }
-    }
-    let more = n.len() > 3;
-    n.truncate(3);
-    format!("{}{}", n.join("、"), if more { " 等" } else { "" })
-}
-
-/// 讓交割戶的交易和這個證券帳戶的交易一致(新增、修改、刪除交易, 或改交割戶之後都呼叫)
+/// 證券帳戶和銀行帳戶各記各的: 舊版自動記到交割戶的交易刪掉, 連到銀行截圖的只拿掉連結
+/// (改交易、刪帳戶、讀檔時呼叫)
 pub(super) fn sync(st: &mut Store, account: &str) {
-    let settle = st
-        .accounts
-        .iter()
-        .find(|a| a.id == account)
-        .and_then(|a| a.stock.as_ref())
-        .map(|i| i.settle.clone())
-        .filter(|s| st.accounts.iter().any(|a| &a.id == s && a.wallets.iter().any(|w| w.cur == "TWD")))
-        .unwrap_or_default();
-    let mut wants: Vec<Want> = Vec::new();
-    if !settle.is_empty() {
-        let mut by_day: BTreeMap<&str, Vec<&Trade>> = BTreeMap::new();
-        for t in st.trades.iter().filter(|t| t.account == account) {
-            match t.side.as_str() {
-                "buy" | "sell" => by_day.entry(t.date.as_str()).or_default().push(t),
-                "cash_div" => wants.push(Want {
-                    link: link_of(t),
-                    trade_date: t.date.clone(),
-                    date: t.date.clone(),
-                    amount: t.amount,
-                    desc: format!("股利 {}", if t.name.is_empty() { &t.code } else { &t.name }),
-                    cat: DIVIDEND,
-                }),
-                "rebate" => wants.push(Want {
-                    link: link_of(t),
-                    trade_date: t.date.clone(),
-                    date: t.date.clone(),
-                    amount: t.amount,
-                    desc: if t.note.is_empty() { REBATE.to_string() } else { format!("{REBATE} {}", t.note) },
-                    cat: REBATE,
-                }),
-                _ => {}
-            }
-        }
-        for (d, list) in by_day {
-            let amount = r2(list.iter().map(|t| t.amount).sum());
-            if amount.abs() < 0.005 {
-                continue;
-            }
-            wants.push(Want { link: link_of(list[0]), trade_date: d.to_string(), date: plus_workdays(d, 2), amount, desc: format!("交割 {}", names(&list)), cat: SETTLE });
-        }
-    }
-    // 不要了的: 自動記的刪掉, 銀行截圖來的留著(只拿掉連結)
     let prefixes = [format!("stk-{account}-"), format!("div-{account}-")];
     let mine = |t: &Txn| t.xfer == "stock" && prefixes.iter().any(|p| t.link.starts_with(p.as_str()));
-    let keep = |t: &Txn| t.account == settle && wants.iter().any(|w| w.link == t.link);
-    st.txns.retain(|t| !(mine(t) && !keep(t) && t.src == "trade"));
-    for t in st.txns.iter_mut().filter(|t| mine(t) && !keep(t)) {
+    st.txns.retain(|t| !(mine(t) && t.src == "trade"));
+    for t in st.txns.iter_mut().filter(|t| mine(t)) {
         t.link.clear();
         t.xfer.clear();
     }
-    let has_cat = |st: &Store, c: &str| st.categories.iter().any(|x| x.name == c);
-    for w in wants {
-        let cat = if has_cat(st, w.cat) { w.cat.to_string() } else { String::new() };
-        if let Some(t) = st.txns.iter_mut().find(|t| t.xfer == "stock" && t.link == w.link) {
-            // 銀行截圖來的: 以銀行為準, 不改
-            if t.src == "trade" {
-                t.amount = w.amount;
-                t.desc = w.desc;
-                t.date = w.date;
-            }
-            continue;
-        }
-        // 交割戶已經有這筆(之前匯入的銀行截圖): 連上
-        // 交割: 成交後幾天; 股利: 發放日前後; 退款: 使用者記的日期可能不準, 放寬
-        let (lo, hi) = match w.cat {
-            SETTLE => (0, 7),
-            REBATE => (-10, 10),
-            _ => (-5, 5),
-        };
-        let found = st
-            .txns
-            .iter()
-            .filter(|t| t.account == settle && t.cur == "TWD" && t.link.is_empty() && (t.amount - w.amount).abs() <= 0.5)
-            .filter(|t| (lo..=hi).contains(&day_gap(&w.trade_date, &t.date)))
-            .min_by_key(|t| day_gap(&w.date, &t.date).abs())
-            .map(|t| t.id.clone());
-        if let Some(id) = found {
-            let t = st.txns.iter_mut().find(|t| t.id == id).unwrap();
-            t.link = w.link;
-            t.xfer = "stock".into();
-            if t.category.is_empty() {
-                t.category = cat;
-            }
-            continue;
-        }
-        let seq = next_seq(st, &settle, "TWD", &w.date);
-        let mut t = make_txn(&settle, TxnInput { date: w.date, cur: "TWD".into(), amount: w.amount, desc: w.desc, category: cat, ..Default::default() }, seq, "trade");
-        t.link = w.link;
-        t.xfer = "stock".into();
-        st.txns.push(t);
-    }
-}
-
-/// 交割戶那筆的另一邊(交易清單顯示「← 證券戶」)
-pub(super) fn peer_account(t: &Txn) -> Option<String> {
-    if t.xfer != "stock" {
-        return None;
-    }
-    // stk-{account}-{date} / div-{account}-{id}; account id 是 16 個 hex
-    let rest = t.link.strip_prefix("stk-").or_else(|| t.link.strip_prefix("div-"))?;
-    rest.split('-').next().map(str::to_string)
 }
 
 /// 手續費估算(手動輸入時預填; 截圖上有就用截圖的)
@@ -646,7 +467,7 @@ pub fn estimate_tax(code: &str, shares: f64, price: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Account, Wallet, default_categories};
+    use super::super::{Account, TxnInput, Wallet, default_categories, make_txn, next_seq};
     use super::*;
 
     fn store() -> Store {
@@ -695,34 +516,31 @@ mod tests {
     }
 
     #[test]
-    fn settlement_nets_by_day_and_links_bank_rows() {
+    fn bank_account_is_independent() {
         let mut st = store();
-        // 交割戶已經匯入過 11/04 的交割扣款
+        // 舊版留下的: 自動記的交割(刪掉)與連上的銀行截圖(留著, 拿掉連結)
         let seq = next_seq(&st, "bank", "TWD", "2026-11-04");
-        st.txns.push(make_txn("bank", TxnInput { date: "2026-11-04".into(), cur: "TWD".into(), amount: -50_071.0, desc: "證券款".into(), ..Default::default() }, seq, "scan"));
-        add(&mut st, "2026-11-02", "0050", "buy", 1000.0, 50.0, 71.0, 0.0);
-        let linked: Vec<&Txn> = st.txns.iter().filter(|t| t.xfer == "stock").collect();
-        assert_eq!(linked.len(), 1);
-        assert_eq!(linked[0].src, "scan", "連上銀行截圖那筆, 不重複");
-        assert_eq!(linked[0].category, SETTLE);
-        // 再買一筆 → 金額不同了; 銀行那筆不改(顯示不符)
-        add(&mut st, "2026-11-02", "00878", "buy", 100.0, 20.0, 1.0, 0.0);
-        let v = trade_views(&st, "stk");
-        assert!(v.iter().all(|t| t.settle.as_ref().is_some_and(|s| s.mismatch)));
-        // 另一天的買進: 自動記在 T+2(11/06 是週五 → 11/10 週二)
-        add(&mut st, "2026-11-06", "0050", "buy", 10.0, 50.0, 1.0, 0.0);
-        let auto: Vec<&Txn> = st.txns.iter().filter(|t| t.src == "trade").collect();
-        assert_eq!(auto.len(), 1);
-        assert_eq!((auto[0].date.as_str(), auto[0].amount, auto[0].account.as_str()), ("2026-11-10", -501.0, "bank"));
-        // 刪掉那天的交易: 自動記的刪掉
-        st.trades.retain(|t| t.date != "2026-11-06");
+        let mut auto = make_txn("bank", TxnInput { date: "2026-11-04".into(), cur: "TWD".into(), amount: -501.0, category: SETTLE.into(), ..Default::default() }, seq, "trade");
+        auto.link = "stk-stk-2026-11-02".into();
+        auto.xfer = "stock".into();
+        let mut scanned = make_txn("bank", TxnInput { date: "2026-11-05".into(), cur: "TWD".into(), amount: -50_071.0, desc: "證券款".into(), category: SETTLE.into(), ..Default::default() }, seq + 1, "scan");
+        scanned.link = "stk-stk-2026-11-03".into();
+        scanned.xfer = "stock".into();
+        // 別的帳戶的連結不動
+        let mut other = make_txn("bank", TxnInput { date: "2026-11-06".into(), cur: "TWD".into(), amount: 9.0, ..Default::default() }, seq + 2, "trade");
+        other.link = "stk-zzz-2026-11-06".into();
+        other.xfer = "stock".into();
+        st.txns = vec![auto, scanned, other];
         sync(&mut st, "stk");
-        assert!(st.txns.iter().all(|t| t.src != "trade"));
-        // 拿掉交割戶: 銀行截圖那筆留著, 只拿掉連結
-        st.accounts[1].stock.as_mut().unwrap().settle.clear();
+        assert_eq!(st.txns.len(), 2);
+        assert_eq!((st.txns[0].src.as_str(), st.txns[0].link.as_str(), st.txns[0].xfer.as_str()), ("scan", "", ""));
+        assert_eq!(st.txns[0].category, SETTLE, "分類留著");
+        assert_eq!(st.txns[1].link, "stk-zzz-2026-11-06");
+        // 買賣、股利、退款都不會記到銀行帳戶
+        add(&mut st, "2026-11-10", "0050", "buy", 1000.0, 50.0, 71.0, 0.0);
+        st.trades.push(make_trade("stk", &TradeInput { date: "2026-11-12".into(), code: "0050".into(), side: "cash_div".into(), amount: Some(900.0), ..Default::default() }, String::new(), "manual").unwrap());
         sync(&mut st, "stk");
-        assert_eq!(st.txns.len(), 1);
-        assert!(st.txns[0].link.is_empty());
+        assert_eq!(st.txns.len(), 2);
     }
 
     #[test]
@@ -737,9 +555,7 @@ mod tests {
         let r = replay(&st, "stk", None).unwrap();
         assert_eq!(r.pos["2330"].shares, 2020.0);
         assert_eq!(r.dividends, 9000.0);
-        let d = st.txns.iter().find(|t| t.xfer == "stock").unwrap();
-        assert_eq!((d.amount, d.category.as_str(), d.date.as_str()), (9000.0, DIVIDEND, "2026-11-12"));
-        assert_eq!(peer_account(d).as_deref(), Some("stk"));
+        assert!(st.txns.is_empty(), "股利不記到銀行帳戶");
         let mut q = BTreeMap::new();
         q.insert("2330".to_string(), Quote { code: "2330".into(), name: "台積電".into(), price: 1000.0, prev: 990.0, time: "2026-12-03 13:30".into(), market: "tse".into() });
         let v = view(&st, "stk", &q);
@@ -749,16 +565,11 @@ mod tests {
         assert_eq!(v.holdings[0].name, "台積電");
         assert_eq!(value_on(&st, "stk", "2026-10-10", &|_, _| Some(700.0)), 1_400_000.0);
         assert_eq!(value_on(&st, "stk", "2026-10-10", &|_, _| None), 1_200_000.0);
-        // 手續費退款: 算進已實現損益; 交割戶已經有那筆入帳(日期差幾天)就連上
-        let seq = next_seq(&st, "bank", "TWD", "2026-12-10");
-        st.txns.push(make_txn("bank", TxnInput { date: "2026-12-10".into(), cur: "TWD".into(), amount: 512.0, desc: "統一證券退佣".into(), ..Default::default() }, seq, "scan"));
+        // 手續費退款: 算進已實現損益
         st.trades.push(make_trade("stk", &TradeInput { date: "2026-12-05".into(), side: "rebate".into(), amount: Some(512.0), note: "11 月".into(), ..Default::default() }, String::new(), "manual").unwrap());
         sync(&mut st, "stk");
         let v = view(&st, "stk", &q);
         assert_eq!((v.realized, v.rebates), (512.0, 512.0));
-        let rb: Vec<&Txn> = st.txns.iter().filter(|t| t.amount == 512.0).collect();
-        assert_eq!(rb.len(), 1);
-        assert_eq!((rb[0].xfer.as_str(), rb[0].category.as_str()), ("stock", REBATE));
         assert!(traded_codes(&st, "").keys().all(|c| !c.is_empty()));
     }
 
@@ -770,6 +581,5 @@ mod tests {
         assert_eq!(estimate_fee(&i, 5.0, 100.0), 1.0);
         assert_eq!(estimate_tax("2330", 1000.0, 100.0), 300.0);
         assert_eq!(estimate_tax("0050", 1000.0, 100.0), 100.0);
-        assert_eq!(plus_workdays("2026-11-06", 2), "2026-11-10");
     }
 }
