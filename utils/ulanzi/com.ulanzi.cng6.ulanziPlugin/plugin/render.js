@@ -50,6 +50,22 @@ export async function initRender() {
 export const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 
+/** 一個字大約幾個 em 寬(Segoe UI / 微軟正黑體粗體, 估算) */
+function charEm(ch) {
+  if (ch.charCodeAt(0) > 0x2e80) return 1; // 中日韓
+  if (ch === ' ') return 0.28;
+  if (/[iljtfr.,'|!]/.test(ch)) return 0.36;
+  if (/[mwMW]/.test(ch)) return 0.86;
+  if (/[A-Z0-9]/.test(ch)) return 0.64;
+  return 0.56;
+}
+
+/** 字放得進 width 的最大字級(不超過 max) */
+export function fitSize(text, max, width) {
+  const em = [...String(text)].reduce((n, ch) => n + charEm(ch), 0);
+  return em ? Math.min(max, Math.floor(width / em)) : max;
+}
+
 /** 紅底白字的小標籤, 例如 5H、7D */
 export function badge(x, y, text, w = 38) {
   return `<rect x="${x}" y="${y}" width="${w}" height="26" rx="5" fill="${COLORS.badge}"/>

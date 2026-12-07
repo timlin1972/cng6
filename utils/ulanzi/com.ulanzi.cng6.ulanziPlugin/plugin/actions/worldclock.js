@@ -1,6 +1,6 @@
 // 世界時間: cng6 世界時間裡的城市(/api/worldclock), 按一下換下一個城市。
 // 上: 城市名稱 / 中: 現在時間 / 下: 日期(和本地不同天時改成黃色的昨天/明天)、星期、時差
-import { SIZE, PAD, COLORS, esc, frame } from '../render.js';
+import { SIZE, PAD, COLORS, esc, frame, fitSize } from '../render.js';
 import { pickByName, nextName } from './util.js';
 
 const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
@@ -41,7 +41,7 @@ export function fmtDiff(min) {
 export function worldclockSvg(data, settings = {}, date = new Date()) {
   const L = PAD.side;
   const R = SIZE - PAD.side;
-  const { item: zone, index, count } = pickByName(data?.zones, settings.city);
+  const { item: zone } = pickByName(data?.zones, settings.city);
   if (!zone) {
     return frame(`<text x="${SIZE / 2}" y="90" font-size="22" font-weight="700" fill="${COLORS.dim}" text-anchor="middle">${data ? '沒有城市' : '連不到 cng6'}</text>`);
   }
@@ -54,11 +54,10 @@ export function worldclockSvg(data, settings = {}, date = new Date()) {
   const night = +t.hh >= 18 || +t.hh < 6;
   const top = PAD.top;
   return frame(`
-    <text x="${L}" y="${top + 22}" font-size="24" font-weight="700" fill="${COLORS.label}">${esc(zone.name)}</text>
-    <text x="${SIZE / 2}" y="${top + 86}" font-size="58" font-weight="700" fill="${night ? COLORS.rain : COLORS.label}" text-anchor="middle">${t.hh}:${t.mm}</text>
-    <text x="${L}" y="${top + 122}" font-size="20" font-weight="700" fill="${COLORS.sub}">${dayWord ? `<tspan fill="${COLORS.warn}">${dayWord}</tspan>` : `${t.mo}/${t.d}`} 週${WEEK[t.wd]}</text>
-    <text x="${R}" y="${top + 122}" font-size="20" font-weight="700" fill="${COLORS.dim}" text-anchor="end">${fmtDiff(offsetMin(zone.tz, local, date))}</text>
-    ${count > 1 ? `<text x="${R}" y="${top + 20}" font-size="16" font-weight="400" fill="${COLORS.dim}" text-anchor="end">${index + 1}/${count}</text>` : ''}`);
+    <text x="${L}" y="${top + 30}" font-size="${fitSize(zone.name, 34, R - L)}" font-weight="700" fill="${COLORS.label}">${esc(zone.name)}</text>
+    <text x="${SIZE / 2}" y="${top + 92}" font-size="58" font-weight="700" fill="${night ? COLORS.rain : COLORS.label}" text-anchor="middle">${t.hh}:${t.mm}</text>
+    <text x="${L}" y="${top + 126}" font-size="20" font-weight="700" fill="${COLORS.sub}">${dayWord ? `<tspan fill="${COLORS.warn}">${dayWord}</tspan>` : `${t.mo}/${t.d}`} 週${WEEK[t.wd]}</text>
+    <text x="${R}" y="${top + 126}" font-size="20" font-weight="700" fill="${COLORS.dim}" text-anchor="end">${fmtDiff(offsetMin(zone.tz, local, date))}</text>`);
 }
 
 export default {
