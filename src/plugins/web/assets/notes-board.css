@@ -40,8 +40,7 @@
 }
 
 .bd-btn,
-.bd-color,
-.bd-size {
+.bd-color {
   display: grid;
   flex: none;
   place-items: center;
@@ -59,8 +58,7 @@
   height: 20px;
 }
 
-.bd-btn.on,
-.bd-size.on {
+.bd-btn.on {
   background: var(--nt-code);
   color: var(--nt-accent);
 }
@@ -85,9 +83,98 @@
     0 0 0 4px var(--c);
 }
 
+/* 顏色、粗細的下拉按鈕: 目前的顏色 / 粗細 + 小箭頭 */
+.bd-btn.bd-drop-btn {
+  grid-auto-flow: column;
+  gap: 3px;
+  width: auto;
+  padding: 0 6px 0 8px;
+}
+
+.bd-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+
+.bd-sizebtn .bd-dot {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.bd-sizebtn {
+  min-width: 46px;
+}
+
+.bd-caret {
+  width: 0;
+  height: 0;
+  border-top: 5px solid currentColor;
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+  opacity: 0.6;
+}
+
+/* 下拉選單: 位置對齊按鈕(left 由程式設定) */
+.bd-panel.bd-drop {
+  right: auto;
+  min-width: 0;
+}
+
+.bd-colors {
+  display: grid;
+  grid-template-columns: repeat(5, 32px);
+  gap: 2px;
+}
+
+.bd-colors[hidden] {
+  display: none;
+}
+
+.bd-sizes {
+  width: 110px;
+}
+
+.bd-mitem.bd-size {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bd-sizedot {
+  display: grid;
+  place-items: center;
+  width: 20px;
+}
+
 .bd-size i {
   border-radius: 50%;
   background: currentColor;
+}
+
+/* 打字的輸入框: 疊在畫布上, 跟文字同一個位置、大小 */
+.bd-editor {
+  position: absolute;
+  z-index: 1;
+  box-sizing: content-box;
+  min-width: 1em;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  outline: 1.5px dashed var(--nt-accent);
+  outline-offset: 3px;
+  background: transparent;
+  white-space: pre;
+  resize: none;
+}
+
+.bd-editor[hidden] {
+  display: none;
 }
 
 .bd-sep {
@@ -119,10 +206,17 @@
 }
 
 .nt-mobile .bd-btn,
-.nt-mobile .bd-color,
-.nt-mobile .bd-size {
+.nt-mobile .bd-color {
   width: 38px;
   height: 38px;
+}
+
+.nt-mobile .bd-btn.bd-drop-btn {
+  width: auto;
+}
+
+.nt-mobile .bd-colors {
+  grid-template-columns: repeat(5, 38px);
 }
 
 /* 清單上的白板圖示 */

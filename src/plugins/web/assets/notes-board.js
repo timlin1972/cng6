@@ -1,7 +1,10 @@
 // cng6 筆記的白板(手繪筆記, .board 檔)
 //
-// - 無限畫布: 筆、螢光筆、橡皮擦(碰到的整筆擦掉)、選取、移動; 復原 / 重做
-// - 選取: 在空白處圈起來(筆畫、圖片都可以), 拖曳框裡面整批移動, Delete / 垃圾桶刪除; 點圖片可以拉右下角縮放
+// - 無限畫布: 筆、螢光筆、文字、橡皮擦(碰到的整筆擦掉)、選取、移動; 復原 / 重做
+// - 顏色、粗細是下拉選單; 文字的大小跟著粗細
+// - 文字: 用文字工具點一下開始打字(點既有的文字可以改), 點旁邊或 Esc / Ctrl+Enter 結束; 選取工具連點兩下也可以改
+// - 選取: 在空白處圈起來(筆畫、圖片、文字都可以), 拖曳框裡面整批移動, Delete / 垃圾桶刪除, 選顏色可以改顏色;
+//   點圖片 / 文字可以拉右下角縮放
 // - 圖層: 新增、顯示 / 隱藏、上下移、改名、刪除; 畫的、擦的都在目前的圖層
 // - 匯入圖片(按鈕、貼上、拖進來), 存到筆記的附件資料夾(共用白板就在 共用/附件/, 一起同步)
 // - 頁面底圖: 空白、橫線、點、方格(存在檔案裡, 匯出時也有)
@@ -10,16 +13,23 @@
 // - 兩指拖曳移動、捏合縮放; 滑鼠滾輪移動, Ctrl + 滾輪縮放
 // - 內容: {"v":2,"bg":"dots","layers":[...],"strokes":[...]}, 一行一個東西(筆畫或圖片); 每個都有 id 和圖層 l,
 //   兩邊同時改時以「東西」為單位合併(merge). 舊的 v1(沒有圖層)讀進來放在第一個圖層
+//   文字: {id, t:"txt", l, x, y(左上角), s(字的大小), c, text}
 "use strict";
 
 const NotesBoard = (() => {
   /** "ink" = 跟著文字顏色(深色模式是白的) */
-  const COLORS = ["ink", "#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa"];
-  const WIDTHS = [2, 4, 8];
+  const COLORS = ["ink", "#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#fdd835", "#00897b", "#6d4c41", "#9e9e9e"];
+  const COLOR_NAMES = { ink: "黑(深色模式是白)", "#e53935": "紅", "#1e88e5": "藍", "#43a047": "綠", "#fb8c00": "橘", "#8e24aa": "紫", "#fdd835": "黃", "#00897b": "藍綠", "#6d4c41": "咖啡", "#9e9e9e": "灰" };
+  const WIDTHS = [1, 2, 4, 8, 12];
+  /** 文字的大小(世界座標的 px)跟著粗細 */
+  const textSize = (w) => 12 + w * 3;
+  const FONT = `system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
+  const LINE = 1.3;
   const ICON = {
     pen: `<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>`,
     hl: `<path d="M9 15l-4 4h5l2-2"/><path d="M8 14l7-9 4 4-9 7z"/>`,
     eraser: `<path d="M8 20h12"/><path d="M5 15l9-9 5 5-8 8H8z"/>`,
+    text: `<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>`,
     select: `<path d="M5 3l14 8-6.5 1.8L10 19z"/>`,
     move: `<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`,
     undo: `<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>`,
@@ -49,7 +59,28 @@ const NotesBoard = (() => {
   const DEFAULT_BG = "dots";
   const okBg = (v) => BGS.some(([k]) => k === v);
   const isImg = (s) => s.t === "img";
-  const okItem = (s) => s && typeof s.id === "string" && (isImg(s) ? typeof s.src === "string" && s.w > 0 && s.h > 0 : Array.isArray(s.p));
+  const isTxt = (s) => s.t === "txt";
+  /** 有外框的東西(圖片、文字): 可以點選、縮放 */
+  const isBox = (s) => isImg(s) || isTxt(s);
+  const okItem = (s) =>
+    s && typeof s.id === "string" && (isImg(s) ? typeof s.src === "string" && s.w > 0 && s.h > 0 : isTxt(s) ? typeof s.text === "string" && s.s > 0 && isFinite(s.x) && isFinite(s.y) : Array.isArray(s.p));
+  /** 量文字用的(不畫) */
+  let measurer = null;
+  const boxCache = new WeakMap();
+  /** 圖片、文字的範圍 {x, y, w, h} */
+  function boxOf(s) {
+    if (isImg(s)) return s;
+    let b = boxCache.get(s);
+    if (!b) {
+      measurer = measurer || document.createElement("canvas").getContext("2d");
+      measurer.font = `${s.s}px ${FONT}`;
+      const lines = s.text.split("\n");
+      const w = Math.max(s.s * 0.5, ...lines.map((t) => measurer.measureText(t).width));
+      b = { x: s.x, y: s.y, w, h: lines.length * s.s * LINE };
+      boxCache.set(s, b);
+    }
+    return b;
+  }
 
   /** → { bg, layers: [下 → 上], items: [...] }; 每個東西的 l 一定是存在的圖層 */
   function parse(text) {
@@ -133,6 +164,14 @@ const NotesBoard = (() => {
     const layerPanel = h("div", "bd-panel bd-layerpanel");
     const exportMenu = h("div", "bd-panel bd-menu");
     const bgMenu = h("div", "bd-panel bd-menu");
+    const colorMenu = h("div", "bd-panel bd-drop bd-colors");
+    const sizeMenu = h("div", "bd-panel bd-drop bd-sizes");
+    const editor = h("textarea", "bd-editor");
+    editor.hidden = true;
+    editor.spellcheck = false;
+    editor.setAttribute("aria-label", "文字");
+    colorMenu.hidden = true;
+    sizeMenu.hidden = true;
     bgMenu.hidden = true;
     layerPanel.hidden = true;
     exportMenu.hidden = true;
@@ -141,7 +180,7 @@ const NotesBoard = (() => {
     fileInput.accept = IMG_TYPES.join(",");
     fileInput.multiple = true;
     fileInput.hidden = true;
-    wrap.append(canvas, layerPanel, exportMenu, bgMenu);
+    wrap.append(canvas, editor, layerPanel, exportMenu, bgMenu, colorMenu, sizeMenu);
     host.append(bar, wrap, fileInput);
     host.tabIndex = -1;
     const ctx = canvas.getContext("2d");
@@ -152,6 +191,7 @@ const NotesBoard = (() => {
     let active = FIRST_LAYER.id; // 目前的圖層
     let sel = new Set(); // 選取的東西 id(圈選、點圖片)
     let lasso = null; // 正在圈: { id, p: [x, y, ...] }
+    let editing = null; // 正在打字: { item(新的或改的), orig(原本的, 新的是 null) }
     let lastText = null;
     const view = { x: 0, y: 0, s: 1 }; // 螢幕 = 世界 × s + (x, y)
     const undo = [];
@@ -169,11 +209,11 @@ const NotesBoard = (() => {
 
     const layerOf = (id) => layers.find((L) => L.id === id);
     const selected = () => items.filter((s) => sel.has(s.id));
-    /** 只選了一張圖片: 可以縮放 */
+    /** 只選了一張圖片或一段文字: 可以縮放 */
     const selItem = () => {
       if (sel.size !== 1) return null;
       const it = items.find((s) => sel.has(s.id));
-      return it && isImg(it) ? it : null;
+      return it && isBox(it) ? it : null;
     };
     function fixRefs() {
       if (!layerOf(active)) active = layers[layers.length - 1].id;
@@ -194,11 +234,13 @@ const NotesBoard = (() => {
     for (const [k, t] of [
       ["pen", "筆"],
       ["hl", "螢光筆"],
+      ["text", "文字(點一下開始打字, 點既有的文字可以改)"],
       ["eraser", "橡皮擦(碰到的整筆擦掉, 只擦目前的圖層)"],
       ["select", "選取(圈起來可以移動、刪除; 點圖片可以拉右下角縮放)"],
       ["move", "移動(也可以兩指拖曳)"],
     ]) {
       tools[k] = btn(k, t, () => {
+        endEdit();
         tool = k;
         if (k !== "select") sel.clear();
         paintBar();
@@ -207,50 +249,86 @@ const NotesBoard = (() => {
       bar.append(tools[k]);
     }
     bar.append(h("span", "bd-sep"));
+    // 顏色、粗細: 下拉選單(按的時候不要讓正在打的文字失去焦點)
+    const keepFocus = (el) => el.addEventListener("pointerdown", (e) => editing && e.preventDefault());
+    const colorBtn = h("button", "bd-btn bd-drop-btn bd-colorbtn");
+    colorBtn.type = "button";
+    colorBtn.title = "顏色";
+    colorBtn.setAttribute("aria-label", "顏色");
+    colorBtn.append(h("i", "bd-swatch"), h("b", "bd-caret"));
+    colorBtn.onclick = () => togglePanel(colorMenu, colorBtn);
+    keepFocus(colorBtn);
+    const sizeBtn = h("button", "bd-btn bd-drop-btn bd-sizebtn");
+    sizeBtn.type = "button";
+    sizeBtn.title = "粗細(文字的大小)";
+    sizeBtn.setAttribute("aria-label", "粗細");
+    sizeBtn.append(h("i", "bd-dot"), h("b", "bd-caret"));
+    sizeBtn.onclick = () => togglePanel(sizeMenu, sizeBtn);
+    keepFocus(sizeBtn);
+    bar.append(colorBtn, sizeBtn);
+    /** 畫筆以外的工具選顏色、粗細: 換成筆(文字、選取保持) */
+    const penish = () => tool === "pen" || tool === "hl" || tool === "text";
     const swatches = COLORS.map((c) => {
       const b = h("button", "bd-color");
       b.type = "button";
-      b.title = c === "ink" ? "黑(深色模式是白)" : "顏色";
+      b.title = COLOR_NAMES[c] || c;
+      b.setAttribute("aria-label", b.title);
       b.style.setProperty("--c", c === "ink" ? "var(--bd-ink)" : c);
+      keepFocus(b);
       b.onclick = () => {
         color = c;
-        if (tool !== "pen" && tool !== "hl") tool = "pen";
-        sel.clear();
+        togglePanel(null);
         remember();
+        if (editing) {
+          paintEditor();
+          editor.focus();
+        } else if (tool === "select" && sel.size) recolorSel();
+        else if (!penish()) tool = "pen";
         paintBar();
         draw();
       };
-      bar.append(b);
+      colorMenu.append(b);
       return [c, b];
     });
-    bar.append(h("span", "bd-sep"));
     const sizes = WIDTHS.map((w) => {
-      const b = h("button", "bd-size");
+      const b = h("button", "bd-mitem bd-size");
       b.type = "button";
-      b.title = `粗細 ${w}`;
       const dot = h("i");
-      dot.style.width = dot.style.height = `${w + 3}px`;
-      b.append(dot);
+      dot.style.width = dot.style.height = `${Math.min(18, w + 3)}px`;
+      b.append(h("span", "bd-sizedot"), h("span", "", `${w}`));
+      b.firstChild.append(dot);
+      keepFocus(b);
       b.onclick = () => {
         width = w;
-        if (tool !== "pen" && tool !== "hl") tool = "pen";
-        sel.clear();
+        togglePanel(null);
         remember();
+        if (editing) {
+          paintEditor();
+          editor.focus();
+        } else if (!penish()) {
+          tool = "pen";
+          sel.clear();
+        }
         paintBar();
         draw();
       };
-      bar.append(b);
+      sizeMenu.append(b);
       return [w, b];
     });
     bar.append(h("span", "bd-sep"));
     const undoBtn = btn("undo", "復原(Ctrl+Z)", () => doUndo());
     const redoBtn = btn("redo", "重做(Ctrl+Shift+Z)", () => doRedo());
     const delSelBtn = btn("trash", "刪除選取的東西(Delete)", () => deleteSel(), "bd-delsel");
-    const panels = [layerPanel, exportMenu, bgMenu];
-    /** 打開 / 關掉一個浮動面板(同時只開一個) */
-    function togglePanel(p) {
+    const panels = [layerPanel, exportMenu, bgMenu, colorMenu, sizeMenu];
+    /** 打開 / 關掉一個浮動面板(同時只開一個); anchor: 下拉選單對齊這個按鈕 */
+    function togglePanel(p, anchor) {
       const open = p && p.hidden;
       for (const x of panels) x.hidden = !(open && x === p);
+      if (open && anchor) {
+        const wr = wrap.getBoundingClientRect();
+        const left = anchor.getBoundingClientRect().left - wr.left;
+        p.style.left = `${Math.max(8, Math.min(left, wr.width - p.offsetWidth - 8))}px`;
+      }
       paintBar();
     }
     const layersBtn = btn("layers", "圖層", () => togglePanel(layerPanel));
@@ -302,8 +380,15 @@ const NotesBoard = (() => {
     }
     function paintBar() {
       for (const [k, b] of Object.entries(tools)) b.classList.toggle("on", k === tool);
-      for (const [c, b] of swatches) b.classList.toggle("on", c === color && (tool === "pen" || tool === "hl"));
-      for (const [w, b] of sizes) b.classList.toggle("on", w === width && (tool === "pen" || tool === "hl"));
+      for (const [c, b] of swatches) b.classList.toggle("on", c === color);
+      for (const [w, b] of sizes) b.classList.toggle("on", w === width);
+      colorBtn.style.setProperty("--c", color === "ink" ? "var(--bd-ink)" : color);
+      colorBtn.title = `顏色: ${COLOR_NAMES[color] || color}`;
+      const dot = sizeBtn.firstChild;
+      dot.style.width = dot.style.height = `${Math.min(18, width + 3)}px`;
+      sizeBtn.title = `粗細 ${width}(文字的大小 ${textSize(width)})`;
+      colorBtn.classList.toggle("on", !colorMenu.hidden);
+      sizeBtn.classList.toggle("on", !sizeMenu.hidden);
       undoBtn.disabled = !undo.length;
       redoBtn.disabled = !redo.length;
       delSelBtn.hidden = !sel.size;
@@ -311,7 +396,7 @@ const NotesBoard = (() => {
       exportBtn.classList.toggle("on", !exportMenu.hidden);
       bgBtn.classList.toggle("on", !bgMenu.hidden);
       for (const [k, b] of bgItems) b.classList.toggle("on", k === bg);
-      canvas.style.cursor = tool === "move" ? "grab" : tool === "eraser" ? "cell" : tool === "select" ? "default" : "crosshair";
+      canvas.style.cursor = tool === "move" ? "grab" : tool === "eraser" ? "cell" : tool === "select" ? "default" : tool === "text" ? "text" : "crosshair";
       renderLayers();
     }
 
@@ -510,13 +595,24 @@ const NotesBoard = (() => {
       g.fillText(e.fail ? "找不到圖片(可能還在同步)" : "圖片載入中…", s.x + s.w / 2, s.y + s.h / 2);
       g.restore();
     }
+    function paintText(g, s, inkColor) {
+      if (editing && editing.item.id === s.id) return; // 正在改: 由輸入框顯示
+      g.fillStyle = s.c === "ink" ? inkColor : s.c;
+      g.font = `${s.s}px ${FONT}`;
+      g.textBaseline = "top";
+      g.textAlign = "left";
+      const lines = s.text.split("\n");
+      // 行高多出來的分一半在上面(和輸入框一樣)
+      const pad = (s.s * (LINE - 1)) / 2;
+      lines.forEach((t, i) => g.fillText(t, s.x, s.y + pad + i * s.s * LINE));
+    }
     /** 依圖層由下往上畫顯示中的東西 */
     function paintAll(g, inkColor, placeholder) {
       const by = new Map(layers.map((L) => [L.id, []]));
       for (const s of items) by.get(s.l)?.push(s);
       for (const L of layers) {
         if (L.hidden) continue;
-        for (const s of by.get(L.id)) isImg(s) ? paintImage(g, s, placeholder) : paintStroke(g, s, inkColor);
+        for (const s of by.get(L.id)) isImg(s) ? paintImage(g, s, placeholder) : isTxt(s) ? paintText(g, s, inkColor) : paintStroke(g, s, inkColor);
         if (live && live.l === L.id) paintStroke(g, live, inkColor);
       }
     }
@@ -578,16 +674,18 @@ const NotesBoard = (() => {
         ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
         ctx.setLineDash([]);
       }
-      // 選取的圖片: 外框 + 右下角的把手
+      // 選取的圖片 / 文字: 外框 + 右下角的把手
       const it = selItem();
-      if (it) {
+      if (it && !(editing && editing.item.id === it.id)) {
+        const b = boxOf(it);
         ctx.strokeStyle = accent;
         ctx.lineWidth = 2 * k;
-        ctx.strokeRect(it.x, it.y, it.w, it.h);
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
         ctx.fillStyle = cssVar("--nt-bg", "#fff");
-        ctx.fillRect(it.x + it.w - (HANDLE / 2) * k, it.y + it.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
-        ctx.strokeRect(it.x + it.w - (HANDLE / 2) * k, it.y + it.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
+        ctx.fillRect(b.x + b.w - (HANDLE / 2) * k, b.y + b.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
+        ctx.strokeRect(b.x + b.w - (HANDLE / 2) * k, b.y + b.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
       }
+      placeEditor();
     }
     let raf = 0;
     const redraw = () => {
@@ -614,11 +712,12 @@ const NotesBoard = (() => {
       let x1 = -Infinity;
       let y1 = -Infinity;
       for (const s of list) {
-        if (isImg(s)) {
-          x0 = Math.min(x0, s.x);
-          y0 = Math.min(y0, s.y);
-          x1 = Math.max(x1, s.x + s.w);
-          y1 = Math.max(y1, s.y + s.h);
+        if (isBox(s)) {
+          const b = boxOf(s);
+          x0 = Math.min(x0, b.x);
+          y0 = Math.min(y0, b.y);
+          x1 = Math.max(x1, b.x + b.w);
+          y1 = Math.max(y1, b.y + b.h);
           continue;
         }
         const pad = (s.t === "hl" ? s.w * 2 : s.w) + 2;
@@ -710,6 +809,94 @@ const NotesBoard = (() => {
       draw();
     }
 
+    /** 選取的筆畫、文字改成目前的顏色 */
+    function recolorSel() {
+      const olds = selected().filter((s) => !isImg(s) && s.c !== color);
+      if (!olds.length) return;
+      const now = olds.map((o) => ({ ...o, c: color }));
+      now.forEach(replaceItem);
+      record({ add: now, del: olds });
+    }
+
+    // ---- 文字 ----
+    /** 開始打字: item 是新的(isNew)或既有的文字 */
+    function startEdit(item, isNew = false) {
+      endEdit();
+      editing = { item: { ...item }, isNew };
+      active = item.l;
+      sel.clear();
+      editor.value = item.text;
+      editor.hidden = false;
+      paintBar();
+      draw();
+      editor.focus({ preventScroll: true });
+      if (!isNew) editor.select();
+    }
+    /** 正在打的字換成目前的顏色、大小 */
+    function paintEditor() {
+      if (!editing) return;
+      editing.item.c = color;
+      editing.item.s = textSize(width);
+      placeEditor();
+    }
+    /** 輸入框對齊文字的位置(跟著移動、縮放) */
+    function placeEditor() {
+      if (!editing) return;
+      const it = editing.item;
+      const b = boxOf({ ...it, text: editor.value || " " });
+      const st = editor.style;
+      st.left = `${view.x + it.x * view.s}px`;
+      st.top = `${view.y + it.y * view.s}px`;
+      st.font = `${it.s * view.s}px/${LINE} ${FONT}`;
+      st.width = `${(b.w + it.s) * view.s}px`;
+      st.height = `${b.h * view.s}px`;
+      st.color = it.c === "ink" ? ink() : it.c;
+    }
+    /** 打完字: 存起來(空的就不加 / 刪掉) */
+    function endEdit() {
+      if (!editing) return;
+      const { item, isNew } = editing;
+      editing = null;
+      editor.hidden = true;
+      if (document.activeElement === editor) host.focus({ preventScroll: true });
+      const text = editor.value.replace(/\s+$/, "");
+      const cur = items.find((s) => s.id === item.id);
+      if (!text) {
+        if (cur && !isNew) {
+          items = items.filter((s) => s !== cur);
+          record({ add: [], del: [cur] });
+        }
+      } else {
+        const n = { ...item, text };
+        if (!cur) {
+          items.push(n);
+          record({ add: [n], del: [] });
+        } else if (!same(n, cur)) {
+          replaceItem(n);
+          record({ add: [n], del: [cur] });
+        }
+      }
+      paintBar();
+      draw();
+    }
+    /** 文字工具點一下: 點到文字就改, 不然在這裡開始打 */
+    function openText(x, y) {
+      const hit = hitBox(x, y, isTxt);
+      if (hit) return startEdit(hit);
+      ensureVisible();
+      const sz = textSize(width);
+      startEdit({ id: newId(), t: "txt", l: active, x: round(x), y: round(y - (sz * LINE) / 2), s: sz, c: color, text: "" }, true);
+    }
+    editor.addEventListener("input", () => placeEditor());
+    editor.addEventListener("blur", () => endEdit());
+    editor.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+        e.preventDefault();
+        endEdit();
+      }
+    });
+
     // ---- 匯入圖片 ----
     function naturalSize(file) {
       return new Promise((resolve) => {
@@ -786,6 +973,7 @@ const NotesBoard = (() => {
     let pan = null; // { id, x, y, vx, vy }
     let pinch = null;
     let drag = null; // 拖曳選取的東西: { id, mode: move|size, origs, x, y, moved }
+    let textTap = null; // 文字工具按下去: { id, x, y }, 放開時開始打字
     const toWorld = (e) => {
       const r = canvas.getBoundingClientRect();
       return [(e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s];
@@ -799,6 +987,10 @@ const NotesBoard = (() => {
       const rr = 10 / view.s;
       const hit = items.filter((s) => {
         if (isImg(s) || s.l !== active) return false;
+        if (isTxt(s)) {
+          const b = boxOf(s);
+          return x >= b.x - rr && x <= b.x + b.w + rr && y >= b.y - rr && y <= b.y + b.h + rr;
+        }
         const pad = rr + (s.t === "hl" ? s.w * 2 : s.w / 2);
         for (let i = 0; i < s.p.length; i += 3) if (Math.abs(s.p[i] - x) < pad && Math.abs(s.p[i + 1] - y) < pad && Math.hypot(s.p[i] - x, s.p[i + 1] - y) < pad) return true;
         return false;
@@ -809,21 +1001,24 @@ const NotesBoard = (() => {
       erased.push(...hit);
       redraw();
     }
-    /** 最上面的圖片(只看顯示中的圖層) */
-    function hitImage(x, y) {
+    /** 最上面的圖片 / 文字(只看顯示中的圖層); only: 只找這一種 */
+    function hitBox(x, y, only = isBox) {
       for (let li = layers.length - 1; li >= 0; li--) {
         const L = layers[li];
         if (L.hidden) continue;
         for (let i = items.length - 1; i >= 0; i--) {
           const s = items[i];
-          if (s.l === L.id && isImg(s) && x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return s;
+          if (s.l !== L.id || !only(s)) continue;
+          const b = boxOf(s);
+          if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return s;
         }
       }
       return null;
     }
     function onHandle(s, x, y, touch) {
       const r = (touch ? 22 : 12) / view.s;
-      return Math.abs(x - (s.x + s.w)) < r && Math.abs(y - (s.y + s.h)) < r;
+      const b = boxOf(s);
+      return Math.abs(x - (b.x + b.w)) < r && Math.abs(y - (b.y + b.h)) < r;
     }
     function replaceItem(n) {
       const i = items.findIndex((s) => s.id === n.id);
@@ -839,7 +1034,7 @@ const NotesBoard = (() => {
     }
     /** 移動一個東西(回傳新的) */
     function shifted(o, dx, dy) {
-      if (isImg(o)) return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
+      if (isBox(o)) return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
       return { ...o, p: o.p.map((v, i) => (i % 3 === 0 ? round(v + dx) : i % 3 === 1 ? round(v + dy) : v)) };
     }
     /** 圈完: 筆畫有一半以上的點在圈裡、圖片中心在圈裡就選起來(只看顯示中的圖層) */
@@ -860,7 +1055,10 @@ const NotesBoard = (() => {
           return c;
         };
         const hit = visible().filter((s) => {
-          if (isImg(s)) return inside(s.x + s.w / 2, s.y + s.h / 2);
+          if (isBox(s)) {
+            const b = boxOf(s);
+            return inside(b.x + b.w / 2, b.y + b.h / 2);
+          }
           let k = 0;
           for (let i = 0; i < s.p.length; i += 3) if (inside(s.p[i], s.p[i + 1])) k++;
           return k > 0 && k * 2 >= s.p.length / 3;
@@ -891,9 +1089,12 @@ const NotesBoard = (() => {
     }
 
     canvas.addEventListener("pointerdown", (e) => {
-      host.focus({ preventScroll: true });
-      if (!exportMenu.hidden || !bgMenu.hidden) {
-        exportMenu.hidden = bgMenu.hidden = true;
+      const wasEditing = !!editing;
+      host.focus({ preventScroll: true }); // 正在打字: 會先存起來
+      endEdit();
+      const menus = panels.filter((x) => x !== layerPanel);
+      if (menus.some((x) => !x.hidden)) {
+        for (const x of menus) x.hidden = true;
         paintBar();
       }
       canvas.setPointerCapture(e.pointerId);
@@ -907,16 +1108,25 @@ const NotesBoard = (() => {
           endDrag();
           lasso = null;
           pan = null;
+          textTap = null;
           startPinch();
           return;
         }
         if (pts.size > 2) return;
       }
-      const fingerPans = e.pointerType === "touch" && penSeen && tool !== "select";
+      const fingerPans = e.pointerType === "touch" && penSeen && tool !== "select" && tool !== "text";
       const eraser = tool === "eraser" || (e.pointerType === "pen" && e.buttons & 32);
       const panning = tool === "move" || fingerPans || e.button === 1 || e.button === 2;
       if (panning) return startPan(e);
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (tool === "text") {
+        // 不要讓滑鼠事件把焦點搶走; 放開時才開始打(手機要在放開時才能叫出鍵盤)
+        e.preventDefault();
+        if (wasEditing) return; // 這一下只是結束打字
+        const [x, y] = toWorld(e);
+        textTap = { id: e.pointerId, x, y };
+        return;
+      }
       if (tool === "select") {
         const [x, y] = toWorld(e);
         const one = selItem();
@@ -930,8 +1140,8 @@ const NotesBoard = (() => {
           drag = { id: e.pointerId, mode: "move", origs: selected(), x, y, moved: false };
           return;
         }
-        // 點到圖片: 選這張
-        const it = hitImage(x, y);
+        // 點到圖片 / 文字: 選這個
+        const it = hitBox(x, y);
         if (it) {
           sel = new Set([it.id]);
           active = it.l;
@@ -987,8 +1197,10 @@ const NotesBoard = (() => {
         if (drag.mode === "move") for (const o of drag.origs) replaceItem(shifted(o, dx, dy));
         else {
           const o = drag.origs[0];
-          const w = Math.max(16, o.w + dx);
-          replaceItem({ ...o, w: round(w), h: round((w * o.h) / o.w) });
+          const ow = boxOf(o).w;
+          const w = Math.max(16, ow + dx);
+          if (isTxt(o)) replaceItem({ ...o, s: round(Math.min(400, Math.max(6, (o.s * w) / ow))) });
+          else replaceItem({ ...o, w: round(w), h: round((w * o.h) / o.w) });
         }
         drag.moved = true;
         redraw();
@@ -1004,7 +1216,7 @@ const NotesBoard = (() => {
       if (tool === "select" && e.pointerType === "mouse" && !e.buttons) {
         const it = selItem();
         const [x, y] = toWorld(e);
-        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : inSelBox(x, y) || hitImage(x, y) ? "move" : "crosshair";
+        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : inSelBox(x, y) || hitBox(x, y) ? "move" : "crosshair";
       }
       if (e.pointerId !== liveId) return;
       if (erased) return eraseAt(e);
@@ -1028,6 +1240,12 @@ const NotesBoard = (() => {
         pan = null;
         paintBar();
       }
+      if (textTap && textTap.id === e.pointerId) {
+        const t = textTap;
+        textTap = null;
+        if (e.type === "pointerup") openText(t.x, t.y);
+        return;
+      }
       if (drag && drag.id === e.pointerId) return endDrag();
       if (lasso && lasso.id === e.pointerId) return endLasso();
       if (e.pointerId !== liveId) return;
@@ -1042,6 +1260,13 @@ const NotesBoard = (() => {
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    // 選取工具連點兩下文字: 改字
+    canvas.addEventListener("dblclick", (e) => {
+      if (tool !== "select") return;
+      const [x, y] = toWorld(e);
+      const t = hitBox(x, y, isTxt);
+      if (t) startEdit(t);
+    });
     canvas.addEventListener(
       "wheel",
       (e) => {
@@ -1083,6 +1308,7 @@ const NotesBoard = (() => {
 
     // ---- 匯出 PNG / JPG(白底, 只有顯示中的圖層) ----
     async function exportImage(type) {
+      endEdit();
       const list = visible();
       const b = bounds(list);
       if (!b) return notify("白板是空的(或圖層都隱藏了)", false);
@@ -1135,6 +1361,8 @@ const NotesBoard = (() => {
         // 之前找不到的圖片再試一次(可能剛同步過來)
         for (const [k, e] of imgs) if (e.fail) imgs.delete(k);
         if (reset) {
+          editing = null;
+          editor.hidden = true;
           undo.length = 0;
           redo.length = 0;
           sel.clear();
