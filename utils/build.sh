@@ -20,6 +20,9 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 [ $# -eq 0 ] && set -- build
+# 增量編譯的暫存: 每次升版號都會另開一份(每份約 400MB), 舊的不會自己刪, 會把 SD 卡塞滿。
+# 超過 2 天沒用到的刪掉(還在用的每次編譯都會更新時間)
+find target/*/incremental -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null
 cmd=(nice -n 10 ionice -c3 cargo "$@")
 
 controllers="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers"
