@@ -462,6 +462,24 @@
   display: block;
 }
 
+/* ---- 清單收合(PC, 有開筆記時) ---- */
+.nt-root .nt-expand,
+.nt-mobile .nt-collapse {
+  display: none;
+}
+
+.nt-pc.nt-collapsed.nt-open {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.nt-pc.nt-collapsed.nt-open .nt-side {
+  display: none;
+}
+
+.nt-pc.nt-collapsed.nt-open .nt-expand {
+  display: grid;
+}
+
 .nt-mobile .nt-search {
   height: 38px;
   font-size: 16px;

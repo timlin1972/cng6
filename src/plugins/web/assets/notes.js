@@ -10,6 +10,7 @@
 // - 連結: [[筆記名稱]] 或 [[筆記名稱|顯示文字]]; 打 [[ 會列出筆記可以選; 預覽時點連結打開(還沒有就新增),
 //   預覽最下面列出連到這個筆記的其他筆記; 改名時伺服器會一起更新其他筆記裡的連結
 // - 釘選: 按圖釘, 釘選的筆記排在最上面
+// - PC: 左邊的清單可以收起來(Ctrl+\ 也可以), 記在這台裝置上; 沒有開筆記時清單一定顯示
 "use strict";
 
 const NotesApp = (() => {
@@ -50,6 +51,7 @@ const NotesApp = (() => {
   const titleOf = (p) => stemOf(p).split("/").pop();
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const PIN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 4 4H6l4-4z"/><path d="M12 14v7"/></svg>`;
+  const SIDEBAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>`;
   const IMG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>`;
 
   /** 筆記裡的相對路徑(相對於筆記所在的資料夾) → 筆記資料夾裡的路徑; 跑出資料夾時是 null */
@@ -166,6 +168,7 @@ const NotesApp = (() => {
     root.innerHTML = `
       <aside class="nt-side">
         <div class="nt-side-head">
+          <button class="nt-ib nt-collapse" title="收起清單(Ctrl+\\)" aria-label="收起清單">${SIDEBAR}</button>
           <input class="nt-search" type="search" placeholder="搜尋筆記" spellcheck="false" enterkeyhint="search">
           <button class="nt-new-board" title="新白板(手繪)" aria-label="新白板">${BOARD_ICON}</button>
           <button class="nt-new" title="新筆記" aria-label="新筆記">＋</button>
@@ -178,6 +181,7 @@ const NotesApp = (() => {
       <section class="nt-main">
         <header class="nt-head">
           <button class="nt-back" data-edge-back aria-label="回到清單">‹</button>
+          <button class="nt-ib nt-expand" title="打開清單(Ctrl+\\)" aria-label="打開清單">${SIDEBAR}</button>
           <span class="nt-shared-tag" title="共用資料夾的筆記, 會同步到 cluster 的其他機器" hidden>共用</span>
           <input class="nt-title" spellcheck="false" aria-label="檔名">
           <span class="nt-ext"></span>
@@ -206,6 +210,28 @@ const NotesApp = (() => {
       <div class="nt-toast" role="status"></div>`;
     el.replaceChildren(root);
     const $ = (s) => root.querySelector(s);
+    // ---- 清單收合(PC) ----
+    const SIDE_KEY = "cng6.notes.side";
+    function setCollapsed(on) {
+      root.classList.toggle("nt-collapsed", on);
+      try {
+        if (on) localStorage.setItem(SIDE_KEY, "collapsed");
+        else localStorage.removeItem(SIDE_KEY);
+      } catch {}
+    }
+    if (!mobile) {
+      try {
+        if (localStorage.getItem(SIDE_KEY) === "collapsed") root.classList.add("nt-collapsed");
+      } catch {}
+      $(".nt-collapse").onclick = () => setCollapsed(true);
+      $(".nt-expand").onclick = () => setCollapsed(false);
+      root.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "\\") {
+          e.preventDefault();
+          setCollapsed(!root.classList.contains("nt-collapsed"));
+        }
+      });
+    }
     const listEl = $(".nt-list");
     const search = $(".nt-search");
     const titleIn = $(".nt-title");

@@ -130,7 +130,7 @@ const NotesBoard = (() => {
     const bar = h("div", "bd-bar");
     const wrap = h("div", "bd-wrap");
     const canvas = h("canvas", "bd-canvas");
-    const layerPanel = h("div", "bd-panel bd-layers");
+    const layerPanel = h("div", "bd-panel bd-layerpanel");
     const exportMenu = h("div", "bd-panel bd-menu");
     const bgMenu = h("div", "bd-panel bd-menu");
     bgMenu.hidden = true;
