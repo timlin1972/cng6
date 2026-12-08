@@ -1,6 +1,7 @@
 // cng6 筆記的白板(手繪筆記, .board 檔)
 //
-// - 無限畫布: 筆、螢光筆、橡皮擦(碰到的整筆擦掉)、選取(圖片移動、縮放、刪除)、移動; 復原 / 重做
+// - 無限畫布: 筆、螢光筆、橡皮擦(碰到的整筆擦掉)、選取、移動; 復原 / 重做
+// - 選取: 在空白處圈起來(筆畫、圖片都可以), 拖曳框裡面整批移動, Delete / 垃圾桶刪除; 點圖片可以拉右下角縮放
 // - 圖層: 新增、顯示 / 隱藏、上下移、改名、刪除; 畫的、擦的都在目前的圖層
 // - 匯入圖片(按鈕、貼上、拖進來), 存到筆記的附件資料夾(共用白板就在 共用/附件/, 一起同步)
 // - 頁面底圖: 空白、橫線、點、方格(存在檔案裡, 匯出時也有)
@@ -149,7 +150,8 @@ const NotesBoard = (() => {
     let items = [];
     let bg = DEFAULT_BG;
     let active = FIRST_LAYER.id; // 目前的圖層
-    let sel = null; // 選取的圖片 id
+    let sel = new Set(); // 選取的東西 id(圈選、點圖片)
+    let lasso = null; // 正在圈: { id, p: [x, y, ...] }
     let lastText = null;
     const view = { x: 0, y: 0, s: 1 }; // 螢幕 = 世界 × s + (x, y)
     const undo = [];
@@ -166,11 +168,16 @@ const NotesBoard = (() => {
     let penSeen = false;
 
     const layerOf = (id) => layers.find((L) => L.id === id);
-    const selItem = () => (sel ? items.find((s) => s.id === sel) : null);
+    const selected = () => items.filter((s) => sel.has(s.id));
+    /** 只選了一張圖片: 可以縮放 */
+    const selItem = () => {
+      if (sel.size !== 1) return null;
+      const it = items.find((s) => sel.has(s.id));
+      return it && isImg(it) ? it : null;
+    };
     function fixRefs() {
       if (!layerOf(active)) active = layers[layers.length - 1].id;
-      const it = selItem();
-      if (!it || layerOf(it.l)?.hidden) sel = null;
+      sel = new Set(items.filter((s) => sel.has(s.id) && !layerOf(s.l)?.hidden).map((s) => s.id));
     }
 
     // ---- 工具列 ----
@@ -188,12 +195,12 @@ const NotesBoard = (() => {
       ["pen", "筆"],
       ["hl", "螢光筆"],
       ["eraser", "橡皮擦(碰到的整筆擦掉, 只擦目前的圖層)"],
-      ["select", "選取圖片(拖曳移動, 拉右下角縮放)"],
+      ["select", "選取(圈起來可以移動、刪除; 點圖片可以拉右下角縮放)"],
       ["move", "移動(也可以兩指拖曳)"],
     ]) {
       tools[k] = btn(k, t, () => {
         tool = k;
-        if (k !== "select") sel = null;
+        if (k !== "select") sel.clear();
         paintBar();
         draw();
       });
@@ -208,7 +215,7 @@ const NotesBoard = (() => {
       b.onclick = () => {
         color = c;
         if (tool !== "pen" && tool !== "hl") tool = "pen";
-        sel = null;
+        sel.clear();
         remember();
         paintBar();
         draw();
@@ -227,7 +234,7 @@ const NotesBoard = (() => {
       b.onclick = () => {
         width = w;
         if (tool !== "pen" && tool !== "hl") tool = "pen";
-        sel = null;
+        sel.clear();
         remember();
         paintBar();
         draw();
@@ -238,7 +245,7 @@ const NotesBoard = (() => {
     bar.append(h("span", "bd-sep"));
     const undoBtn = btn("undo", "復原(Ctrl+Z)", () => doUndo());
     const redoBtn = btn("redo", "重做(Ctrl+Shift+Z)", () => doRedo());
-    const delSelBtn = btn("trash", "刪除選取的圖片(Delete)", () => deleteSel(), "bd-delsel");
+    const delSelBtn = btn("trash", "刪除選取的東西(Delete)", () => deleteSel(), "bd-delsel");
     const panels = [layerPanel, exportMenu, bgMenu];
     /** 打開 / 關掉一個浮動面板(同時只開一個) */
     function togglePanel(p) {
@@ -299,7 +306,7 @@ const NotesBoard = (() => {
       for (const [w, b] of sizes) b.classList.toggle("on", w === width && (tool === "pen" || tool === "hl"));
       undoBtn.disabled = !undo.length;
       redoBtn.disabled = !redo.length;
-      delSelBtn.hidden = !selItem();
+      delSelBtn.hidden = !sel.size;
       layersBtn.classList.toggle("on", !layerPanel.hidden);
       exportBtn.classList.toggle("on", !exportMenu.hidden);
       bgBtn.classList.toggle("on", !bgMenu.hidden);
@@ -323,7 +330,6 @@ const NotesBoard = (() => {
         nm.onclick = () => {
           if (L.id !== active) {
             active = L.id;
-            if (selItem()?.l !== active) sel = null;
             paintBar();
             draw();
             return;
@@ -547,11 +553,35 @@ const NotesBoard = (() => {
       paintBg(ctx, view.s * dpr, view.x * dpr, view.y * dpr, canvas.width, canvas.height, dpr, cssVar("--bd-dot", "rgba(0,0,0,.13)"), cssVar("--bd-rule", "rgba(0,0,0,.09)"));
       ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, view.y * dpr);
       paintAll(ctx, ink(), true);
+      const k = 1 / view.s;
+      const accent = cssVar("--nt-accent", "#d99a00");
+      // 正在圈的範圍
+      if (lasso && lasso.p.length >= 4) {
+        ctx.strokeStyle = accent;
+        ctx.fillStyle = "rgba(217,154,0,.08)";
+        ctx.lineWidth = 1.5 * k;
+        ctx.setLineDash([6 * k, 4 * k]);
+        ctx.beginPath();
+        ctx.moveTo(lasso.p[0], lasso.p[1]);
+        for (let i = 2; i < lasso.p.length; i += 2) ctx.lineTo(lasso.p[i], lasso.p[i + 1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // 選取的東西: 虛線框
+      const box = selBox();
+      if (box && !selItem()) {
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5 * k;
+        ctx.setLineDash([6 * k, 4 * k]);
+        ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        ctx.setLineDash([]);
+      }
       // 選取的圖片: 外框 + 右下角的把手
       const it = selItem();
       if (it) {
-        const k = 1 / view.s;
-        ctx.strokeStyle = cssVar("--nt-accent", "#d99a00");
+        ctx.strokeStyle = accent;
         ctx.lineWidth = 2 * k;
         ctx.strokeRect(it.x, it.y, it.w, it.h);
         ctx.fillStyle = cssVar("--nt-bg", "#fff");
@@ -566,6 +596,18 @@ const NotesBoard = (() => {
 
     // ---- 範圍、顯示全部 ----
     const visible = () => items.filter((s) => !layerOf(s.l)?.hidden);
+    /** 選取的東西的範圍(多留一點邊) */
+    function selBox() {
+      if (!sel.size) return null;
+      const b = bounds(selected());
+      if (!b) return null;
+      const m = 6 / view.s;
+      return { x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m };
+    }
+    const inSelBox = (x, y) => {
+      const b = selBox();
+      return !!b && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
+    };
     function bounds(list) {
       let x0 = Infinity;
       let y0 = Infinity;
@@ -660,11 +702,11 @@ const NotesBoard = (() => {
       changed();
     }
     function deleteSel() {
-      const it = selItem();
-      if (!it) return;
-      items = items.filter((s) => s.id !== it.id);
-      sel = null;
-      record({ add: [], del: [it] });
+      const gone = selected();
+      if (!gone.length) return;
+      items = items.filter((s) => !sel.has(s.id));
+      sel.clear();
+      record({ add: [], del: gone });
       draw();
     }
 
@@ -710,7 +752,7 @@ const NotesBoard = (() => {
       }
       if (!added.length) return;
       items.push(...added);
-      sel = added[added.length - 1].id;
+      sel = new Set(added.map((s) => s.id));
       tool = "select";
       record({ add: added, del: [] });
       draw();
@@ -743,7 +785,7 @@ const NotesBoard = (() => {
     let erased = null; // 這次擦掉的
     let pan = null; // { id, x, y, vx, vy }
     let pinch = null;
-    let drag = null; // 拖曳圖片: { id, mode: move|size, orig, x, y, moved }
+    let drag = null; // 拖曳選取的東西: { id, mode: move|size, origs, x, y, moved }
     const toWorld = (e) => {
       const r = canvas.getBoundingClientRect();
       return [(e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s];
@@ -792,8 +834,41 @@ const NotesBoard = (() => {
       const d = drag;
       drag = null;
       if (!d.moved) return;
-      const n = items.find((s) => s.id === d.orig.id);
-      if (n) record({ add: [n], del: [d.orig] });
+      const now = d.origs.map((o) => items.find((s) => s.id === o.id)).filter(Boolean);
+      if (now.length) record({ add: now, del: d.origs });
+    }
+    /** 移動一個東西(回傳新的) */
+    function shifted(o, dx, dy) {
+      if (isImg(o)) return { ...o, x: round(o.x + dx), y: round(o.y + dy) };
+      return { ...o, p: o.p.map((v, i) => (i % 3 === 0 ? round(v + dx) : i % 3 === 1 ? round(v + dy) : v)) };
+    }
+    /** 圈完: 筆畫有一半以上的點在圈裡、圖片中心在圈裡就選起來(只看顯示中的圖層) */
+    function endLasso() {
+      const poly = lasso.p;
+      lasso = null;
+      const n = poly.length;
+      if (n >= 6) {
+        const inside = (x, y) => {
+          let c = false;
+          for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
+            const xi = poly[i];
+            const yi = poly[i + 1];
+            const xj = poly[j];
+            const yj = poly[j + 1];
+            if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+          }
+          return c;
+        };
+        const hit = visible().filter((s) => {
+          if (isImg(s)) return inside(s.x + s.w / 2, s.y + s.h / 2);
+          let k = 0;
+          for (let i = 0; i < s.p.length; i += 3) if (inside(s.p[i], s.p[i + 1])) k++;
+          return k > 0 && k * 2 >= s.p.length / 3;
+        });
+        sel = new Set(hit.map((s) => s.id));
+      }
+      paintBar();
+      draw();
     }
     function endStroke(cancel) {
       if (live && !cancel && live.p.length) {
@@ -830,6 +905,7 @@ const NotesBoard = (() => {
           if (live && live.p.length < 24) endStroke(true);
           else endStroke(false);
           endDrag();
+          lasso = null;
           pan = null;
           startPinch();
           return;
@@ -843,23 +919,30 @@ const NotesBoard = (() => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if (tool === "select") {
         const [x, y] = toWorld(e);
-        const cur = selItem();
-        let it = null;
-        let mode = "move";
-        if (cur && onHandle(cur, x, y, e.pointerType !== "mouse")) {
-          it = cur;
-          mode = "size";
-        } else it = hitImage(x, y);
-        if (!it) {
-          // 點到空白: 取消選取, 拖曳就移動畫面
-          sel = null;
+        const one = selItem();
+        // 拉圖片右下角: 縮放
+        if (one && onHandle(one, x, y, e.pointerType !== "mouse")) {
+          drag = { id: e.pointerId, mode: "size", origs: [one], x, y, moved: false };
+          return;
+        }
+        // 在選取的框裡: 整批移動
+        if (inSelBox(x, y)) {
+          drag = { id: e.pointerId, mode: "move", origs: selected(), x, y, moved: false };
+          return;
+        }
+        // 點到圖片: 選這張
+        const it = hitImage(x, y);
+        if (it) {
+          sel = new Set([it.id]);
+          active = it.l;
+          drag = { id: e.pointerId, mode: "move", origs: [it], x, y, moved: false };
           paintBar();
           draw();
-          return startPan(e);
+          return;
         }
-        sel = it.id;
-        active = it.l;
-        drag = { id: e.pointerId, mode, orig: it, x, y, moved: false };
+        // 空白: 開始圈
+        sel.clear();
+        lasso = { id: e.pointerId, p: [x, y] };
         paintBar();
         draw();
         return;
@@ -899,22 +982,29 @@ const NotesBoard = (() => {
       }
       if (drag && drag.id === e.pointerId) {
         const [x, y] = toWorld(e);
-        const o = drag.orig;
-        let n;
-        if (drag.mode === "move") n = { ...o, x: round(o.x + x - drag.x), y: round(o.y + y - drag.y) };
+        const dx = x - drag.x;
+        const dy = y - drag.y;
+        if (drag.mode === "move") for (const o of drag.origs) replaceItem(shifted(o, dx, dy));
         else {
-          const w = Math.max(16, o.w + x - drag.x);
-          n = { ...o, w: round(w), h: round((w * o.h) / o.w) };
+          const o = drag.origs[0];
+          const w = Math.max(16, o.w + dx);
+          replaceItem({ ...o, w: round(w), h: round((w * o.h) / o.w) });
         }
-        replaceItem(n);
         drag.moved = true;
+        redraw();
+        return;
+      }
+      if (lasso && lasso.id === e.pointerId) {
+        const [x, y] = toWorld(e);
+        const n = lasso.p.length;
+        if (Math.hypot(x - lasso.p[n - 2], y - lasso.p[n - 1]) * view.s >= 3) lasso.p.push(x, y);
         redraw();
         return;
       }
       if (tool === "select" && e.pointerType === "mouse" && !e.buttons) {
         const it = selItem();
         const [x, y] = toWorld(e);
-        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : hitImage(x, y) ? "move" : "default";
+        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : inSelBox(x, y) || hitImage(x, y) ? "move" : "crosshair";
       }
       if (e.pointerId !== liveId) return;
       if (erased) return eraseAt(e);
@@ -939,6 +1029,7 @@ const NotesBoard = (() => {
         paintBar();
       }
       if (drag && drag.id === e.pointerId) return endDrag();
+      if (lasso && lasso.id === e.pointerId) return endLasso();
       if (e.pointerId !== liveId) return;
       if (erased) {
         if (erased.length) record({ add: [], del: erased });
@@ -967,13 +1058,13 @@ const NotesBoard = (() => {
     );
     host.addEventListener("keydown", (e) => {
       if (e.target.closest && e.target.closest("input, textarea")) return;
-      if ((e.key === "Delete" || e.key === "Backspace") && selItem()) {
+      if ((e.key === "Delete" || e.key === "Backspace") && sel.size) {
         e.preventDefault();
         deleteSel();
         return;
       }
       if (e.key === "Escape") {
-        sel = null;
+        sel.clear();
         for (const x of panels) x.hidden = true;
         paintBar();
         draw();
@@ -1046,7 +1137,7 @@ const NotesBoard = (() => {
         if (reset) {
           undo.length = 0;
           redo.length = 0;
-          sel = null;
+          sel.clear();
           active = layers[layers.length - 1].id;
           for (const x of panels) x.hidden = true;
         }
