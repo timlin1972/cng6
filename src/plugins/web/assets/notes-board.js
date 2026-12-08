@@ -1064,13 +1064,12 @@ const NotesBoard = (() => {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      // 選取的東西: 虛線框
-      const box = selBox();
-      if (box && !selItem()) {
+      // 選取的東西: 每一個各自的虛線框(多選時不會變成一個大框)
+      if (!selItem()) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.5 * k;
         ctx.setLineDash([6 * k, 4 * k]);
-        ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+        for (const box of selBoxes()) ctx.strokeRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
         ctx.setLineDash([]);
       }
       // 選取的圖片 / 文字: 外框 + 右下角的把手
@@ -1092,18 +1091,18 @@ const NotesBoard = (() => {
     };
 
     // ---- 範圍、顯示全部 ----
-    /** 選取的東西的範圍(多留一點邊) */
-    function selBox() {
-      if (!sel.size) return null;
-      const b = bounds(selected());
-      if (!b) return null;
+    /** 每一個選取的東西的範圍(多留一點邊) */
+    function selBoxes() {
       const m = 6 / view.s;
-      return { x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m };
+      const out = [];
+      for (const s of selected()) {
+        const b = bounds([s]);
+        if (b) out.push({ x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m });
+      }
+      return out;
     }
-    const inSelBox = (x, y) => {
-      const b = selBox();
-      return !!b && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
-    };
+    /** 在某一個選取的東西的框裡(可以拖曳整批) */
+    const inSelBox = (x, y) => selBoxes().some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
     function bounds(list) {
       let x0 = Infinity;
       let y0 = Infinity;
