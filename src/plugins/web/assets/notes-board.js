@@ -30,7 +30,7 @@ const NotesBoard = (() => {
     hl: `<path d="M9 15l-4 4h5l2-2"/><path d="M8 14l7-9 4 4-9 7z"/>`,
     eraser: `<path d="M8 20h12"/><path d="M5 15l9-9 5 5-8 8H8z"/>`,
     text: `<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>`,
-    select: `<path d="M5 3l14 8-6.5 1.8L10 19z"/>`,
+    select: `<path d="M9 3H7M13 3h2M19 3h2v2M3 9V7M3 13v2M3 3h1v1M3 19v2h2M9 21h2M21 9v2"/><path d="M13 13l8 3-3.4 1.2L16 21z"/>`,
     move: `<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`,
     undo: `<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>`,
     redo: `<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>`,
@@ -327,13 +327,16 @@ const NotesBoard = (() => {
       if (open && anchor) {
         const wr = wrap.getBoundingClientRect();
         const left = anchor.getBoundingClientRect().left - wr.left;
+        p.style.right = "auto";
         p.style.left = `${Math.max(8, Math.min(left, wr.width - p.offsetWidth - 8))}px`;
       }
       paintBar();
     }
-    const layersBtn = btn("layers", "圖層", () => togglePanel(layerPanel));
-    const bgBtn = btn("bg", "頁面底圖(空白、橫線、點、方格)", () => togglePanel(bgMenu));
-    const exportBtn = btn("export", "匯出 PNG / JPG", () => togglePanel(exportMenu));
+    // 工具列左右捲動(手機): 選單會跟按鈕對不上, 先關掉
+    bar.addEventListener("scroll", () => panels.some((x) => !x.hidden) && togglePanel(null), { passive: true });
+    const layersBtn = btn("layers", "圖層", () => togglePanel(layerPanel, layersBtn));
+    const bgBtn = btn("bg", "頁面底圖(空白、橫線、點、方格)", () => togglePanel(bgMenu, bgBtn));
+    const exportBtn = btn("export", "匯出 PNG / JPG", () => togglePanel(exportMenu, exportBtn));
     bar.append(
       undoBtn,
       redoBtn,
