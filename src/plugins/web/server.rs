@@ -329,7 +329,11 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         });
     let notes = Router::new()
         .route("/api/notes", get(notes_api::list))
-        .route("/api/notes/file", get(notes_api::read).put(notes_api::write))
+        // 白板最大 8 MB, 包在 JSON 字串裡會變大(跳脫引號)
+        .route(
+            "/api/notes/file",
+            get(notes_api::read).put(notes_api::write).layer(DefaultBodyLimit::max(crate::plugins::notes::MAX_BOARD * 2 + 65536)),
+        )
         .route("/api/notes/new", post(notes_api::create))
         .route("/api/notes/rename", post(notes_api::rename))
         .route("/api/notes/delete", post(notes_api::delete))

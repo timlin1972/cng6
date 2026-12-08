@@ -1,0 +1,152 @@
+/* cng6 筆記的白板(手繪筆記) */
+
+.nt-board {
+  --bd-ink: var(--nt-text, #1d1d1f);
+  --bd-dot: rgba(0, 0, 0, 0.13);
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nt-board {
+    --bd-dot: rgba(255, 255, 255, 0.12);
+  }
+}
+
+:root[data-theme="dark"] .nt-board {
+  --bd-dot: rgba(255, 255, 255, 0.12);
+}
+
+.bd-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--nt-line);
+  scrollbar-width: none;
+}
+
+.bd-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.bd-btn,
+.bd-color,
+.bd-size {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.bd-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.bd-btn.on,
+.bd-size.on {
+  background: var(--nt-code);
+  color: var(--nt-accent);
+}
+
+.bd-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.bd-color::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+
+.bd-color.on::before {
+  box-shadow:
+    0 0 0 2px var(--nt-bg),
+    0 0 0 4px var(--c);
+}
+
+.bd-size i {
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.bd-sep {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--nt-line);
+}
+
+.bd-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bd-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* 要蓋過手機版「圖表 canvas 可以上下捲動」的通用規則 */
+.nt-board .bd-wrap canvas.bd-canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.nt-mobile .bd-btn,
+.nt-mobile .bd-color,
+.nt-mobile .bd-size {
+  width: 38px;
+  height: 38px;
+}
+
+/* 清單上的白板圖示 */
+.nt-boardmark {
+  display: inline-grid;
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--nt-accent);
+}
+
+.nt-new-board {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--nt-line);
+  border-radius: 8px;
+  background: var(--nt-bg);
+  color: var(--nt-accent);
+  cursor: pointer;
+}
+
+.nt-new-board svg {
+  width: 18px;
+  height: 18px;
+}

@@ -7,6 +7,8 @@
 //! - 圖片: 貼上或插入的圖片存到 `附件/`, 筆記裡寫成 `![](附件/…)`(相對於筆記的位置)
 //! - 連結: `[[筆記名稱]]` 或 `[[筆記名稱|顯示文字]]`; 改名時一起更新其他筆記裡的連結
 //! - 釘選: 釘選的筆記排在最前面, 記在資料夾裡的 `.pinned.json`
+//! - 白板(`.board`): 手繪筆記, 內容是筆畫的 JSON(一行一筆), 網頁上用手指、觸控筆或滑鼠畫;
+//!   搜尋只比對名稱, 不參與 [[連結]]
 //! - 共用: 「共用/」底下的筆記其實放在共用資料夾(`library/shared/`), 會在 cluster 的機器之間同步
 //!   (見 [`crate::plugins::shared_dir`]); 共用筆記貼上的圖片存到 `共用/附件/`
 
@@ -30,11 +32,15 @@ pub const ATTACH_DIR: &str = "附件";
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 /// 一張圖片最大多少(位元組)
 pub const MAX_IMAGE: usize = 20 * 1024 * 1024;
-const EXTS: &[&str] = &["md", "markdown", "txt"];
+const EXTS: &[&str] = &["md", "markdown", "txt", "board"];
+/// 白板(手繪筆記)的副檔名
+pub const BOARD_EXT: &str = "board";
 /// 共用資料夾在筆記裡的名稱
 pub const SHARED: &str = "共用";
 /// 一個筆記最大多少(位元組)
 pub const MAX_SIZE: usize = 2 * 1024 * 1024;
+/// 一個白板最大多少(筆畫比較佔空間)
+pub const MAX_BOARD: usize = 8 * 1024 * 1024;
 /// 最多列出幾個檔案、往下找幾層資料夾
 const MAX_FILES: usize = 5000;
 const MAX_DEPTH: usize = 4;
@@ -83,6 +89,16 @@ fn mtime_ms(p: &Path) -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+/// 是不是白板
+pub fn is_board(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case(BOARD_EXT))
+}
+
+/// 這個筆記最大多少
+fn max_size(path: &str) -> usize {
+    if is_board(path) { MAX_BOARD } else { MAX_SIZE }
+}
+
 fn is_note(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(s, e)| !s.is_empty() && EXTS.contains(&e.to_ascii_lowercase().as_str()))
@@ -118,7 +134,7 @@ fn check(path: &str) -> Result<PathBuf, String> {
         }
     }
     if !is_note(path) {
-        return Err("筆記只能是 .md 或 .txt".into());
+        return Err("筆記只能是 .md、.txt 或白板".into());
     }
     Ok(out)
 }
@@ -271,6 +287,7 @@ impl Shared {
         let p = self.abs(rel);
         let meta = std::fs::metadata(&p).ok()?;
         let preview = match text {
+            _ if is_board(rel) => "白板".to_string(),
             Some(t) => preview_of(t),
             None => {
                 // 只讀開頭
@@ -372,7 +389,7 @@ impl Shared {
         let targets = link_names(path);
         self.list()
             .into_iter()
-            .filter(|n| n.path != path && (n.size as usize) <= MAX_SIZE)
+            .filter(|n| n.path != path && !is_board(&n.path) && (n.size as usize) <= MAX_SIZE)
             .filter(|n| {
                 std::fs::read_to_string(self.abs(&n.path))
                     .is_ok_and(|t| wiki_links(&t).iter().any(|l| targets.iter().any(|x| x.eq_ignore_ascii_case(l))))
@@ -387,7 +404,7 @@ impl Shared {
         // 舊名稱用了資料夾路徑(例如 [[子/筆記]])時, 新名稱也用路徑
         let new_path = to.rsplit_once('.').map_or(to, |(s, _)| s).to_string();
         let mut n = 0;
-        for p in self.paths() {
+        for p in self.paths().into_iter().filter(|p| !is_board(p)) {
             let Ok(text) = std::fs::read_to_string(self.abs(&p)) else { continue };
             let out = replace_links(&text, &olds, &new, &new_path);
             if out != text && self.write(&p, &out, None).is_ok() {
@@ -452,6 +469,13 @@ impl Shared {
         }
         let mut out = Vec::new();
         for info in self.list() {
+            // 白板只比對名稱
+            if is_board(&info.path) {
+                if words.iter().all(|w| crate::zhfold::fold(&info.path).contains(w.as_str())) {
+                    out.push(Hit { snippet: "白板".into(), info });
+                }
+                continue;
+            }
             if info.size as usize > MAX_SIZE {
                 continue;
             }
@@ -471,7 +495,7 @@ impl Shared {
     pub fn read(&self, path: &str) -> Result<(String, i64), String> {
         let p = self.file(path)?;
         let meta = std::fs::metadata(&p).map_err(|_| format!("找不到 {path}"))?;
-        if meta.len() as usize > MAX_SIZE {
+        if meta.len() as usize > max_size(path) {
             return Err("檔案太大, 請用檔案管理員打開".into());
         }
         let b = std::fs::read(&p).map_err(|e| format!("無法讀取 {path}: {e}"))?;
@@ -482,7 +506,7 @@ impl Shared {
     /// 儲存; base 是開啟時的修改時間, 檔案在那之後被改過(或刪掉)時不覆蓋。回傳新的修改時間
     pub fn write(&self, path: &str, text: &str, base: Option<i64>) -> Result<i64, String> {
         let p = self.file(path)?;
-        if text.len() > MAX_SIZE {
+        if text.len() > max_size(path) {
             return Err("內容太長".into());
         }
         if let Some(b) = base {
@@ -823,5 +847,28 @@ mod tests {
         assert_eq!(std::fs::read_dir(base.join("shared/.trash")).unwrap().count(), 1);
         assert_eq!(s.shared_dir().files().iter().filter(|e| e.path.ends_with(".md")).count(), 1);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn boards() {
+        let dir = std::env::temp_dir().join(format!("cng6-notes4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Shared::new();
+        *s.dir.write().unwrap() = dir.clone();
+        s.shared.set_dir(dir.join(".no-shared"));
+        let b = s.create("共用/會議白板.board", "{\"v\":1,\"strokes\":[]}").unwrap();
+        assert_eq!(b, "共用/會議白板.board");
+        assert!(is_board(&b) && !is_board("a.md"));
+        let n = s.list().into_iter().find(|n| n.path == b).unwrap();
+        assert_eq!(n.preview, "白板");
+        // 搜尋只比對名稱
+        assert_eq!(s.search("會議", 10).len(), 1);
+        assert!(s.search("strokes", 10).is_empty());
+        // 白板可以比文字筆記大
+        let big = format!("{{\"v\":1,\"strokes\":[\"{}\"]}}", "x".repeat(MAX_SIZE + 10));
+        assert!(s.write(&b, &big, None).is_ok());
+        assert!(s.write("a.md", &big, None).is_err());
+        assert_eq!(s.rename(&b, "共用/改名").unwrap(), "共用/改名.board");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

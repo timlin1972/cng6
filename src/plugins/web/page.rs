@@ -93,7 +93,8 @@ const TERM_JS: &str = include_str!("assets/terminal.js");
 const TODO_CSS: &str = include_str!("assets/todo.css");
 const TODO_JS: &str = include_str!("assets/todo.js");
 /// 筆記(PC 與手機共用)
-const NOTES_CSS: &str = include_str!("assets/notes.css");
+// 白板(手繪筆記)是筆記的一部分, 接在筆記前面
+const NOTES_CSS: &str = concat!(include_str!("assets/notes.css"), "\n", include_str!("assets/notes-board.css"));
 const CALENDAR_CSS: &str = include_str!("assets/calendar.css");
 const DROP_CSS: &str = include_str!("assets/drop.css");
 const DROP_JS: &str = include_str!("assets/drop.js");
@@ -102,7 +103,7 @@ const ASSETS_JS: &str = include_str!("assets/assets.js");
 const OLDPLACE_CSS: &str = include_str!("assets/oldplace.css");
 const OLDPLACE_JS: &str = include_str!("assets/oldplace.js");
 const CALENDAR_JS: &str = include_str!("assets/calendar.js");
-const NOTES_JS: &str = include_str!("assets/notes.js");
+const NOTES_JS: &str = concat!(include_str!("assets/notes-board.js"), "\n", include_str!("assets/notes.js"));
 /// 相簿(PC 與手機共用)
 const PHOTOS_CSS: &str = include_str!("assets/photos.css");
 const PHOTOS_JS: &str = include_str!("assets/photos.js");

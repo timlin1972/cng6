@@ -5,6 +5,7 @@
 // - .md 可以切換成預覽(Markdown)
 // - 手機: 清單和編輯分成兩頁, 從左邊滑回清單
 // - 圖片: 直接貼上(或拖進來、按圖片按鈕)就存到 附件/, 在游標處插入 ![](附件/…)
+// - 白板(.board): 手繪筆記, 編輯器在 notes-board.js; 內容一樣放在 textarea 裡, 存檔、合併、衝突都走同一套
 // - 共用: 「共用/」底下的筆記放在共用資料夾, 會同步到 cluster 的其他機器; 清單上方可以只看共用的
 // - 連結: [[筆記名稱]] 或 [[筆記名稱|顯示文字]]; 打 [[ 會列出筆記可以選; 預覽時點連結打開(還沒有就新增),
 //   預覽最下面列出連到這個筆記的其他筆記; 改名時伺服器會一起更新其他筆記裡的連結
@@ -42,6 +43,8 @@ const NotesApp = (() => {
     return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
   }
   const isMd = (p) => /\.(md|markdown)$/i.test(p);
+  const isBoard = (p) => /\.board$/i.test(p);
+  const BOARD_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg>`;
   const extOf = (p) => (p.match(/\.[^./]+$/) || [""])[0];
   const stemOf = (p) => p.slice(0, p.length - extOf(p).length);
   const titleOf = (p) => stemOf(p).split("/").pop();
@@ -164,6 +167,7 @@ const NotesApp = (() => {
       <aside class="nt-side">
         <div class="nt-side-head">
           <input class="nt-search" type="search" placeholder="搜尋筆記" spellcheck="false" enterkeyhint="search">
+          <button class="nt-new-board" title="新白板(手繪)" aria-label="新白板">${BOARD_ICON}</button>
           <button class="nt-new" title="新筆記" aria-label="新筆記">＋</button>
         </div>
         <div class="nt-scope" role="tablist">
@@ -195,6 +199,7 @@ const NotesApp = (() => {
         <div class="nt-suggest" hidden></div>
         <textarea class="nt-text" spellcheck="false" placeholder="開始寫…(可以直接貼上圖片; 打 [[ 連到其他筆記)"></textarea>
         <div class="nt-view"></div>
+        <div class="nt-board" hidden></div>
         <input class="nt-file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
         <div class="nt-empty">選一個筆記, 或按 ＋ 新增</div>
       </section>
@@ -263,6 +268,7 @@ const NotesApp = (() => {
         const b = h("button", `nt-item ${cur && cur.path === it.path ? "on" : ""} ${it.pinned ? "pinned" : ""}`);
         const top = h("div", "nt-item-top");
         const t = h("span", "nt-item-title", scope === "shared" ? stemOf(it.path).slice(SHARED.length) : stemOf(it.path));
+        if (isBoard(it.path)) t.insertAdjacentHTML("afterbegin", `<i class="nt-boardmark" title="白板">${BOARD_ICON}</i>`);
         if (it.pinned) t.insertAdjacentHTML("afterbegin", `<i class="nt-pinmark" title="已釘選">${PIN}</i>`);
         top.append(t, h("span", "nt-item-date", when(it.modified)));
         b.append(top, h("div", "nt-item-sub", (q ? it.snippet : it.preview) || "(空白)"));
@@ -291,13 +297,36 @@ const NotesApp = (() => {
       } catch {}
       paintMode();
     }
+    // ---- 白板 ----
+    const boardEl = $(".nt-board");
+    let board = null;
+    function showBoard(on) {
+      boardEl.hidden = !on;
+      if (!on) return;
+      if (!board) {
+        board = NotesBoard.create(boardEl, {
+          name: () => (cur ? nameOf(cur.path) : "白板"),
+          onChange: (t) => {
+            if (!cur || !isBoard(cur.path)) return;
+            text.value = t;
+            status.textContent = "";
+            clearTimeout(saveTimer);
+            if (conflictBar.hidden) saveTimer = setTimeout(save, 800);
+          },
+        });
+      }
+    }
+
     function paintMode() {
+      const bd = !!cur && isBoard(cur.path);
       const md = cur && isMd(cur.path);
       const showView = md && mode === "view";
       root.querySelectorAll(".nt-mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === (showView ? "view" : "edit")));
       $(".nt-mode").hidden = !md;
-      text.hidden = !cur || showView;
+      $(".nt-img").hidden = bd;
+      text.hidden = !cur || showView || bd;
       view.hidden = !cur || !showView;
+      showBoard(bd);
       if (showView) renderView();
       paintPin();
     }
@@ -550,12 +579,17 @@ const NotesApp = (() => {
         const pos = same ? [text.selectionStart, text.selectionEnd, text.scrollTop] : null;
         cur = { path: d.path, base: d.modified, saved: d.text };
         text.value = d.text;
+        if (isBoard(d.path)) {
+          showBoard(true);
+          // 換到另一個白板: 重新顯示全部、清掉復原紀錄; 同一個(別處改了)只更新內容
+          board.load(d.text, { reset: !same });
+        }
         if (pos) {
           text.setSelectionRange(pos[0], pos[1]);
           text.scrollTop = pos[2];
         }
         titleIn.value = nameOf(d.path);
-        $(".nt-ext").textContent = extOf(d.path);
+        $(".nt-ext").textContent = isBoard(d.path) ? "" : extOf(d.path);
         $(".nt-shared-tag").hidden = !isShared(d.path);
         status.textContent = "";
         conflictBar.hidden = true;
@@ -604,7 +638,7 @@ const NotesApp = (() => {
               if (e.status !== 409 || tries >= 3) throw e;
               // 別的地方(另一個視窗、其他機器同步過來)改過: 兩邊改的地方不同就自動合併
               const disk = await req(`/api/notes/file?path=${encodeURIComponent(c.path)}`);
-              const m = merge3(c.saved, body, disk.text);
+              const m = isBoard(c.path) ? NotesBoard.merge(c.saved, body, disk.text) : merge3(c.saved, body, disk.text);
               if (m == null) throw e;
               if (m !== body) merged = true;
               c.base = disk.modified;
@@ -613,7 +647,12 @@ const NotesApp = (() => {
           }
           if (cur === c) {
             // 合併的時候又打了字: 把剛打的也合進來
-            if (merged) replaceText(merge3(typed, text.value, c.saved) ?? text.value);
+            if (merged) {
+              if (isBoard(c.path)) {
+                text.value = NotesBoard.merge(typed, text.value, c.saved);
+                board && board.load(text.value);
+              } else replaceText(merge3(typed, text.value, c.saved) ?? text.value);
+            }
             status.textContent = dirty() ? "" : "已儲存";
             conflictBar.hidden = true;
             if (merged) toast("已合併別處的修改");
@@ -702,6 +741,17 @@ const NotesApp = (() => {
         }),
     );
 
+    $(".nt-new-board").onclick = async () => {
+      try {
+        const d = await send("POST", "/api/notes/new", { name: `${scope === "shared" ? SHARED : ""}新白板.board`, text: NotesBoard.EMPTY });
+        search.value = "";
+        await loadList();
+        await openPath(d.path);
+      } catch (e) {
+        toast(e.message, false);
+      }
+    };
+
     $(".nt-new").onclick = async () => {
       try {
         const d = await send("POST", "/api/notes/new", { name: scope === "shared" ? `${SHARED}新筆記` : "" });
@@ -770,6 +820,7 @@ const NotesApp = (() => {
       openers.delete(opener);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onHide);
+      if (board) board.destroy();
     };
   }
 
