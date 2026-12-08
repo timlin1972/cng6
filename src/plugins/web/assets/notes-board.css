@@ -150,3 +150,113 @@
   width: 18px;
   height: 18px;
 }
+
+.bd-btn,
+.bd-mitem {
+  color: inherit;
+}
+
+.bd-btn[hidden] {
+  display: none;
+}
+
+/* 圖層面板、匯出選單: 浮在畫布右上角 */
+.bd-panel {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  min-width: 150px;
+  max-height: calc(100% - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--nt-line);
+  border-radius: 10px;
+  background: var(--nt-bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+.bd-panel[hidden] {
+  display: none;
+}
+
+.bd-layers {
+  width: 250px;
+}
+
+.bd-phead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 4px 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bd-layer {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.bd-layer.on {
+  background: var(--nt-code);
+}
+
+.bd-layer .bd-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.bd-layer .bd-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.bd-lname {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.bd-layer.on .bd-lname {
+  color: var(--nt-accent);
+  font-weight: 600;
+}
+
+.bd-layer.off .bd-lname {
+  opacity: 0.45;
+}
+
+.bd-lname small {
+  opacity: 0.55;
+  font-weight: 400;
+}
+
+.bd-mitem {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bd-mitem:hover {
+  background: var(--nt-code);
+}
+
+.nt-mobile .bd-layer .bd-btn {
+  width: 34px;
+  height: 34px;
+}

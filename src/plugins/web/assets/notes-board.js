@@ -1,9 +1,13 @@
 // cng6 筆記的白板(手繪筆記, .board 檔)
 //
-// - 無限畫布: 筆、螢光筆、橡皮擦(碰到的整筆擦掉)、移動; 復原 / 重做; 存成 PNG
+// - 無限畫布: 筆、螢光筆、橡皮擦(碰到的整筆擦掉)、選取(圖片移動、縮放、刪除)、移動; 復原 / 重做
+// - 圖層: 新增、顯示 / 隱藏、上下移、改名、刪除; 畫的、擦的都在目前的圖層
+// - 匯入圖片(按鈕、貼上、拖進來), 存到筆記的附件資料夾(共用白板就在 共用/附件/, 一起同步)
+// - 匯出 PNG / JPG(只有顯示中的圖層)
 // - 手指、觸控筆、滑鼠都能畫; 用過觸控筆之後, 手指只用來移動與縮放(手掌碰到不會畫)
 // - 兩指拖曳移動、捏合縮放; 滑鼠滾輪移動, Ctrl + 滾輪縮放
-// - 內容: {"v":1,"strokes":[...]}, 一行一筆; 每筆有 id, 兩邊同時改時以筆畫為單位合併(merge)
+// - 內容: {"v":2,"layers":[...],"strokes":[...]}, 一行一個東西(筆畫或圖片); 每個都有 id 和圖層 l,
+//   兩邊同時改時以「東西」為單位合併(merge). 舊的 v1(沒有圖層)讀進來放在第一個圖層
 "use strict";
 
 const NotesBoard = (() => {
@@ -14,38 +18,84 @@ const NotesBoard = (() => {
     pen: `<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>`,
     hl: `<path d="M9 15l-4 4h5l2-2"/><path d="M8 14l7-9 4 4-9 7z"/>`,
     eraser: `<path d="M8 20h12"/><path d="M5 15l9-9 5 5-8 8H8z"/>`,
+    select: `<path d="M5 3l14 8-6.5 1.8L10 19z"/>`,
     move: `<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`,
     undo: `<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>`,
     redo: `<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>`,
     fit: `<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
-    png: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>`,
+    image: `<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 8"/>`,
+    layers: `<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>`,
+    export: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>`,
+    eye: `<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`,
+    eyeoff: `<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>`,
+    trash: `<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>`,
+    plus: `<path d="M12 5v14M5 12h14"/>`,
+    up: `<path d="M6 15l6-6 6 6"/>`,
+    down: `<path d="M6 9l6 6 6-6"/>`,
   };
   const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
+  const FIRST_LAYER = { id: "L1", name: "圖層 1" };
+  const isImg = (s) => s.t === "img";
+  const okItem = (s) => s && typeof s.id === "string" && (isImg(s) ? typeof s.src === "string" && s.w > 0 && s.h > 0 : Array.isArray(s.p));
+
+  /** → { layers: [下 → 上], items: [...] }; 每個東西的 l 一定是存在的圖層 */
   function parse(text) {
+    let layers = [];
+    let items = [];
     try {
       const d = JSON.parse(text);
-      if (d && Array.isArray(d.strokes)) return { v: 1, strokes: d.strokes.filter((s) => s && s.id && Array.isArray(s.p)) };
+      if (d && Array.isArray(d.layers)) layers = d.layers.filter((L) => L && typeof L.id === "string").map((L) => ({ id: L.id, name: String(L.name || "圖層"), ...(L.hidden ? { hidden: true } : {}) }));
+      if (d && Array.isArray(d.strokes)) items = d.strokes.filter(okItem);
     } catch {}
-    return { v: 1, strokes: [] };
+    if (!layers.length) layers = [{ ...FIRST_LAYER }];
+    const ids = new Set(layers.map((L) => L.id));
+    for (const s of items) if (!ids.has(s.l)) s.l = layers[0].id;
+    return { layers, items };
   }
-  function serialize(strokes) {
-    if (!strokes.length) return '{"v":1,"strokes":[]}\n';
-    return `{"v":1,"strokes":[\n${strokes.map((s) => JSON.stringify(s)).join(",\n")}\n]}\n`;
+  function serialize({ layers, items }) {
+    const head = `{"v":2,"layers":${JSON.stringify(layers)},"strokes":[`;
+    if (!items.length) return `${head}]}\n`;
+    return `${head}\n${items.map((s) => JSON.stringify(s)).join(",\n")}\n]}\n`;
   }
-  /** 三方合併(以筆畫為單位): 兩邊新加的都留下, 任一邊擦掉的就擦掉 */
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  /** 以 id 三方合併: 兩邊新加的都留下, 任一邊刪掉的就刪掉, 只有一邊改的用改過的 */
+  function mergeById(B, M, T) {
+    const bm = new Map(B.map((x) => [x.id, x]));
+    const mm = new Map(M.map((x) => [x.id, x]));
+    const tIds = new Set(T.map((x) => x.id));
+    const out = [];
+    for (const t of T) {
+      const b = bm.get(t.id);
+      const m = mm.get(t.id);
+      if (b && !m) continue;
+      out.push(m && b && !same(m, b) && same(t, b) ? m : t);
+    }
+    for (const m of M) if (!tIds.has(m.id) && !bm.has(m.id)) out.push(m);
+    return out;
+  }
   function merge(base, mine, theirs) {
-    const B = new Set(parse(base).strokes.map((s) => s.id));
-    const M = parse(mine).strokes;
-    const T = parse(theirs).strokes;
-    const mIds = new Set(M.map((s) => s.id));
-    const tIds = new Set(T.map((s) => s.id));
-    const out = T.filter((s) => !(B.has(s.id) && !mIds.has(s.id)));
-    for (const s of M) if (!B.has(s.id) && !tIds.has(s.id)) out.push(s);
-    return serialize(out);
+    const b = parse(base);
+    const m = parse(mine);
+    const t = parse(theirs);
+    let layers = mergeById(b.layers, m.layers, t.layers);
+    // 只有我調過圖層順序: 照我的順序
+    const old = new Set(b.layers.map((L) => L.id));
+    const order = (x) => x.layers.filter((L) => old.has(L.id)).map((L) => L.id).join();
+    if (order(m) !== order(b) && order(t) === order(b)) {
+      const idx = new Map(m.layers.map((L, i) => [L.id, i]));
+      layers = layers.map((L, i) => [idx.has(L.id) ? idx.get(L.id) : 1e6 + i, L]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+    }
+    if (!layers.length) layers = [{ ...FIRST_LAYER }];
+    const ids = new Set(layers.map((L) => L.id));
+    const items = mergeById(b.items, m.items, t.items).filter((s) => ids.has(s.l));
+    return serialize({ layers, items });
   }
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const round = (v) => Math.round(v * 10) / 10;
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const imgUrl = (src) => `/notes/image?path=${encodeURIComponent(src)}`;
+  const IMG_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
   function h(tag, cls, text) {
     const el = document.createElement(tag);
@@ -56,19 +106,33 @@ const NotesBoard = (() => {
 
   /**
    * 在 host 裡建立白板
-   * onChange(text): 內容改了(畫完一筆、擦掉、復原)
+   * onChange(text): 內容改了(畫完一筆、擦掉、復原、圖層、圖片)
+   * upload(file) → Promise<附件路徑>: 匯入圖片時存檔
+   * notify(msg, ok): 顯示訊息
    */
-  function create(host, { onChange, name = () => "白板" } = {}) {
+  function create(host, { onChange, name = () => "白板", upload, notify = () => {} } = {}) {
     host.replaceChildren();
     const bar = h("div", "bd-bar");
     const wrap = h("div", "bd-wrap");
     const canvas = h("canvas", "bd-canvas");
-    wrap.append(canvas);
-    host.append(bar, wrap);
+    const layerPanel = h("div", "bd-panel bd-layers");
+    const exportMenu = h("div", "bd-panel bd-menu");
+    layerPanel.hidden = true;
+    exportMenu.hidden = true;
+    const fileInput = h("input");
+    fileInput.type = "file";
+    fileInput.accept = IMG_TYPES.join(",");
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    wrap.append(canvas, layerPanel, exportMenu);
+    host.append(bar, wrap, fileInput);
     host.tabIndex = -1;
     const ctx = canvas.getContext("2d");
 
-    let strokes = [];
+    let layers = [{ ...FIRST_LAYER }];
+    let items = [];
+    let active = FIRST_LAYER.id; // 目前的圖層
+    let sel = null; // 選取的圖片 id
     let lastText = null;
     const view = { x: 0, y: 0, s: 1 }; // 螢幕 = 世界 × s + (x, y)
     const undo = [];
@@ -84,9 +148,17 @@ const NotesBoard = (() => {
     /** 用過觸控筆: 手指只用來移動 */
     let penSeen = false;
 
+    const layerOf = (id) => layers.find((L) => L.id === id);
+    const selItem = () => (sel ? items.find((s) => s.id === sel) : null);
+    function fixRefs() {
+      if (!layerOf(active)) active = layers[layers.length - 1].id;
+      const it = selItem();
+      if (!it || layerOf(it.l)?.hidden) sel = null;
+    }
+
     // ---- 工具列 ----
-    const btn = (k, title, on) => {
-      const b = h("button", `bd-btn bd-${k}`);
+    const btn = (k, title, on, cls = "") => {
+      const b = h("button", `bd-btn bd-${k} ${cls}`.trim());
       b.type = "button";
       b.title = title;
       b.setAttribute("aria-label", title);
@@ -98,12 +170,15 @@ const NotesBoard = (() => {
     for (const [k, t] of [
       ["pen", "筆"],
       ["hl", "螢光筆"],
-      ["eraser", "橡皮擦(碰到的整筆擦掉)"],
+      ["eraser", "橡皮擦(碰到的整筆擦掉, 只擦目前的圖層)"],
+      ["select", "選取圖片(拖曳移動, 拉右下角縮放)"],
       ["move", "移動(也可以兩指拖曳)"],
     ]) {
       tools[k] = btn(k, t, () => {
         tool = k;
+        if (k !== "select") sel = null;
         paintBar();
+        draw();
       });
       bar.append(tools[k]);
     }
@@ -115,9 +190,11 @@ const NotesBoard = (() => {
       b.style.setProperty("--c", c === "ink" ? "var(--bd-ink)" : c);
       b.onclick = () => {
         color = c;
-        if (tool === "eraser" || tool === "move") tool = "pen";
+        if (tool !== "pen" && tool !== "hl") tool = "pen";
+        sel = null;
         remember();
         paintBar();
+        draw();
       };
       bar.append(b);
       return [c, b];
@@ -132,9 +209,11 @@ const NotesBoard = (() => {
       b.append(dot);
       b.onclick = () => {
         width = w;
-        if (tool === "eraser" || tool === "move") tool = "pen";
+        if (tool !== "pen" && tool !== "hl") tool = "pen";
+        sel = null;
         remember();
         paintBar();
+        draw();
       };
       bar.append(b);
       return [w, b];
@@ -142,7 +221,40 @@ const NotesBoard = (() => {
     bar.append(h("span", "bd-sep"));
     const undoBtn = btn("undo", "復原(Ctrl+Z)", () => doUndo());
     const redoBtn = btn("redo", "重做(Ctrl+Shift+Z)", () => doRedo());
-    bar.append(undoBtn, redoBtn, btn("fit", "顯示全部", () => fit()), btn("png", "存成 PNG", () => exportPng()));
+    const delSelBtn = btn("trash", "刪除選取的圖片(Delete)", () => deleteSel(), "bd-delsel");
+    const layersBtn = btn("layers", "圖層", () => {
+      layerPanel.hidden = !layerPanel.hidden;
+      exportMenu.hidden = true;
+      paintBar();
+    });
+    const exportBtn = btn("export", "匯出 PNG / JPG", () => {
+      exportMenu.hidden = !exportMenu.hidden;
+      layerPanel.hidden = true;
+      paintBar();
+    });
+    bar.append(
+      undoBtn,
+      redoBtn,
+      delSelBtn,
+      h("span", "bd-sep"),
+      btn("image", "匯入圖片(也可以貼上、拖進來)", () => fileInput.click()),
+      layersBtn,
+      btn("fit", "顯示全部", () => fit()),
+      exportBtn,
+    );
+    for (const [type, label] of [
+      ["png", "存成 PNG"],
+      ["jpg", "存成 JPG"],
+    ]) {
+      const b = h("button", "bd-mitem", label);
+      b.type = "button";
+      b.onclick = () => {
+        exportMenu.hidden = true;
+        paintBar();
+        exportImage(type);
+      };
+      exportMenu.append(b);
+    }
 
     function remember() {
       try {
@@ -155,13 +267,123 @@ const NotesBoard = (() => {
       for (const [w, b] of sizes) b.classList.toggle("on", w === width && (tool === "pen" || tool === "hl"));
       undoBtn.disabled = !undo.length;
       redoBtn.disabled = !redo.length;
-      canvas.style.cursor = tool === "move" ? "grab" : tool === "eraser" ? "cell" : "crosshair";
+      delSelBtn.hidden = !selItem();
+      layersBtn.classList.toggle("on", !layerPanel.hidden);
+      exportBtn.classList.toggle("on", !exportMenu.hidden);
+      canvas.style.cursor = tool === "move" ? "grab" : tool === "eraser" ? "cell" : tool === "select" ? "default" : "crosshair";
+      renderLayers();
+    }
+
+    // ---- 圖層面板 ----
+    function renderLayers() {
+      if (layerPanel.hidden) return;
+      const head = h("div", "bd-phead");
+      head.append(h("span", "", "圖層"), btn("plus", "新增圖層", () => addLayer()));
+      const rows = [...layers].reverse().map((L) => {
+        const i = layers.indexOf(L);
+        const row = h("div", `bd-layer${L.id === active ? " on" : ""}${L.hidden ? " off" : ""}`);
+        const n = items.filter((s) => s.l === L.id).length;
+        const nm = h("span", "bd-lname", L.name);
+        nm.title = L.id === active ? "按一下改名" : "按一下選這個圖層";
+        nm.append(h("small", "", ` · ${n}`));
+        nm.onclick = () => {
+          if (L.id !== active) {
+            active = L.id;
+            if (selItem()?.l !== active) sel = null;
+            paintBar();
+            draw();
+            return;
+          }
+          const v = prompt("圖層名稱", L.name);
+          if (v == null || !v.trim() || v.trim() === L.name) return;
+          layerOp(() => (layerOf(L.id).name = v.trim().slice(0, 40)));
+        };
+        const up = btn("up", "往上", () => moveLayer(L.id, 1));
+        const down = btn("down", "往下", () => moveLayer(L.id, -1));
+        up.disabled = i === layers.length - 1;
+        down.disabled = i === 0;
+        row.append(
+          btn(L.hidden ? "eyeoff" : "eye", L.hidden ? "顯示" : "隱藏", () => layerOp(() => (layerOf(L.id).hidden ? delete layerOf(L.id).hidden : (layerOf(L.id).hidden = true)))),
+          nm,
+          up,
+          down,
+          btn("trash", "刪除圖層", () => deleteLayer(L.id)),
+        );
+        return row;
+      });
+      layerPanel.replaceChildren(head, ...rows);
+    }
+    /** 改圖層(可以復原) */
+    function layerOp(fn, del = []) {
+      const lb = clone(layers);
+      fn();
+      if (!layers.length) layers = [{ id: newId(), name: "圖層 1" }];
+      fixRefs();
+      record({ add: [], del, lb, la: clone(layers) });
+      draw();
+    }
+    function addLayer() {
+      const n = Math.max(0, ...layers.map((L) => +(/^圖層 (\d+)$/.exec(L.name) || [])[1] || 0)) + 1;
+      const L = { id: newId(), name: `圖層 ${n}` };
+      layerOp(() => {
+        // 加在目前圖層的上面
+        layers.splice(layers.indexOf(layerOf(active)) + 1, 0, L);
+        active = L.id;
+      });
+    }
+    function moveLayer(id, d) {
+      const i = layers.findIndex((L) => L.id === id);
+      const j = i + d;
+      if (i < 0 || j < 0 || j >= layers.length) return;
+      layerOp(() => ([layers[i], layers[j]] = [layers[j], layers[i]]));
+    }
+    function deleteLayer(id) {
+      const L = layerOf(id);
+      if (!L) return;
+      const gone = items.filter((s) => s.l === id);
+      if (gone.length && !confirm(`刪除「${L.name}」和上面的 ${gone.length} 個東西?(可以復原)`)) return;
+      layerOp(() => {
+        layers = layers.filter((x) => x.id !== id);
+        items = items.filter((s) => s.l !== id);
+      }, gone);
+    }
+    /** 在隱藏的圖層上畫: 先讓它顯示 */
+    function ensureVisible() {
+      if (layerOf(active)?.hidden) layerOp(() => delete layerOf(active).hidden);
+    }
+
+    // ---- 圖片快取 ----
+    const imgs = new Map(); // src → { img, ok, fail }
+    function imgOf(src) {
+      let e = imgs.get(src);
+      if (!e) {
+        e = { img: new Image(), ok: false, fail: false };
+        e.img.onload = () => ((e.ok = true), redraw());
+        e.img.onerror = () => ((e.fail = true), redraw());
+        e.img.src = imgUrl(src);
+        imgs.set(src, e);
+      }
+      return e;
+    }
+    function waitImages(list) {
+      return Promise.all(
+        list.filter(isImg).map((s) => {
+          const e = imgOf(s.src);
+          if (e.ok || e.fail) return null;
+          return new Promise((r) => {
+            const t = setTimeout(r, 8000);
+            e.img.addEventListener("load", () => (clearTimeout(t), r()), { once: true });
+            e.img.addEventListener("error", () => (clearTimeout(t), r()), { once: true });
+          });
+        }),
+      );
     }
 
     // ---- 畫 ----
     let W = 0;
     let H = 0;
     let dpr = 1;
+    let needFit = false;
     function resize() {
       const r = wrap.getBoundingClientRect();
       dpr = window.devicePixelRatio || 1;
@@ -171,9 +393,16 @@ const NotesBoard = (() => {
       canvas.height = Math.round(H * dpr);
       canvas.style.width = `${W}px`;
       canvas.style.height = `${H}px`;
+      // 剛打開時畫布可能還沒有大小(手機換頁中): 等有大小了再「顯示全部」
+      if (needFit && W > 20 && H > 20) {
+        needFit = false;
+        fit();
+        return;
+      }
       draw();
     }
-    const ink = () => getComputedStyle(host).getPropertyValue("--bd-ink").trim() || "#1d1d1f";
+    const cssVar = (k, d) => getComputedStyle(host).getPropertyValue(k).trim() || d;
+    const ink = () => cssVar("--bd-ink", "#1d1d1f");
 
     /** 一筆: 經過中點的二次曲線, 筆的粗細跟著壓力 */
     function paintStroke(g, s, inkColor) {
@@ -219,22 +448,64 @@ const NotesBoard = (() => {
         py = my;
       }
     }
+    function paintImage(g, s, placeholder) {
+      const e = imgOf(s.src);
+      if (e.ok) {
+        g.drawImage(e.img, s.x, s.y, s.w, s.h);
+        return;
+      }
+      if (!placeholder) return;
+      g.save();
+      g.fillStyle = "rgba(128,128,128,.12)";
+      g.fillRect(s.x, s.y, s.w, s.h);
+      g.strokeStyle = "rgba(128,128,128,.6)";
+      g.lineWidth = 1 / view.s;
+      g.setLineDash([6 / view.s, 4 / view.s]);
+      g.strokeRect(s.x, s.y, s.w, s.h);
+      g.setLineDash([]);
+      g.fillStyle = "rgba(128,128,128,.9)";
+      g.font = `${13 / view.s}px sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(e.fail ? "找不到圖片(可能還在同步)" : "圖片載入中…", s.x + s.w / 2, s.y + s.h / 2);
+      g.restore();
+    }
+    /** 依圖層由下往上畫顯示中的東西 */
+    function paintAll(g, inkColor, placeholder) {
+      const by = new Map(layers.map((L) => [L.id, []]));
+      for (const s of items) by.get(s.l)?.push(s);
+      for (const L of layers) {
+        if (L.hidden) continue;
+        for (const s of by.get(L.id)) isImg(s) ? paintImage(g, s, placeholder) : paintStroke(g, s, inkColor);
+        if (live && live.l === L.id) paintStroke(g, live, inkColor);
+      }
+    }
+    const HANDLE = 12;
     function draw() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       // 點狀格線(跟著移動、縮放)
       const gap = 28 * view.s;
       if (gap > 7) {
-        ctx.fillStyle = getComputedStyle(host).getPropertyValue("--bd-dot").trim() || "rgba(0,0,0,.12)";
+        ctx.fillStyle = cssVar("--bd-dot", "rgba(0,0,0,.12)");
         const ox = ((view.x % gap) + gap) % gap;
         const oy = ((view.y % gap) + gap) % gap;
         const r = Math.max(0.8, Math.min(1.4, view.s)) * dpr;
         for (let x = ox; x < W; x += gap) for (let y = oy; y < H; y += gap) ctx.fillRect(x * dpr - r / 2, y * dpr - r / 2, r, r);
       }
       ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, view.y * dpr);
-      const c = ink();
-      for (const s of strokes) paintStroke(ctx, s, c);
-      if (live) paintStroke(ctx, live, c);
+      paintAll(ctx, ink(), true);
+      // 選取的圖片: 外框 + 右下角的把手
+      const it = selItem();
+      if (it) {
+        const k = 1 / view.s;
+        ctx.strokeStyle = cssVar("--nt-accent", "#d99a00");
+        ctx.lineWidth = 2 * k;
+        ctx.strokeRect(it.x, it.y, it.w, it.h);
+        ctx.fillStyle = cssVar("--nt-bg", "#fff");
+        ctx.fillRect(it.x + it.w - (HANDLE / 2) * k, it.y + it.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
+        ctx.strokeRect(it.x + it.w - (HANDLE / 2) * k, it.y + it.h - (HANDLE / 2) * k, HANDLE * k, HANDLE * k);
+      }
     }
     let raf = 0;
     const redraw = () => {
@@ -242,12 +513,20 @@ const NotesBoard = (() => {
     };
 
     // ---- 範圍、顯示全部 ----
+    const visible = () => items.filter((s) => !layerOf(s.l)?.hidden);
     function bounds(list) {
       let x0 = Infinity;
       let y0 = Infinity;
       let x1 = -Infinity;
       let y1 = -Infinity;
       for (const s of list) {
+        if (isImg(s)) {
+          x0 = Math.min(x0, s.x);
+          y0 = Math.min(y0, s.y);
+          x1 = Math.max(x1, s.x + s.w);
+          y1 = Math.max(y1, s.y + s.h);
+          continue;
+        }
         const pad = (s.t === "hl" ? s.w * 2 : s.w) + 2;
         for (let i = 0; i < s.p.length; i += 3) {
           x0 = Math.min(x0, s.p[i] - pad);
@@ -259,7 +538,7 @@ const NotesBoard = (() => {
       return x0 === Infinity ? null : { x0, y0, x1, y1 };
     }
     function fit() {
-      const b = bounds(strokes);
+      const b = bounds(visible());
       if (!b) {
         view.x = 0;
         view.y = 0;
@@ -281,19 +560,28 @@ const NotesBoard = (() => {
     }
 
     // ---- 修改、復原 ----
+    // 動作: { add, del, lb?, la? }; add 和 del 同一個 id = 改了(原地換掉, 前後順序不變)
     function changed() {
-      lastText = serialize(strokes);
+      lastText = serialize({ layers, items });
       paintBar();
       onChange && onChange(lastText);
     }
     function apply(act, reverse) {
-      const add = reverse ? act.del : act.add;
-      const del = reverse ? act.add : act.del;
-      if (del.length) {
-        const ids = new Set(del.map((s) => s.id));
-        strokes = strokes.filter((s) => !ids.has(s.id));
+      const add = new Map((reverse ? act.del : act.add).map((s) => [s.id, s]));
+      const del = new Set((reverse ? act.add : act.del).map((s) => s.id));
+      const lay = reverse ? act.lb : act.la;
+      if (lay) layers = clone(lay);
+      const next = [];
+      for (const s of items) {
+        if (add.has(s.id)) {
+          next.push(add.get(s.id));
+          add.delete(s.id);
+        } else if (!del.has(s.id)) next.push(s);
       }
-      for (const s of add) if (!strokes.some((x) => x.id === s.id)) strokes.push(s);
+      for (const s of add.values()) next.push(s);
+      const ids = new Set(layers.map((L) => L.id));
+      items = next.filter((s) => ids.has(s.l));
+      fixRefs();
     }
     function record(act) {
       undo.push(act);
@@ -317,6 +605,82 @@ const NotesBoard = (() => {
       draw();
       changed();
     }
+    function deleteSel() {
+      const it = selItem();
+      if (!it) return;
+      items = items.filter((s) => s.id !== it.id);
+      sel = null;
+      record({ add: [], del: [it] });
+      draw();
+    }
+
+    // ---- 匯入圖片 ----
+    function naturalSize(file) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ img, w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    async function importFiles(files) {
+      files = [...files].filter((f) => IMG_TYPES.includes(f.type));
+      if (!files.length) return;
+      if (!upload) return notify("這裡不能匯入圖片", false);
+      ensureVisible();
+      const added = [];
+      notify(files.length > 1 ? `上傳 ${files.length} 張圖片…` : "上傳圖片…");
+      for (const f of files) {
+        const nat = await naturalSize(f);
+        if (!nat || !nat.w || !nat.h) {
+          notify(`看不懂這張圖片: ${f.name}`, false);
+          continue;
+        }
+        let src;
+        try {
+          src = await upload(f);
+        } catch (e) {
+          notify(`圖片沒有存: ${e.message}`, false);
+          continue;
+        }
+        // 先用剛讀好的圖, 不用再下載一次
+        if (!imgs.has(src)) imgs.set(src, { img: nat.img, ok: true, fail: false });
+        // 放在畫面中間, 最大佔畫面的六成
+        const k = Math.min(1, (W * 0.6) / view.s / nat.w, (H * 0.6) / view.s / nat.h);
+        const w = round(nat.w * k);
+        const hh = round(nat.h * k);
+        const off = added.length * 24;
+        const cx = (W / 2 - view.x) / view.s + off;
+        const cy = (H / 2 - view.y) / view.s + off;
+        added.push({ id: newId(), t: "img", l: active, src, x: round(cx - w / 2), y: round(cy - hh / 2), w, h: hh });
+      }
+      if (!added.length) return;
+      items.push(...added);
+      sel = added[added.length - 1].id;
+      tool = "select";
+      record({ add: added, del: [] });
+      draw();
+      notify(added.length > 1 ? `匯入了 ${added.length} 張圖片` : "匯入了圖片");
+    }
+    fileInput.onchange = () => {
+      importFiles(fileInput.files);
+      fileInput.value = "";
+    };
+    host.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData ? e.clipboardData.files : [])];
+      if (files.some((f) => IMG_TYPES.includes(f.type))) {
+        e.preventDefault();
+        importFiles(files);
+      }
+    });
+    wrap.addEventListener("dragover", (e) => {
+      if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault();
+    });
+    wrap.addEventListener("drop", (e) => {
+      if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      importFiles(e.dataTransfer.files);
+    });
 
     // ---- 輸入 ----
     const pts = new Map(); // 螢幕上的手指(移動、縮放用)
@@ -325,6 +689,7 @@ const NotesBoard = (() => {
     let erased = null; // 這次擦掉的
     let pan = null; // { id, x, y, vx, vy }
     let pinch = null;
+    let drag = null; // 拖曳圖片: { id, mode: move|size, orig, x, y, moved }
     const toWorld = (e) => {
       const r = canvas.getBoundingClientRect();
       return [(e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s];
@@ -336,21 +701,50 @@ const NotesBoard = (() => {
     function eraseAt(e) {
       const [x, y] = toWorld(e);
       const rr = 10 / view.s;
-      const hit = strokes.filter((s) => {
+      const hit = items.filter((s) => {
+        if (isImg(s) || s.l !== active) return false;
         const pad = rr + (s.t === "hl" ? s.w * 2 : s.w / 2);
         for (let i = 0; i < s.p.length; i += 3) if (Math.abs(s.p[i] - x) < pad && Math.abs(s.p[i + 1] - y) < pad && Math.hypot(s.p[i] - x, s.p[i + 1] - y) < pad) return true;
         return false;
       });
       if (!hit.length) return;
       const ids = new Set(hit.map((s) => s.id));
-      strokes = strokes.filter((s) => !ids.has(s.id));
+      items = items.filter((s) => !ids.has(s.id));
       erased.push(...hit);
       redraw();
+    }
+    /** 最上面的圖片(只看顯示中的圖層) */
+    function hitImage(x, y) {
+      for (let li = layers.length - 1; li >= 0; li--) {
+        const L = layers[li];
+        if (L.hidden) continue;
+        for (let i = items.length - 1; i >= 0; i--) {
+          const s = items[i];
+          if (s.l === L.id && isImg(s) && x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return s;
+        }
+      }
+      return null;
+    }
+    function onHandle(s, x, y, touch) {
+      const r = (touch ? 22 : 12) / view.s;
+      return Math.abs(x - (s.x + s.w)) < r && Math.abs(y - (s.y + s.h)) < r;
+    }
+    function replaceItem(n) {
+      const i = items.findIndex((s) => s.id === n.id);
+      if (i >= 0) items[i] = n;
+    }
+    function endDrag() {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.moved) return;
+      const n = items.find((s) => s.id === d.orig.id);
+      if (n) record({ add: [n], del: [d.orig] });
     }
     function endStroke(cancel) {
       if (live && !cancel && live.p.length) {
         live.p = live.p.map(round);
-        strokes.push(live);
+        items.push(live);
         record({ add: [live], del: [] });
       }
       live = null;
@@ -361,33 +755,62 @@ const NotesBoard = (() => {
       const [a, b] = [...pts.values()];
       pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, s: view.s, x: view.x, y: view.y };
     }
+    function startPan(e) {
+      const [x, y] = local(e);
+      pan = { id: e.pointerId, x, y, vx: view.x, vy: view.y };
+      canvas.style.cursor = "grabbing";
+    }
 
     canvas.addEventListener("pointerdown", (e) => {
       host.focus({ preventScroll: true });
+      if (!exportMenu.hidden) {
+        exportMenu.hidden = true;
+        paintBar();
+      }
       canvas.setPointerCapture(e.pointerId);
       if (e.pointerType === "pen") penSeen = true;
-      const fingerPans = e.pointerType === "touch" && penSeen;
       if (e.pointerType === "touch") {
         pts.set(e.pointerId, local(e));
         if (pts.size === 2) {
           // 第二隻手指: 剛開始畫的那筆取消, 改成移動、縮放
           if (live && live.p.length < 24) endStroke(true);
           else endStroke(false);
+          endDrag();
           pan = null;
           startPinch();
           return;
         }
         if (pts.size > 2) return;
       }
+      const fingerPans = e.pointerType === "touch" && penSeen && tool !== "select";
       const eraser = tool === "eraser" || (e.pointerType === "pen" && e.buttons & 32);
       const panning = tool === "move" || fingerPans || e.button === 1 || e.button === 2;
-      if (panning) {
-        const [x, y] = local(e);
-        pan = { id: e.pointerId, x, y, vx: view.x, vy: view.y };
-        canvas.style.cursor = "grabbing";
+      if (panning) return startPan(e);
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (tool === "select") {
+        const [x, y] = toWorld(e);
+        const cur = selItem();
+        let it = null;
+        let mode = "move";
+        if (cur && onHandle(cur, x, y, e.pointerType !== "mouse")) {
+          it = cur;
+          mode = "size";
+        } else it = hitImage(x, y);
+        if (!it) {
+          // 點到空白: 取消選取, 拖曳就移動畫面
+          sel = null;
+          paintBar();
+          draw();
+          return startPan(e);
+        }
+        sel = it.id;
+        active = it.l;
+        drag = { id: e.pointerId, mode, orig: it, x, y, moved: false };
+        paintBar();
+        draw();
         return;
       }
-      if (e.button !== 0 && e.pointerType === "mouse") return;
+      ensureVisible();
       if (eraser) {
         erased = [];
         liveId = e.pointerId;
@@ -396,7 +819,7 @@ const NotesBoard = (() => {
       }
       const [x, y] = toWorld(e);
       liveId = e.pointerId;
-      live = { id: newId(), t: tool === "hl" ? "hl" : "pen", c: color, w: width, p: [x, y, Math.round((e.pointerType === "pen" ? e.pressure || 0.5 : 0.5) * 100)] };
+      live = { id: newId(), t: tool === "hl" ? "hl" : "pen", l: active, c: color, w: width, p: [x, y, Math.round((e.pointerType === "pen" ? e.pressure || 0.5 : 0.5) * 100)] };
       redraw();
     });
     canvas.addEventListener("pointermove", (e) => {
@@ -420,6 +843,25 @@ const NotesBoard = (() => {
         redraw();
         return;
       }
+      if (drag && drag.id === e.pointerId) {
+        const [x, y] = toWorld(e);
+        const o = drag.orig;
+        let n;
+        if (drag.mode === "move") n = { ...o, x: round(o.x + x - drag.x), y: round(o.y + y - drag.y) };
+        else {
+          const w = Math.max(16, o.w + x - drag.x);
+          n = { ...o, w: round(w), h: round((w * o.h) / o.w) };
+        }
+        replaceItem(n);
+        drag.moved = true;
+        redraw();
+        return;
+      }
+      if (tool === "select" && e.pointerType === "mouse" && !e.buttons) {
+        const it = selItem();
+        const [x, y] = toWorld(e);
+        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : hitImage(x, y) ? "move" : "default";
+      }
       if (e.pointerId !== liveId) return;
       if (erased) return eraseAt(e);
       if (!live) return;
@@ -442,6 +884,7 @@ const NotesBoard = (() => {
         pan = null;
         paintBar();
       }
+      if (drag && drag.id === e.pointerId) return endDrag();
       if (e.pointerId !== liveId) return;
       if (erased) {
         if (erased.length) record({ add: [], del: erased });
@@ -469,6 +912,20 @@ const NotesBoard = (() => {
       { passive: false },
     );
     host.addEventListener("keydown", (e) => {
+      if (e.target.closest && e.target.closest("input, textarea")) return;
+      if ((e.key === "Delete" || e.key === "Backspace") && selItem()) {
+        e.preventDefault();
+        deleteSel();
+        return;
+      }
+      if (e.key === "Escape") {
+        sel = null;
+        layerPanel.hidden = true;
+        exportMenu.hidden = true;
+        paintBar();
+        draw();
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       if (k === "z" && !e.shiftKey) {
@@ -480,29 +937,39 @@ const NotesBoard = (() => {
       }
     });
 
-    // ---- 存成 PNG ----
-    function exportPng() {
-      const b = bounds(strokes);
-      if (!b) return;
+    // ---- 匯出 PNG / JPG(白底, 只有顯示中的圖層) ----
+    async function exportImage(type) {
+      const list = visible();
+      const b = bounds(list);
+      if (!b) return notify("白板是空的(或圖層都隱藏了)", false);
+      await waitImages(list);
       const m = 24;
-      const scale = 2;
+      const w = b.x1 - b.x0 + m * 2;
+      const hh = b.y1 - b.y0 + m * 2;
+      // 最多 2 倍, 也不超過約 1600 萬像素(瀏覽器的上限)
+      const scale = Math.min(2, Math.sqrt(16e6 / (w * hh)));
       const c = document.createElement("canvas");
-      c.width = Math.ceil((b.x1 - b.x0 + m * 2) * scale);
-      c.height = Math.ceil((b.y1 - b.y0 + m * 2) * scale);
+      c.width = Math.max(1, Math.ceil(w * scale));
+      c.height = Math.max(1, Math.ceil(hh * scale));
       const g = c.getContext("2d");
       g.fillStyle = "#ffffff";
       g.fillRect(0, 0, c.width, c.height);
       g.setTransform(scale, 0, 0, scale, (m - b.x0) * scale, (m - b.y0) * scale);
       // 白底: 「黑」一定畫成黑色
-      for (const s of strokes) paintStroke(g, s, "#1d1d1f");
-      c.toBlob((blob) => {
-        if (!blob) return;
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `${name()}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      }, "image/png");
+      paintAll(g, "#1d1d1f", false);
+      const mime = type === "jpg" ? "image/jpeg" : "image/png";
+      c.toBlob(
+        (blob) => {
+          if (!blob) return notify("匯出失敗", false);
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = `${name()}.${type}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        },
+        mime,
+        0.92,
+      );
     }
 
     const ro = new ResizeObserver(() => resize());
@@ -518,16 +985,23 @@ const NotesBoard = (() => {
       load(text, { reset = false } = {}) {
         if (text === lastText && !reset) return;
         const first = lastText === null || reset;
-        strokes = parse(text).strokes;
+        ({ layers, items } = parse(text));
         lastText = text;
+        // 之前找不到的圖片再試一次(可能剛同步過來)
+        for (const [k, e] of imgs) if (e.fail) imgs.delete(k);
         if (reset) {
           undo.length = 0;
           redo.length = 0;
+          sel = null;
+          active = layers[layers.length - 1].id;
+          layerPanel.hidden = true;
+          exportMenu.hidden = true;
         }
+        fixRefs();
         paintBar();
         if (first) {
+          needFit = true;
           resize();
-          fit();
         } else draw();
       },
       destroy() {
@@ -539,6 +1013,6 @@ const NotesBoard = (() => {
     };
   }
 
-  const EMPTY = serialize([]);
+  const EMPTY = serialize({ layers: [{ ...FIRST_LAYER }], items: [] });
   return { create, merge, parse, serialize, EMPTY };
 })();

@@ -306,6 +306,15 @@ const NotesApp = (() => {
       if (!board) {
         board = NotesBoard.create(boardEl, {
           name: () => (cur ? nameOf(cur.path) : "白板"),
+          notify: (msg, ok = true) => toast(msg, ok),
+          // 匯入的圖片跟一般筆記一樣存到附件(共用白板 → 共用/附件/)
+          upload: async (f) => {
+            if (!cur) throw new Error("沒有開啟白板");
+            const r = await fetch(`/api/notes/image?ext=${EXT[f.type]}&note=${encodeURIComponent(cur.path)}`, { method: "PUT", body: f });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+            return d.path;
+          },
           onChange: (t) => {
             if (!cur || !isBoard(cur.path)) return;
             text.value = t;
