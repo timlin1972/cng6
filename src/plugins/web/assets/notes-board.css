@@ -362,3 +362,136 @@
   width: 34px;
   height: 34px;
 }
+
+/* 選單項目: 可以有圖示 */
+.bd-mitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.bd-mitem svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.bd-mitem:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bd-msep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--nt-line);
+}
+
+.bd-mlabel {
+  padding: 4px 12px 2px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.bd-moremenu {
+  min-width: 190px;
+}
+
+/* 頁面底圖: 一排小按鈕 */
+.bd-bgrow {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 6px;
+}
+
+.bd-chip {
+  flex: 1;
+  padding: 5px 0;
+  border: 1px solid var(--nt-line);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.bd-chip.on {
+  border-color: var(--nt-accent);
+  color: var(--nt-accent);
+  font-weight: 600;
+}
+
+/* 形狀工具: 右下角的小箭頭表示可以再選 */
+.bd-btn.bd-hascaret {
+  position: relative;
+}
+
+.bd-btn.bd-hascaret .bd-caret {
+  position: absolute;
+  right: 2px;
+  bottom: 3px;
+  border-top-width: 4px;
+  border-right-width: 3px;
+  border-left-width: 3px;
+}
+
+/* 右下角的換頁 */
+.bd-pager {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--nt-line);
+  border-radius: 10px;
+  background: var(--nt-bg);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+}
+
+.bd-pager .bd-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.bd-pager .bd-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.bd-pagelabel {
+  min-width: 48px;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.bd-pagelabel:hover {
+  background: var(--nt-code);
+}
+
+.bd-panel.bd-pagemenu {
+  top: auto;
+  bottom: 52px;
+  max-height: calc(100% - 64px);
+}
+
+.nt-mobile .bd-pager .bd-btn,
+.nt-mobile .bd-pagelabel {
+  height: 36px;
+}
+
+.nt-mobile .bd-pager .bd-btn {
+  width: 36px;
+}
