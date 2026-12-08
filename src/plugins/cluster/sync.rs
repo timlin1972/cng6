@@ -236,9 +236,10 @@ impl Sync {
         if self.ready_at.is_none_or(|t| Instant::now() < t) {
             return;
         }
-        self.take_applied();
-        // 正在從別台拿的檔案: 寫到一半不要當成本機修改
+        // 正在從別台拿的檔案: 寫到一半不要當成本機修改.
+        // 先看哪些在拿, 再收拿完的: 反過來的話, 剛好在中間拿完的檔案會兩邊都沒算到, 被當成本機改的送出去
         let running: HashSet<String> = self.pending.lock().unwrap().iter().filter(|(_, p)| p.running).map(|(k, _)| k.clone()).collect();
+        self.take_applied();
         let items = self.local_items();
         let mut send: Vec<(String, Value, Known)> = Vec::new();
         for (key, (value, natural)) in &items {
@@ -413,6 +414,9 @@ impl Sync {
         if conn.cipher.sync_topic(&conn.group, &m.key) != topic || hash(&m.value) != m.hash {
             return None;
         }
+        // 剛從別台拿到的共用檔案要先記下, 不然下一個版本(一直在改的白板很快就來)會拿舊的當基準,
+        // 本機的檔案看起來像自己改過 → 誤判成兩邊都改了
+        self.take_applied();
         let incoming = Known {
             hash: m.hash.clone(),
             ts: m.ts,

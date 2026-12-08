@@ -6,7 +6,8 @@
 // - 文字: 用文字工具點一下開始打字(點既有的文字可以改), 點旁邊或 Esc / Ctrl+Enter 結束; 選取工具連點兩下也可以改;
 //   貼上一般的文字也會變成文字
 // - 選取: 在空白處圈起來, 拖曳框裡面整批移動; Delete / 垃圾桶刪除, 選顏色、粗細可以改選取的東西,
-//   複製 / 剪下 / 貼上(Ctrl+C / X / V, 可以貼到別的白板)、複製一份(Ctrl+D)、移到別的圖層; 點圖片 / 文字可以拉右下角縮放
+//   複製 / 剪下 / 貼上(Ctrl+C / X / V, 可以貼到別的白板)、複製一份(Ctrl+D)、移到別的圖層;
+//   點一下線條、形狀、圖片、文字就只選那一個(方框、圓要點在線上), Shift + 點 / 圈: 加選、取消選; 點圖片 / 文字可以拉右下角縮放
 // - 圖層: 新增、顯示 / 隱藏、上下移、改名、刪除; 畫的、擦的都在目前的圖層
 // - 多頁: 右下角換頁、新增、刪除(PageUp / PageDown 也可以換頁); 圖層是所有頁共用的
 // - 「更多」選單: 匯入圖片(按鈕、貼上、拖進來; 存到筆記的附件資料夾, 共用白板就在 共用/附件/, 一起同步)、貼上、
@@ -350,7 +351,7 @@ const NotesBoard = (() => {
       ["text", "文字(點一下開始打字, 點既有的文字可以改)"],
       ["shape", "形狀(再按一下選直線、箭頭、方框、圓; 按住 Shift 畫正的)"],
       ["eraser", "橡皮擦(碰到的整筆擦掉, 只擦目前的圖層)"],
-      ["select", "選取(圈起來可以移動、刪除、複製; 點圖片 / 文字可以拉右下角縮放)"],
+      ["select", "選取(點一下選那一個, 或圈起來; Shift 加選; 可以移動、刪除、複製; 點圖片 / 文字可以拉右下角縮放)"],
       ["move", "移動(也可以兩指拖曳)"],
     ]) {
       tools[k] = btn(k, t, () => {
@@ -1430,6 +1431,34 @@ const NotesBoard = (() => {
       }
       return null;
     }
+    /**
+     * 點到的東西(最上面的): 圖片、文字看範圍; 筆畫、形狀要點在線上(方框、圓的裡面不算, 才點得到裡面的字)
+     * touch: 手指、觸控筆, 範圍大一點
+     */
+    function hitAny(x, y, touch) {
+      const tol = (touch ? 12 : 6) / view.s;
+      for (let li = layers.length - 1; li >= 0; li--) {
+        const L = layers[li];
+        if (L.hidden) continue;
+        for (let i = items.length - 1; i >= 0; i--) {
+          const s = items[i];
+          if (s.l !== L.id || !shown(s)) continue;
+          if (isBox(s)) {
+            const b = boxOf(s);
+            if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return s;
+            continue;
+          }
+          const pad = halfW(s) + tol;
+          const p = ptsOf(s);
+          if (p.length === 2) {
+            if (Math.hypot(p[0] - x, p[1] - y) < pad) return s;
+            continue;
+          }
+          for (let k = 2; k < p.length; k += 2) if (segDist(x, y, p[k - 2], p[k - 1], p[k], p[k + 1]) < pad) return s;
+        }
+      }
+      return null;
+    }
     function onHandle(s, x, y, touch) {
       const r = (touch ? 22 : 12) / view.s;
       const b = boxOf(s);
@@ -1456,6 +1485,7 @@ const NotesBoard = (() => {
     /** 圈完: 筆畫有一半以上的點在圈裡、圖片中心在圈裡就選起來(只看顯示中的圖層) */
     function endLasso() {
       const poly = lasso.p;
+      const add = lasso.add;
       lasso = null;
       const n = poly.length;
       if (n >= 6) {
@@ -1480,7 +1510,8 @@ const NotesBoard = (() => {
           for (let i = 0; i < p.length; i += 2) if (inside(p[i], p[i + 1])) k++;
           return k > 0 && k * 2 >= p.length / 2;
         });
-        sel = new Set(hit.map((s) => s.id));
+        if (add) for (const s of hit) sel.add(s.id);
+        else sel = new Set(hit.map((s) => s.id));
       }
       paintBar();
       draw();
@@ -1653,13 +1684,23 @@ const NotesBoard = (() => {
           drag = { id: e.pointerId, mode: "size", origs: [one], x, y, moved: false };
           return;
         }
-        // 在選取的框裡: 整批移動
-        if (inSelBox(x, y)) {
+        const it = hitAny(x, y, e.pointerType !== "mouse");
+        // Shift + 點: 加選 / 取消選這一個; Shift + 空白: 圈起來加選
+        if (e.shiftKey) {
+          if (it) {
+            if (sel.has(it.id)) sel.delete(it.id);
+            else sel.add(it.id);
+          } else lasso = { id: e.pointerId, p: [x, y], add: true };
+          paintBar();
+          draw();
+          return;
+        }
+        // 點到選取的東西, 或選取框裡的空白: 整批移動
+        if ((it && sel.has(it.id)) || (!it && inSelBox(x, y))) {
           drag = { id: e.pointerId, mode: "move", origs: selected(), x, y, moved: false };
           return;
         }
-        // 點到圖片 / 文字: 選這個
-        const it = hitBox(x, y);
+        // 點到東西(線條、形狀、圖片、文字): 只選這一個
         if (it) {
           sel = new Set([it.id]);
           active = it.l;
@@ -1742,7 +1783,7 @@ const NotesBoard = (() => {
       if (tool === "select" && e.pointerType === "mouse" && !e.buttons) {
         const it = selItem();
         const [x, y] = toWorld(e);
-        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : inSelBox(x, y) || hitBox(x, y) ? "move" : "crosshair";
+        canvas.style.cursor = it && onHandle(it, x, y, false) ? "nwse-resize" : hitAny(x, y, false) || inSelBox(x, y) ? "move" : "crosshair";
       }
       if (e.pointerId !== liveId) return;
       if (erased) return eraseAt(e);
