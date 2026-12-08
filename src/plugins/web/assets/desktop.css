@@ -507,6 +507,9 @@ html {
 .titlebar .buttons {
   display: flex;
   height: 100%;
+  /* 蓋在改大小的把手上面: 右上角的把手(平板上比較大)和關閉鈕重疊的地方給按鈕, 視窗外面的部分照樣可以拉 */
+  position: relative;
+  z-index: 3;
 }
 
 .titlebar button {
