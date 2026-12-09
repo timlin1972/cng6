@@ -543,6 +543,15 @@
   background: rgba(127, 127, 127, 0.25);
 }
 
+/* 地點: 太長時截斷(滑鼠移上去的提示有完整名稱) */
+.wx-mb-p {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
 .wx-mb-i {
   display: flex;
   width: 17px;

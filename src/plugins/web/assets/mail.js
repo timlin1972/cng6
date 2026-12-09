@@ -137,7 +137,8 @@ const MailApp = (() => {
     function setupSplits() {
       const body = $(".ml-body");
       const KEY = "cng6.mail.cols";
-      const DEF = { side: 170, list: 340 };
+      // 左欄預設拉到最窄, 只顯示圖示
+      const DEF = { side: 52, list: 340 };
       let w = { ...DEF };
       try {
         Object.assign(w, JSON.parse(localStorage.getItem(KEY) || "{}"));

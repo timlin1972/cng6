@@ -151,7 +151,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  --ml-side-w: 170px;
+  --ml-side-w: 52px;
   --ml-list-w: 340px;
   /* 列表欄不能把內容欄擠到小於 280px */
   --ml-list-real: min(var(--ml-list-w), calc(100% - var(--ml-side-w) - 280px));
