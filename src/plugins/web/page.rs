@@ -144,6 +144,8 @@ const ASSETS_JS: &str = concat!(
 );
 const OLDPLACE_CSS: &str = include_str!("assets/oldplace.css");
 const OLDPLACE_JS: &str = include_str!("assets/oldplace.js");
+const ENGLISH_CSS: &str = include_str!("assets/english.css");
+const ENGLISH_JS: &str = include_str!("assets/english.js");
 const CALENDAR_JS: &str = include_str!("assets/calendar.js");
 // 筆記: 白板的資料模型在最前面, 白板拆出去的各部分, 白板主程式, 最後是筆記
 const NOTES_JS: &str = concat!(
@@ -232,6 +234,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*ASSETSCSS*/", ASSETS_CSS, 1)
             .replacen("/*ASSETSJS*/", ASSETS_JS, 1)
             .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
+            .replacen("/*ENGLISHCSS*/", ENGLISH_CSS, 1)
+            .replacen("/*ENGLISHJS*/", ENGLISH_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
@@ -277,6 +281,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*ASSETSCSS*/", ASSETS_CSS, 1)
             .replacen("/*ASSETSJS*/", ASSETS_JS, 1)
             .replacen("/*OLDPLACEJS*/", OLDPLACE_JS, 1)
+            .replacen("/*ENGLISHCSS*/", ENGLISH_CSS, 1)
+            .replacen("/*ENGLISHJS*/", ENGLISH_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)

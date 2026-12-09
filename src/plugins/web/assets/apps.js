@@ -31,6 +31,7 @@ const Apps = (() => {
     invoice: `<path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6M9 16h3"/>`,
     assets: `<path d="M3 10h18M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18M12 3l9 5H3z"/>`,
     oldplace: `<path d="M3 6.5l5.5-2.5 7 3 5.5-2.5v13l-5.5 2.5-7-3L3 19.5z"/><path d="M8.5 4v13M15.5 7v13"/>`,
+    english: `<path d="M4 5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M6.5 12.5l2-5 2 5M7.2 11h2.6"/><path d="M19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v3l-4-3h-3"/>`,
     drop: `<path d="M7 7h10l-3-3M17 17H7l3 3"/><rect x="2" y="9" width="7" height="12" rx="1.5"/><rect x="15" y="3" width="7" height="12" rx="1.5"/>`,
     calendar: `<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M7.5 14h2M11 14h2M14.5 14h2M7.5 17.5h2M11 17.5h2"/>`,
     note: `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/>`,

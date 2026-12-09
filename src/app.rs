@@ -245,6 +245,9 @@ impl App {
         // 古地名: 用 AI 查舊地名在今天的哪裡, 標在地圖上
         let oldplace = crate::plugins::oldplace::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::oldplace::Oldplace::new(oldplace.clone())));
+        // 英文: AI 情境對話、生字本、每日閱讀(和 AI 同一台)
+        let english = crate::plugins::english::Shared::new(ai.clone());
+        app.register(Box::new(crate::plugins::english::English::new(english.clone())));
         // 資產: 銀行帳戶(截圖給 AI 讀交易), 只存一台(和 AI 同一台)
         let assets = crate::plugins::assets::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::assets::Assets::new(assets.clone())));
@@ -371,6 +374,7 @@ impl App {
                 push,
                 ai,
                 oldplace,
+                english,
                 assets,
                 claude,
             },

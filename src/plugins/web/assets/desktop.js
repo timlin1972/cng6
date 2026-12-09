@@ -48,6 +48,7 @@ const VIEW_SIZE = {
   invoice: [860, 680],
   ai: [940, 720],
   oldplace: [1060, 720],
+  english: [1000, 740],
   assets: [1100, 740],
 };
 

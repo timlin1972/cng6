@@ -16,6 +16,7 @@ mod mail_api;
 pub use mail_api::org_domain;
 mod calendar_api;
 mod drop_api;
+mod english_api;
 mod music_api;
 mod notes_api;
 mod oldplace_api;
