@@ -616,7 +616,7 @@ const FilesApp = (() => {
             updateSelection();
           }
           ev.dataTransfer.effectAllowed = "copyMove";
-          ev.dataTransfer.setData("application/x-cng6-files", JSON.stringify({ root, dir: path, names: [...selected] }));
+          ev.dataTransfer.setData("application/x-cng6-files", JSON.stringify({ base, root, dir: path, names: [...selected] }));
         });
         if (e.dir) dropTarget(r, () => ({ root, path: join(path, e.name) }), e.name);
       }
@@ -674,11 +674,19 @@ const FilesApp = (() => {
 
     // ---------------------------------------------------------------- 拖放
     function dragData(e) {
+      let d = null;
       try {
-        return JSON.parse(e.dataTransfer.getData("application/x-cng6-files"));
+        d = JSON.parse(e.dataTransfer.getData("application/x-cng6-files"));
       } catch {
         return null;
       }
+      // 別台機器的檔案(叢集裡另一個檔案視窗)不能直接搬過來
+      if (d && (d.base || "") !== base) {
+        e.preventDefault();
+        toast("不能在不同機器之間拖放, 請先下載再上傳", false);
+        return null;
+      }
+      return d;
     }
     /** 可以放東西進去的地方(資料夾、路徑、側邊欄) */
     function dropTarget(node, where, selfName) {
@@ -727,12 +735,28 @@ const FilesApp = (() => {
         }
       });
       el.addEventListener("dragover", (e) => {
-        if (mode === "files" && e.dataTransfer.types.includes("Files")) e.preventDefault();
+        if (mode !== "files") return;
+        // 內部拖放(例如從桌面拖過來): 放在清單空白處 = 搬到目前的資料夾
+        if (e.dataTransfer.types.includes("application/x-cng6-files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? "copy" : "move";
+        } else if (e.dataTransfer.types.includes("Files")) e.preventDefault();
       });
       el.addEventListener("drop", (e) => {
         depth = 0;
         dropEl.hidden = true;
-        if (mode !== "files" || !e.dataTransfer.files.length || e.dataTransfer.types.includes("application/x-cng6-files")) return;
+        if (mode !== "files") return;
+        if (e.dataTransfer.types.includes("application/x-cng6-files")) {
+          if (e.defaultPrevented) return; // 已經被資料夾、側邊欄處理
+          const d = dragData(e);
+          if (!d) return;
+          e.preventDefault();
+          // 同一個資料夾裡拖來拖去: 不用做什麼
+          if (d.root === root && d.dir === path) return;
+          transfer(e.ctrlKey || e.altKey ? "copy" : "move", d, { root, path });
+          return;
+        }
+        if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         uploadFiles([...e.dataTransfer.files], root, path);
       });

@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// 來源裝置類型
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Device {
     /// 桌機/筆電等大畫面
     Pc,
@@ -301,6 +301,46 @@ pub fn render_page(device: Device, name: &str) -> String {
     html.replace("<!--NAME-->", &name)
 }
 
+/// 壓縮過的頁面快取: (裝置類型, 設備名稱) → gzip 內容
+type GzipCache = std::sync::Mutex<std::collections::HashMap<(Device, String), std::sync::Arc<Vec<u8>>>>;
+
+/// gzip 壓縮過的頁面: 頁面只隨裝置類型和設備名稱改變, 壓縮一次後快取起來
+/// (整頁約 1.3MB, 壓縮後約 1/4; 每次都壓縮在 debug 版會很慢)
+pub fn render_page_gzip(device: Device, name: &str) -> std::sync::Arc<Vec<u8>> {
+    use std::io::Write;
+    use std::sync::{Arc, OnceLock};
+    static CACHE: OnceLock<GzipCache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (device, name.to_string());
+    if let Some(v) = cache.lock().unwrap().get(&key) {
+        return v.clone();
+    }
+    let html = render_page(device, name);
+    let mut enc = flate2::write::GzEncoder::new(Vec::with_capacity(html.len() / 3), flate2::Compression::best());
+    // 寫進 Vec 不會失敗
+    let _ = enc.write_all(html.as_bytes());
+    let gz = Arc::new(enc.finish().unwrap_or_default());
+    let mut c = cache.lock().unwrap();
+    // 設備改名時舊的就用不到了: 不讓快取一直長大
+    if c.len() >= 8 {
+        c.clear();
+    }
+    c.insert(key, gz.clone());
+    gz
+}
+
+/// 瀏覽器接不接受 gzip(Accept-Encoding 有 gzip 而且不是 q=0)
+pub fn accepts_gzip(accept_encoding: Option<&str>) -> bool {
+    accept_encoding.is_some_and(|v| {
+        v.split(',').any(|part| {
+            let mut it = part.split(';').map(str::trim);
+            let enc = it.next().unwrap_or("");
+            let q0 = it.any(|p| p.strip_prefix("q=").is_some_and(|q| q.parse::<f32>().is_ok_and(|q| q <= 0.0)));
+            (enc.eq_ignore_ascii_case("gzip") || enc == "*") && !q0
+        })
+    })
+}
+
 fn touch_icon_b64() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| base64(include_bytes!("assets/apple-touch-icon.png")))
@@ -348,6 +388,28 @@ mod tests {
         "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
     const WINDOWS: &str =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+    #[test]
+    fn gzip_page_round_trip() {
+        use std::io::Read;
+        let gz = render_page_gzip(Device::Pc, "pi5");
+        assert!(gz.len() < render_page(Device::Pc, "pi5").len() / 2);
+        let mut out = String::new();
+        flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut out).unwrap();
+        assert_eq!(out, render_page(Device::Pc, "pi5"));
+        // 第二次用快取(同一份)
+        assert!(std::sync::Arc::ptr_eq(&gz, &render_page_gzip(Device::Pc, "pi5")));
+    }
+
+    #[test]
+    fn gzip_accept_encoding() {
+        assert!(accepts_gzip(Some("gzip, deflate, br, zstd")));
+        assert!(accepts_gzip(Some("br;q=1.0, gzip;q=0.8")));
+        assert!(accepts_gzip(Some("*")));
+        assert!(!accepts_gzip(Some("gzip;q=0")));
+        assert!(!accepts_gzip(Some("br, deflate")));
+        assert!(!accepts_gzip(None));
+    }
 
     #[test]
     fn base64_encode() {

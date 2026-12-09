@@ -232,7 +232,9 @@ struct Repo {
 impl Repo {
     fn default_repo() -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let build = vec![root.join("utils/build.sh").to_string_lossy().into_owned(), "build".into()];
+        // 和 utils/cng6.sh 一樣編 release 版(重新啟動時 cng6.sh 再編一次就不用重編)
+        let build =
+            vec![root.join("utils/build.sh").to_string_lossy().into_owned(), "build".into(), "--release".into()];
         Self { root, build }
     }
 

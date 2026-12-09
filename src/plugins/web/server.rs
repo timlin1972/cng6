@@ -478,16 +478,22 @@ async fn index(
     // HTTP/2 的 uri 含有 scheme 與 host, 只記錄路徑讓紀錄一致
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     let _ = st.log.send(format!("web: {} {method} {path} → {device}", peer.ip()));
-    (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            // 請瀏覽器之後的請求附上 Sec-CH-UA-Mobile, 並告訴快取頁面會依裝置不同
-            (header::HeaderName::from_static("accept-ch"), "Sec-CH-UA-Mobile"),
-            (header::VARY, "User-Agent, Sec-CH-UA-Mobile"),
-        ],
-        render_page(device, &st.services.cluster.name()),
-    )
-        .into_response()
+    let base = [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        // 請瀏覽器之後的請求附上 Sec-CH-UA-Mobile, 並告訴快取頁面會依裝置不同(和是否壓縮)
+        (header::HeaderName::from_static("accept-ch"), "Sec-CH-UA-Mobile"),
+        (header::VARY, "User-Agent, Sec-CH-UA-Mobile, Accept-Encoding"),
+    ];
+    let name = st.services.cluster.name();
+    // 整頁很大(所有 JS / CSS 都在裡面): 瀏覽器接受就送 gzip 壓縮過的
+    if super::page::accepts_gzip(header_str(&headers, "accept-encoding")) {
+        let gz = tokio::task::spawn_blocking(move || super::page::render_page_gzip(device, &name)).await;
+        if let Ok(gz) = gz {
+            return (base, [(header::CONTENT_ENCODING, "gzip")], gz.to_vec()).into_response();
+        }
+        return (base, render_page(device, &st.services.cluster.name())).into_response();
+    }
+    (base, render_page(device, &name)).into_response()
 }
 
 /// 自動更新的狀態, 加上前端程式的版本(網頁發現版本變了會重新載入)

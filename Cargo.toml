@@ -1,6 +1,6 @@
 [package]
 name = "cng6"
-version = "2.24.0"
+version = "2.25.0"
 edition = "2024"
 
 [dependencies]
@@ -9,6 +9,7 @@ chardetng = "1.0.0"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 chrono-tz = "0.10.4"
 encoding_rs = "0.8"
+flate2 = "1.1.11"
 hyper-util = { version = "0.1.21", features = ["server-auto", "tokio", "service"] }
 lofty = "0.25.5"
 ratatui = "0.30"
@@ -63,6 +64,12 @@ unchecked_time_subtraction = "warn"
 unnested_or_patterns = "warn"
 
 # 減少 debug 編譯的寫入量(SD 卡在大量寫入時容易卡住)
+# 實際執行用 release 版(utils/cng6.sh)。不放除錯資訊(否則執行檔多 50~100MB):
+# panic 訊息本身就有檔名和行號, backtrace 也還有函式名稱
+[profile.release]
+debug = false
+strip = "debuginfo"
+
 [profile.dev]
 debug = "line-tables-only"
 

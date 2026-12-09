@@ -2,6 +2,7 @@
 # 在 Pi 上安全地編譯: 低優先權、一次只編一個、限制記憶體。
 #
 #   utils/build.sh                 cargo build
+#   utils/build.sh build --release cargo build --release(實際執行用的版本, 見 utils/cng6.sh)
 #   utils/build.sh clippy --all-targets
 #   utils/build.sh test
 #

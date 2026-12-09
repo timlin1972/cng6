@@ -20,7 +20,10 @@
 
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$ROOT/target/debug/cng6"
+# 用 release 版執行(比 debug 快很多、執行檔小); 測試、clippy 還是用 debug 編譯
+BIN="$ROOT/target/release/cng6"
+# 還沒有 release 版時(剛切換、第一次編譯失敗)先用舊的 debug 版
+FALLBACK_BIN="$ROOT/target/debug/cng6"
 # 測試用: 可以換 session 名稱與執行目錄(settings.conf、桌布所在的地方)
 SESSION="${CNG6_SESSION:-cng6}"
 WORKDIR="${CNG6_WORKDIR:-$ROOT}"
@@ -36,10 +39,10 @@ running() {
 build() {
     echo "[cng6] 編譯中…"
     # 低優先權、一次編一個、限制記憶體(見 utils/build.sh), 避免整台卡住
-    if "$ROOT/utils/build.sh" build; then
+    if "$ROOT/utils/build.sh" build --release; then
         return 0
     fi
-    if [ -x "$BIN" ]; then
+    if [ -x "$BIN" ] || [ -x "$FALLBACK_BIN" ]; then
         echo "[cng6] 編譯失敗, 繼續執行上一次的版本"
         sleep 3
         return 0
@@ -76,7 +79,9 @@ run_loop() {
             continue
         fi
         cd "$WORKDIR" || exit 1
-        CNG6_SUPERVISED=1 "$BIN" "$ROOT/startup.cng"
+        bin="$BIN"
+        [ -x "$bin" ] || bin="$FALLBACK_BIN"
+        CNG6_SUPERVISED=1 "$bin" "$ROOT/startup.cng"
         code=$?
         case $code in
             0)
