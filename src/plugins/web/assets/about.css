@@ -1,0 +1,166 @@
+/* 「關於 cng6」視窗(about.js) */
+.ab-root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 8px 24px 22px;
+  color: var(--text);
+  background: radial-gradient(ellipse at 50% 28%, color-mix(in srgb, #6d28d9 16%, transparent), transparent 62%);
+  user-select: none;
+}
+
+/* ---- 3D 舞台 ---- */
+.ab-stage {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: 300px;
+  display: grid;
+  place-items: center;
+  perspective: 900px;
+  perspective-origin: 50% 35%;
+}
+
+.ab-obj {
+  position: relative;
+  width: 210px;
+  height: 210px;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.ab-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 22%;
+}
+
+.ab-layer svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* 底板: 正面是 logo 的漸層, 後面幾層是較深的側面 */
+.ab-tile {
+  overflow: hidden;
+  background: linear-gradient(135deg, #3b82f6, #6d28d9);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.ab-tile-side {
+  background: linear-gradient(135deg, #234fa8, #3f1782);
+}
+
+/* 跟著轉動角度滑過的反光 */
+.ab-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.22) 48%, transparent 60%) 50% 0 / 300% 100% no-repeat;
+  pointer-events: none;
+}
+
+.ab-tick {
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+
+.ab-tick.on {
+  stroke: #a5f3fc;
+  filter: drop-shadow(0 0 1.2px #67e8f9);
+}
+
+/* 「6」各層沒有背景, 只有形狀 */
+.ab-six {
+  border-radius: 0;
+  pointer-events: none;
+}
+
+.ab-six.front svg {
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.35));
+}
+
+.ab-dot {
+  fill: #fff;
+}
+
+.ab-knob {
+  transform-origin: 32px 39px;
+}
+
+.ab-pointer {
+  fill: #3b82f6;
+}
+
+.ab-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  width: 190px;
+  height: 26px;
+  margin-left: -95px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(20, 10, 60, 0.55), transparent);
+  filter: blur(2px);
+}
+
+/* ---- 文字 ---- */
+.ab-title {
+  margin-top: 2px;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ab-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-dim);
+  letter-spacing: 0.5px;
+}
+
+.ab-ver {
+  margin-top: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, #6d28d9 14%, transparent);
+}
+
+.ab-ver:empty {
+  display: none;
+}
+
+.ab-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  width: min(100%, 420px);
+  margin: 18px 0 0;
+  font-size: 13px;
+  user-select: text;
+}
+
+.ab-info dt {
+  color: var(--text-dim);
+  text-align: right;
+}
+
+.ab-info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 標題列的圖示直接用 logo(desktop.js 的 iconSvg) */
+.titlebar .icon.full svg {
+  width: 100%;
+  height: 100%;
+}

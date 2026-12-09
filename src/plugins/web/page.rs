@@ -56,12 +56,20 @@ const DESKTOP_HTML: &str = include_str!("assets/desktop.html");
 const DESKTOP_CSS: &str = concat!(
     include_str!("assets/desktop.css"),
     "\n",
+    include_str!("assets/about.css"),
+    "\n",
     include_str!("assets/desktop-skins.css"),
     "\n",
     include_str!("assets/desktop-skins-retro.css")
 );
-// 桌面: 視窗、Dock、選單列(desktop.js)和桌面圖示(desktop-icons.js)
-const DESKTOP_JS: &str = concat!(include_str!("assets/desktop.js"), "\n", include_str!("assets/desktop-icons.js"));
+// 桌面: 視窗、Dock、選單列(desktop.js)、桌面圖示(desktop-icons.js)和「關於 cng6」(about.js)
+const DESKTOP_JS: &str = concat!(
+    include_str!("assets/desktop.js"),
+    "\n",
+    include_str!("assets/desktop-icons.js"),
+    "\n",
+    include_str!("assets/about.js")
+);
 const APPS_CSS: &str = include_str!("assets/apps.css");
 const COMMON_JS: &str = include_str!("assets/common.js");
 const APPS_JS: &str = include_str!("assets/apps.js");
@@ -288,6 +296,7 @@ pub fn render_page(device: Device, name: &str) -> String {
         &format!("href=\"data:image/png;base64,{}\"", touch_icon_b64()),
         1,
     );
+    let html = html.replacen("<!--VERSION-->", env!("CARGO_PKG_VERSION"), 1);
     // 設備名稱: 放在最後替換, 避免名稱裡剛好有其他的佔位字串
     html.replace("<!--NAME-->", &name)
 }

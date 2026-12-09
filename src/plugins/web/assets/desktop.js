@@ -18,6 +18,17 @@ const CORE = {
     content: (el) => SettingsApp.mount(el),
   },
 };
+// 「關於 cng6」: 按選單列的 cng6 開啟, 不放在 Dock(about.js)
+const ABOUT_APP = {
+  id: "about",
+  title: "關於 cng6",
+  icon: "other",
+  color: "indigo",
+  iconSvg: `<svg viewBox="0 0 64 64"><defs><linearGradient id="ab-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#6d28d9"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#ab-g)"/><path d="M41 10.5C28 11 19.5 22 19.5 38" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><circle cx="32" cy="39" r="12.5" fill="none" stroke="#fff" stroke-width="7"/><circle cx="32" cy="39" r="3.2" fill="#fff"/></svg>`,
+  size: [520, 640],
+  at: [0.5, 0.45],
+  content: (el) => AboutApp.mount(el),
+};
 // 自訂畫面的預設大小
 const VIEW_SIZE = {
   system: [980, 720],
@@ -198,7 +209,13 @@ function openApp(app) {
     </div>
     <div class="content"></div>
     ${["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((d) => `<div class="resize ${d}" data-dir="${d}"></div>`).join("")}`;
-  el.querySelector(".icon-slot").replaceWith(Apps.icon(app.icon, app.color, "icon"));
+  const iconEl = Apps.icon(app.icon, app.color, "icon");
+  if (app.iconSvg) {
+    iconEl.innerHTML = app.iconSvg;
+    iconEl.style.background = "none";
+    iconEl.classList.add("full");
+  }
+  el.querySelector(".icon-slot").replaceWith(iconEl);
   el.querySelector(".title").textContent = app.title;
   const unmount = app.content(el.querySelector(".content"));
   desktop.appendChild(el);
@@ -374,24 +391,7 @@ function setTheme(t) {
 // ---- 風格: 預設 / Ubuntu / macOS / Windows / Android / iOS(只存在這個瀏覽器) ----
 // 樣式在 desktop-skins.css(<html data-skin="...">), 頁面一開始由 desktop.html 套用
 const SKIN_KEY = "cng6.skin";
-const SKINS = [
-  "default",
-  "ubuntu",
-  "macos",
-  "windows",
-  "android",
-  "ios",
-  "win95",
-  "winxp",
-  "macos9",
-  "aqua",
-  "nextstep",
-  "beos",
-  "amiga",
-  "terminal",
-  "synthwave",
-  "eink",
-];
+const SKINS = ["default", "ubuntu", "macos", "windows", "android", "ios", "win95", "winxp", "macos9", "aqua", "nextstep", "beos", "amiga", "synthwave", "eink"];
 // 配色固定的風格: 不管外觀(系統 / 淺色 / 深色)設定, 但不改存起來的設定(換回其他風格時恢復)
 const SKIN_SCHEME = {
   win95: "light",
@@ -402,7 +402,6 @@ const SKIN_SCHEME = {
   beos: "light",
   amiga: "light",
   eink: "light",
-  terminal: "dark",
   synthwave: "dark",
 };
 /** 實際套用的淺色 / 深色: 風格固定的優先, 否則照外觀設定 */
@@ -580,7 +579,7 @@ window.Desktop = {
   setSkin,
   /** 開啟(或還原)視窗; focus: false 時不搶走目前視窗的 focus */
   open(id, { focus = true } = {}) {
-    const app = APPS.find((a) => a.id === id);
+    const app = id === "about" ? ABOUT_APP : APPS.find((a) => a.id === id);
     if (!app) return;
     const prev = topVisible();
     const w = wins.get(id);
@@ -1067,3 +1066,6 @@ setInterval(ccRender, 30000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) ccLoad();
 });
+
+// 選單列左上角的 cng6: 開啟「關於 cng6」
+document.querySelector("#menubar .brand")?.addEventListener("click", () => Desktop.open("about"));

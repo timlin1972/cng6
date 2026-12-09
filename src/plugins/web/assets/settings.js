@@ -540,7 +540,6 @@ const SettingsApp = (() => {
       { id: "nextstep", name: "NeXTSTEP" },
       { id: "beos", name: "BeOS" },
       { id: "amiga", name: "Amiga" },
-      { id: "terminal", name: "終端機" },
       { id: "synthwave", name: "Synthwave" },
       { id: "eink", name: "電子紙" },
     ];
@@ -569,11 +568,7 @@ const SettingsApp = (() => {
       }
       card.appendChild(opts);
       card.appendChild(
-        h(
-          "div",
-          "set-theme-note",
-          "只套用在這個瀏覽器的電腦版桌面, 手機版不變。淺色 / 深色照上面的設定; 經典系統、電子紙固定淺色, 終端機、Synthwave 固定深色。",
-        ),
+        h("div", "set-theme-note", "只套用在這個瀏覽器的電腦版桌面, 手機版不變。淺色 / 深色照上面的設定; 經典系統、電子紙固定淺色, Synthwave 固定深色。"),
       );
       s.appendChild(card);
       return s;

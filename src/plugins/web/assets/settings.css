@@ -1042,7 +1042,6 @@
 .sk-nextstep,
 .sk-beos,
 .sk-amiga,
-.sk-terminal,
 .sk-synthwave,
 .sk-eink {
   --sk-top: rgba(255, 255, 255, 0.6);
@@ -1081,10 +1080,6 @@
   background: #0055aa;
 }
 
-.set-thumb.sk-terminal {
-  background: #000;
-}
-
 .set-thumb.sk-synthwave {
   background: linear-gradient(#0d0221, #7a1f7a 62%, #0d0221 62%);
 }
@@ -1099,7 +1094,6 @@
 .sk-macos9 .sk-win,
 .sk-amiga .sk-win,
 .sk-beos .sk-win,
-.sk-terminal .sk-win,
 .sk-eink .sk-win {
   border-radius: 0;
 }
@@ -1390,38 +1384,6 @@
 .sk-amiga .sk-dock i {
   border-radius: 0;
   background: #ff8800;
-}
-
-/* 終端機: 黑底綠線 */
-.sk-terminal .sk-top {
-  background: #000;
-  border-bottom: 1px dashed #33ff66;
-}
-
-.sk-terminal .sk-win {
-  background: #000;
-  border: 1px solid #33ff66;
-  box-shadow: 0 0 5px rgba(51, 255, 102, 0.6);
-}
-
-.sk-terminal .sk-bar {
-  background: #000;
-  border-bottom: 1px solid #33ff66;
-}
-
-.sk-terminal .sk-bar i {
-  background: #33ff66;
-}
-
-.sk-terminal .sk-dock {
-  border-radius: 0;
-  background: #000;
-  border: 1px solid #33ff66;
-}
-
-.sk-terminal .sk-dock i {
-  border-radius: 0;
-  background: #33ff66;
 }
 
 /* Synthwave: 霓虹 */

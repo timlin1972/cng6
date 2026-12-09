@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cng6-version" content="<!--VERSION-->">
 <title><!--NAME--> · cng6</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -17,8 +18,8 @@ try {
   // 風格(Ubuntu / macOS / Windows / Android / iOS); 沒設定是預設
   const s = localStorage.getItem("cng6.skin");
   if (s) document.documentElement.dataset.skin = s;
-  // 配色固定的風格(復古的是淺色, 終端機、霓虹是深色): 不管外觀設定(和 desktop.js 的 SKIN_SCHEME 一樣)
-  const fixed = { win95: "light", winxp: "light", macos9: "light", aqua: "light", nextstep: "light", beos: "light", amiga: "light", eink: "light", terminal: "dark", synthwave: "dark" }[s];
+  // 配色固定的風格(復古的是淺色, 霓虹是深色): 不管外觀設定(和 desktop.js 的 SKIN_SCHEME 一樣)
+  const fixed = { win95: "light", winxp: "light", macos9: "light", aqua: "light", nextstep: "light", beos: "light", amiga: "light", eink: "light", synthwave: "dark" }[s];
   if (fixed) document.documentElement.dataset.theme = fixed;
 } catch {}
 </script>
@@ -51,7 +52,7 @@ try {
 <body class="pc">
 <div id="wallpaper" aria-hidden="true"><div class="wp-layer"></div><div class="wp-layer"></div></div>
 <header id="menubar">
-  <span class="brand">cng6</span>
+  <span class="brand" title="關於 cng6">cng6</span>
   <span class="device" title="設備名稱"><!--NAME--></span>
   <span class="active-app"></span>
   <span class="spacer"></span>

@@ -161,6 +161,7 @@ html {
 
 #menubar .brand {
   font-weight: 700;
+  cursor: pointer;
 }
 
 #menubar .device {
