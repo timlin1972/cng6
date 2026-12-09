@@ -793,6 +793,61 @@
   object-position: top;
 }
 
+.at-pdfthumb {
+  cursor: default;
+}
+
+.at-pdf {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px 6px;
+}
+
+.at-pdf b {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #d93025;
+  color: #fff;
+  font-size: 13px;
+}
+
+.at-pdf small {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--at-text-2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-pw {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.at-root .at-pw input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+}
+
+.at-pw small {
+  width: 100%;
+  color: var(--at-text-2);
+  font-size: 11px;
+}
+
+.at-mobile .at-thumb.at-locked {
+  width: 220px;
+}
+
 .at-thumb span {
   padding: 2px 8px 5px;
   color: var(--at-text-2);

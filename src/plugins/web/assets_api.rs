@@ -20,7 +20,7 @@
 //! - POST   /api/assets/pair                    {a, b} 把兩筆配對成轉帳
 //! - GET    /api/assets/report?scope=&account=&months=12         每月收支、總資產走勢
 //! - GET    /api/assets/report/rows?scope=&account=&month=&from=&cat=&kind=in|out  某個分類的交易
-//! - PUT    /api/assets/scan?account=ID         上傳一張截圖(body 是圖片), AI 讀出交易(不存)
+//! - PUT    /api/assets/scan?account=ID         上傳一張截圖或 PDF 對帳單(body 是檔案; 有密碼的 PDF 把密碼放 x-pdf-password), AI 讀出交易(不存)
 //! - POST   /api/assets/preview                 匯入後的餘額與對帳(不存)
 //! - POST   /api/assets/import                  確認匯入
 //! - GET    /api/assets/stock/{id}/trades       證券帳戶的買賣(新的在前, 含已實現損益)
@@ -166,13 +166,36 @@ struct ScanQ {
 
 async fn scan(State(s): State<Shared>, Query(q): Query<ScanQ>, headers: HeaderMap, body: Bytes) -> Response {
     let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif") {
-        return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)");
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif" | "application/pdf") {
+        return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)或 PDF");
     }
     if body.is_empty() {
-        return err("沒有收到圖片");
+        return err("沒有收到檔案");
     }
-    reply(blocking(move || s.scan(&q.account, &body, &mime)).await)
+    if mime == "application/pdf" && !body.starts_with(b"%PDF") {
+        return err("這個檔案不是 PDF");
+    }
+    // PDF 的密碼放在 header(不放網址, 免得留在記錄裡), 用 encodeURIComponent 編過
+    let password = headers.get("x-pdf-password").and_then(|v| v.to_str().ok()).map(crate::plugins::books::epub::percent_decode).unwrap_or_default();
+    let r = tokio::task::spawn_blocking(move || {
+        use crate::plugins::assets::scan::{unlock_pdf, Unlock};
+        let opened = if mime == "application/pdf" {
+            match unlock_pdf(&body, &password) {
+                Unlock::Plain => None,
+                Unlock::Opened(d) => Some(d),
+                Unlock::NeedPassword { wrong } => {
+                    let msg = if wrong { "密碼不對" } else { "這個 PDF 有密碼" };
+                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg, "need_password": true, "wrong": wrong }))).into_response();
+                }
+                Unlock::Failed(e) => return err(e),
+            }
+        } else {
+            None
+        };
+        reply(s.scan(&q.account, &body, opened.as_deref().unwrap_or(&body), &mime))
+    })
+    .await;
+    r.unwrap_or_else(|e| err(e.to_string()))
 }
 
 async fn preview(State(s): State<Shared>, Json(r): Json<ImportReq>) -> Response {

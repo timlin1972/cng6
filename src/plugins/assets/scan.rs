@@ -60,6 +60,47 @@ fn day_gap(a: &str, b: &str) -> i64 {
     }
 }
 
+/// 解開 PDF 的結果
+#[derive(Debug, PartialEq)]
+pub enum Unlock {
+    /// 沒有加密, 原檔就可以用
+    Plain,
+    /// 解開了, 這是沒有密碼的 PDF
+    Opened(Vec<u8>),
+    /// 要密碼(沒給或給錯)
+    NeedPassword { wrong: bool },
+    Failed(String),
+}
+
+/// PDF 有加密時用密碼解開(只有「開啟權限密碼」是空的也會解開, 讓 AI 讀得到內容)
+pub fn unlock_pdf(data: &[u8], password: &str) -> Unlock {
+    if !data.windows(8).any(|w| w == b"/Encrypt") {
+        return Unlock::Plain;
+    }
+    let mut doc = match lopdf::Document::load_mem_with_options(data, lopdf::LoadOptions::with_password(password)) {
+        Ok(d) => d,
+        Err(lopdf::Error::InvalidPassword) => return Unlock::NeedPassword { wrong: !password.is_empty() },
+        Err(lopdf::Error::Decryption(lopdf::encryption::DecryptionError::IncorrectPassword)) => {
+            return Unlock::NeedPassword { wrong: !password.is_empty() };
+        }
+        Err(e) => return Unlock::Failed(format!("PDF 讀不了: {e}")),
+    };
+    if doc.is_encrypted() {
+        // 沒給密碼時 lopdf 不會報錯, 只是沒有解開
+        return if doc.objects.is_empty() || doc.encryption_state.is_none() {
+            Unlock::NeedPassword { wrong: !password.is_empty() }
+        } else {
+            Unlock::Plain
+        };
+    }
+    doc.encryption_state = None;
+    let mut out = Vec::new();
+    match doc.save_to(&mut out) {
+        Ok(()) => Unlock::Opened(out),
+        Err(e) => Unlock::Failed(format!("PDF 解開後存不了: {e}")),
+    }
+}
+
 pub fn hash(data: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, data).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -67,11 +108,16 @@ pub fn hash(data: &[u8]) -> String {
 pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: &str) -> Vec<Value> {
     let names = |k: &str| cats.iter().filter(|c| c.kind == k).map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
     let curs = acc.wallets.iter().map(|w| w.cur.as_str()).collect::<Vec<_>>().join("、");
+    let pdf = mime == "application/pdf";
+    // PDF 對帳單: 多頁, 要全部讀完
+    let pdf_rule = if pdf { "\n- 這是 PDF 對帳單, 可能有好幾頁: 每一頁的交易都要列, 照頁序; 每頁重複的表頭、承前頁、小計不要列" } else { "" };
     if acc.kind == "card" {
-        return vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": card_prompt(acc, cats, today) })];
+        let what = if pdf { "信用卡帳單 PDF" } else { "手機信用卡 App 的截圖" };
+        return vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": card_prompt(acc, cats, today, what) + pdf_rule })];
     }
+    let what = if pdf { "銀行對帳單(交易明細)PDF" } else { "手機網銀 App 的截圖" };
     let prompt = format!(
-        "這是使用者手機網銀 App 的截圖(帳戶「{}」{}, 幣別 {curs})。今天是 {today}。\
+        "這是使用者{what}(帳戶「{}」{}, 幣別 {curs})。今天是 {today}。\
          把畫面上的交易明細整理成 JSON:\n\
          {{\"bank\": 銀行名稱(看不出來就空字串), \"currency\": 畫面上主要的幣別(ISO 代碼, 例如 TWD、USD), \
          \"items\": [ {{\"date\": \"YYYY-MM-DD\", \"desc\": 摘要、對象、備註合在一起(保留原文), \
@@ -79,13 +125,13 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: 
          \"balance\": 這筆之後的帳戶餘額(畫面上有才填, 沒有填 null), \"currency\": 這筆的幣別(ISO 代碼; 和主要幣別一樣可以留空), \
          \"category\": 從下面的分類選一個}} ], \
          \"balances\": [ {{\"currency\": ISO 代碼, \"balance\": 金額, \"label\": 畫面上的文字}} ], \
-         \"not_statement\": 這張圖不是交易明細時填 true}}\n\
+         \"not_statement\": 這張圖(或檔案)不是交易明細時填 true}}\n\
          規則:\n\
          - items 照畫面由上到下的順序, 只列交易; 不要列廣告、按鈕、合計\n\
          - 日期沒有年份時, 推斷成不晚於今天、最近的那一年; 民國年要換成西元\n\
          - 被截斷看不完整的交易(金額或日期看不到)不要列\n\
          - balances 只放頁首或頁尾的「帳戶餘額、存款餘額、目前餘額」(有「可用餘額」和「帳戶餘額」時用帳戶餘額), 不是每筆後面的餘額\n\
-         - 分類: 收入 {}; 支出 {}; 不算收支 {}(自己帳戶之間轉帳、換匯)",
+         - 分類: 收入 {}; 支出 {}; 不算收支 {}(自己帳戶之間轉帳、換匯){pdf_rule}",
         acc.name,
         if acc.bank.is_empty() { String::new() } else { format!("({})", acc.bank) },
         names("in"),
@@ -95,18 +141,18 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: 
     vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": prompt })]
 }
 
-/// 信用卡 App 的截圖(消費明細、帳單)
-fn card_prompt(acc: &Account, cats: &[Category], today: &str) -> String {
+/// 信用卡 App 的截圖(消費明細、帳單)或帳單 PDF
+fn card_prompt(acc: &Account, cats: &[Category], today: &str, what: &str) -> String {
     let names = |k: &str| cats.iter().filter(|c| c.kind == k).map(|c| c.name.as_str()).collect::<Vec<_>>().join("、");
     format!(
-        "這是使用者手機信用卡 App 的截圖(卡片「{}」{})。今天是 {today}。\
+        "這是使用者{what}(卡片「{}」{})。今天是 {today}。\
          把畫面上的信用卡交易整理成 JSON:\n\
          {{\"bank\": 發卡銀行(看不出來就空字串), \"currency\": \"TWD\", \
          \"items\": [ {{\"date\": \"YYYY-MM-DD\"(消費日; 沒有就用入帳日), \"desc\": 商店名稱(國外消費加上原幣金額, 例如 AMAZON USD 12.99), \
          \"amount\": 台幣金額(正數, 去掉逗號), \"dir\": \"out\"(消費、手續費、年費、利息) 或 \"in\"(退款、繳款、回饋折抵), \
          \"balance\": null, \"currency\": \"\", \"category\": 從下面的分類選一個}} ], \
          \"balances\": [ {{\"currency\": \"TWD\", \"balance\": 金額, \"label\": 畫面上的文字}} ], \
-         \"not_statement\": 這張圖不是信用卡交易明細或帳單時填 true}}\n\
+         \"not_statement\": 這張圖(或檔案)不是信用卡交易明細或帳單時填 true}}\n\
          規則:\n\
          - items 照畫面由上到下的順序, 只列交易; 不要列廣告、按鈕、合計、帳單摘要\n\
          - 日期沒有年份時, 推斷成不晚於今天、最近的那一年; 民國年要換成西元\n\
@@ -244,7 +290,7 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
             acc
         });
     let note = if v["not_statement"].as_bool() == Some(true) || (items.is_empty() && balances.is_empty()) {
-        "這張圖看起來不是交易明細".to_string()
+        "看起來不是交易明細".to_string()
     } else {
         String::new()
     };
@@ -269,6 +315,64 @@ mod tests {
             icon: 0,
             stock: None,
             card: None,
+        }
+    }
+
+    /// 一頁、內容是 "Hello 123" 的 PDF; `ver` 是加密方式(2 = RC4 128, 4 = AES-128), 0 不加密
+    fn sample_pdf(ver: u8, owner: &str, user: &str) -> Vec<u8> {
+        use lopdf::{dictionary, Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream};
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let content = doc.add_object(Stream::new(dictionary! {}, b"BT /F1 24 Tf 100 600 Td (Hello 123) Tj ET".to_vec()));
+        let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id, "Contents" => content });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        doc.trailer.set("ID", vec![Object::string_literal(b"0123456789abcdef".to_vec()), Object::string_literal(b"0123456789abcdef".to_vec())]);
+        if ver != 0 {
+            let v = match ver {
+                2 => EncryptionVersion::V2 { document: &doc, owner_password: owner, user_password: user, key_length: 128, permissions: Permissions::all() },
+                _ => {
+                    use lopdf::encryption::crypt_filters::{Aes128CryptFilter, CryptFilter};
+                    let f: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes128CryptFilter);
+                    EncryptionVersion::V4 {
+                        document: &doc,
+                        encrypt_metadata: true,
+                        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), f)]),
+                        stream_filter: b"StdCF".to_vec(),
+                        string_filter: b"StdCF".to_vec(),
+                        owner_password: owner,
+                        user_password: user,
+                        permissions: Permissions::all(),
+                    }
+                }
+            };
+            let state = EncryptionState::try_from(v).unwrap();
+            doc.encrypt(&state).unwrap();
+        }
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    fn has_text(pdf: &[u8]) -> bool {
+        let doc = lopdf::Document::load_mem(pdf).unwrap();
+        !doc.is_encrypted() && doc.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.content.windows(9).any(|w| w == b"Hello 123")))
+    }
+
+    #[test]
+    fn unlocks_pdf() {
+        assert_eq!(unlock_pdf(&sample_pdf(0, "", ""), ""), Unlock::Plain);
+        for ver in [2, 4] {
+            let pdf = sample_pdf(ver, "owner-pw", "A123456789");
+            assert!(!pdf.windows(9).any(|w| w == b"Hello 123"), "加密後看不到原文");
+            assert_eq!(unlock_pdf(&pdf, ""), Unlock::NeedPassword { wrong: false });
+            assert_eq!(unlock_pdf(&pdf, "a123"), Unlock::NeedPassword { wrong: true });
+            let Unlock::Opened(d) = unlock_pdf(&pdf, "A123456789") else { panic!("v{ver} 要解得開") };
+            assert!(has_text(&d), "v{ver}");
+            // 只有權限密碼(開啟不用密碼)
+            let Unlock::Opened(d) = unlock_pdf(&sample_pdf(ver, "owner-pw", ""), "") else { panic!("v{ver} 不用密碼") };
+            assert!(has_text(&d));
         }
     }
 

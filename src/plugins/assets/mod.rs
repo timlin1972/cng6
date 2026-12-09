@@ -884,9 +884,10 @@ impl Shared {
         })
     }
 
-    /// 讀一張截圖(會花幾秒到幾十秒, 不要在 async 裡直接呼叫)
-    pub fn scan(&self, account: &str, image: &[u8], mime: &str) -> Result<scan::ScanResult, String> {
-        let hash = scan::hash(image);
+    /// 讀一張截圖或 PDF(會花幾秒到幾十秒, 不要在 async 裡直接呼叫)。
+    /// `orig` 是使用者上傳的原檔, 用來判斷匯入過沒有; 有密碼的 PDF 解開後的內容放 `image`
+    pub fn scan(&self, account: &str, orig: &[u8], image: &[u8], mime: &str) -> Result<scan::ScanResult, String> {
+        let hash = scan::hash(orig);
         let (acc, cats) = {
             let st = self.0.store.lock().unwrap();
             let acc = st.accounts.iter().find(|a| a.id == account).ok_or("找不到這個帳戶")?.clone();

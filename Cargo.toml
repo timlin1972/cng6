@@ -1,6 +1,6 @@
 [package]
 name = "cng6"
-version = "2.16.3"
+version = "2.17.0"
 edition = "2024"
 
 [dependencies]
@@ -34,6 +34,8 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 mail-parser = { version = "1", features = ["full_encoding"] }
 futures-util = "0.3"
 libc = "0.2"
+# 解開有密碼的 PDF 對帳單(只用解密, 不要 rayon、chrono)
+lopdf = { version = "0.48", default-features = false }
 regex = "1"
 
 # 減少 debug 編譯的寫入量(SD 卡在大量寫入時容易卡住)

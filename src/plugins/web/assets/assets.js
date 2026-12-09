@@ -1,7 +1,7 @@
 // cng6 資產(PC 視窗與手機共用): 銀行帳戶的餘額與交易
 //
 // - 新增帳戶: 名稱、銀行、幣別(可以多個, 外幣綜合帳戶), 每個幣別給起始日與當天結束時的餘額
-// - 「匯入截圖」: 選手機網銀的截圖(可以多張), AI 讀出交易; 確認、修改後匯入。截圖不保留
+// - 「匯入明細」: 選手機網銀的截圖或對帳單 PDF(可以多個), AI 讀出交易; 確認、修改後匯入。截圖不保留
 //   可能重複的、起始日之前的預設不匯入; 下面即時顯示匯入後的餘額與對帳結果
 // - 對帳: 截圖上每筆的餘額、頁首的目前餘額都拿來比對, 對不上會標紅色
 // - 點一筆交易可以修改分類、金額…; 改過的分類會記住, 下次同樣的摘要自動套用
@@ -63,8 +63,8 @@ const AssetsApp = (() => {
   /** 信用卡欠款(正數, 不加「欠」字); 繳太多時標溢繳 */
   const owedText = (owed, cur) => (owed < -0.004 ? `溢繳 ${money(-owed, cur)}` : money(owed, cur));
 
-  async function api(method, url, body, raw) {
-    const opt = { method, cache: "no-store", headers: {} };
+  async function api(method, url, body, raw, headers) {
+    const opt = { method, cache: "no-store", headers: { ...headers } };
     if (raw) {
       opt.body = raw;
       opt.headers["content-type"] = raw.type || "image/png";
@@ -74,7 +74,7 @@ const AssetsApp = (() => {
     }
     const r = await fetch(url, opt);
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `錯誤 ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(j.error || `錯誤 ${r.status}`), { data: j });
     return j;
   }
 
@@ -218,7 +218,7 @@ const AssetsApp = (() => {
           <div class="at-wallets"></div>
           <div class="at-cardsum" hidden></div>
           <div class="at-actions">
-            <button class="at-btn at-import" type="button">匯入截圖</button>
+            <button class="at-btn at-import" type="button">匯入明細</button>
             <button class="at-btn ghost at-pay" type="button" hidden>繳卡費</button>
             <button class="at-btn ghost at-xfer" type="button">轉帳</button>
             <button class="at-btn ghost at-add-txn" type="button">新增一筆</button>
@@ -1078,7 +1078,7 @@ const AssetsApp = (() => {
       ]);
     }
 
-    // ---- 匯入截圖 ----
+    // ---- 匯入明細 ----
     function openImport() {
       const a = acc();
       if (!a) return;
@@ -1086,20 +1086,20 @@ const AssetsApp = (() => {
       ov.innerHTML = `
         <header class="at-imp-head">
           <button class="at-link at-imp-close" type="button">取消</button>
-          <b>匯入截圖 · <span class="at-imp-acc"></span></b>
+          <b>匯入明細 · <span class="at-imp-acc"></span></b>
           ${mobile ? `<button class="at-btn at-imp-go" type="button" disabled>匯入</button>` : ""}
         </header>
         <div class="at-imp-body">
           <div class="at-imp-shots">
             <label class="at-pick">
-              <input type="file" accept="image/*" multiple hidden>
-              <span>選擇截圖</span>
+              <input type="file" accept="image/*,application/pdf,.pdf" multiple hidden>
+              <span>選擇截圖或 PDF</span>
               <small>${mobile ? "可以一次選多張" : "可以多選, 也可以拖進來或 Ctrl+V 貼上"}</small>
             </label>
             <div class="at-thumbs"></div>
           </div>
           <div class="at-imp-review">
-            <div class="at-imp-msg">選擇網銀交易明細的截圖, AI 會讀出每一筆交易。截圖只用來讀取, 不會保留。</div>
+            <div class="at-imp-msg">選擇網銀交易明細的截圖, 或銀行寄來的對帳單 PDF, AI 會讀出每一筆交易。檔案只用來讀取, 不會保留。</div>
             <div class="at-newcur"></div>
             <div class="at-rows"></div>
             <div class="at-cps"></div>
@@ -1120,6 +1120,8 @@ const AssetsApp = (() => {
       let cpRows = [];
       let newCur = {};
       let queue = Promise.resolve();
+      /** 上一個解開的 PDF 密碼(同一家銀行通常一樣), 只留在這次匯入 */
+      let lastPw = "";
       let previewTimer = null;
       let done = false;
       const close = () => {
@@ -1133,9 +1135,12 @@ const AssetsApp = (() => {
       };
 
       function addFiles(files) {
-        for (const f of files) {
-          if (!/^image\//.test(f.type)) continue;
-          const s = { file: f, url: URL.createObjectURL(f), status: "等待中", result: null };
+        for (let f of files) {
+          // 有些系統給 PDF 的 type 是空的
+          if (!f.type && /\.pdf$/i.test(f.name)) f = new File([f], f.name, { type: "application/pdf" });
+          const pdf = f.type === "application/pdf";
+          if (!pdf && !/^image\//.test(f.type)) continue;
+          const s = { file: f, pdf, url: URL.createObjectURL(f), status: "等待中", result: null };
           shots.push(s);
           queue = queue.then(() => readShot(s));
         }
@@ -1146,11 +1151,29 @@ const AssetsApp = (() => {
         s.status = "讀取中…";
         paintThumbs();
         try {
-          s.result = await api("PUT", `/api/assets/scan?account=${encodeURIComponent(a.id)}`, undefined, s.file);
-          s.status = s.result.already ? "這張匯入過了" : s.result.note || `${s.result.items.length} 筆`;
+          // 密碼放 header, 不放網址
+          const hd = s.password ? { "x-pdf-password": encodeURIComponent(s.password) } : undefined;
+          s.result = await api("PUT", `/api/assets/scan?account=${encodeURIComponent(a.id)}`, undefined, s.file, hd);
+          s.status = s.result.already ? (s.pdf ? "這個檔案匯入過了" : "這張匯入過了") : s.result.note || `${s.result.items.length} 筆`;
           s.warn = !!(s.result.already || s.result.note);
+          s.locked = false;
+          gotPassword(s);
         } catch (e) {
-          s.status = e.message;
+          if (!(e.data && e.data.need_password)) gotPassword(s);
+          if (e.data && e.data.need_password) {
+            // 先自動試上一個解開的密碼
+            if (!s.password && lastPw) {
+              s.password = lastPw;
+              s.auto = true;
+              return readShot(s);
+            }
+            s.locked = true;
+            s.status = s.password && !s.auto ? "密碼不對, 再試一次" : "這個 PDF 有密碼";
+            s.password = "";
+            s.auto = false;
+          } else {
+            s.status = e.message;
+          }
           s.warn = true;
         }
         if (done) return;
@@ -1159,10 +1182,16 @@ const AssetsApp = (() => {
       }
       function paintThumbs() {
         const box = q(".at-thumbs");
+        // 正在輸入密碼時重畫, 游標要留在原本那格
+        const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest(".at-pw") ? [...box.children].indexOf(document.activeElement.closest(".at-thumb")) : -1;
         box.replaceChildren();
         for (const s of shots) {
           const t = h("button", "at-thumb" + (s.warn ? " warn" : ""));
           t.type = "button";
+          if (s.pdf) {
+            box.append(pdfThumb(s));
+            continue;
+          }
           const img = h("img");
           img.src = s.url;
           img.alt = "";
@@ -1177,8 +1206,60 @@ const AssetsApp = (() => {
           };
           box.append(t);
         }
+        if (typing >= 0) {
+          const el = box.children[typing] && box.children[typing].querySelector(".at-pw input");
+          if (el) {
+            el.focus();
+            el.setSelectionRange(el.value.length, el.value.length);
+          }
+        }
         const reading = shots.some((s) => s.status === "讀取中…" || s.status === "等待中");
-        q(".at-imp-msg").textContent = reading ? "AI 讀取中, 每張大約 5~20 秒…" : shots.length ? "檢查一下讀到的交易, 可以直接修改; 打勾的才會匯入。" : q(".at-imp-msg").textContent;
+        q(".at-imp-msg").textContent = reading ? "AI 讀取中, 每張大約 5~20 秒, PDF 會久一點…" : shots.length ? "檢查一下讀到的交易, 可以直接修改; 打勾的才會匯入。" : q(".at-imp-msg").textContent;
+      }
+
+      /** 密碼對了(後面就算 AI 出錯也是): 記下來, 其他還鎖著的 PDF 也用它試 */
+      function gotPassword(s) {
+        if (!s.password || s.password === lastPw) return;
+        lastPw = s.password;
+        for (const o of shots) {
+          if (!o.locked || o.draft) continue;
+          o.locked = false;
+          o.warn = false;
+          o.status = "等待中";
+          queue = queue.then(() => readShot(o));
+        }
+      }
+
+      /** PDF 的縮圖: 點了在新分頁打開; 有密碼時下面有密碼欄 */
+      function pdfThumb(s) {
+        const t = h("div", "at-thumb at-pdfthumb" + (s.warn ? " warn" : "") + (s.locked ? " at-locked" : ""));
+        const doc = h("button", "at-pdf");
+        doc.type = "button";
+        doc.title = "打開 PDF";
+        doc.append(h("b", null, "PDF"), h("small", null, s.file.name));
+        doc.onclick = () => window.open(s.url, "_blank");
+        t.append(doc, h("span", null, s.status));
+        if (s.locked) {
+          const f = h("form", "at-pw");
+          const pw = inp("password", s.draft || "", { placeholder: "PDF 密碼", autocomplete: "off" });
+          pw.oninput = () => (s.draft = pw.value);
+          const go = h("button", "at-btn", "解開");
+          go.type = "submit";
+          f.append(pw, go, h("small", null, "銀行對帳單通常是身分證字號(英文字母大寫)或生日"));
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            if (!pw.value) return pw.focus();
+            s.password = pw.value;
+            s.draft = "";
+            s.locked = false;
+            s.warn = false;
+            s.status = "等待中";
+            queue = queue.then(() => readShot(s));
+            paintThumbs();
+          };
+          t.append(f);
+        }
+        return t;
       }
 
       /** 合併每張截圖的交易: 依日期排, 同一批裡重複的(截圖重疊)只留一個 */
@@ -1444,7 +1525,7 @@ const AssetsApp = (() => {
       item("現金股利", money(int(sv.dividends), ""), "全部合計");
       box.append(sum);
       const act = h("div", "at-sactions");
-      const imp = h("button", "at-btn", "匯入截圖");
+      const imp = h("button", "at-btn", "匯入明細");
       imp.type = "button";
       imp.onclick = () => openStockImport(a);
       const add = h("button", "at-btn ghost", "新增交易");
@@ -2113,7 +2194,7 @@ const AssetsApp = (() => {
         r.onclick = () => (t.link ? openTransfer(t.link) : editTxn(t));
         box.append(r);
       }
-      if (!shown) box.append(h("div", "at-none", txns.length || cps.length ? "沒有符合的交易" : "還沒有交易。按「匯入截圖」把網銀的交易明細截圖傳上來。"));
+      if (!shown) box.append(h("div", "at-none", txns.length || cps.length ? "沒有符合的交易" : "還沒有交易。按「匯入明細」把網銀的交易明細截圖或對帳單 PDF 傳上來。"));
     }
 
     // ---- 收支統計 ----
