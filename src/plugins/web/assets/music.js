@@ -5,6 +5,7 @@
 // - 歌詞: <名稱>.<語言>.srt|lrc|vtt, 依播放時間同步捲動; 沒有歌詞的歌播放時自動從網路(LRCLIB)找
 // - 依歌手、專輯瀏覽(歌手沒有標籤時從歌名「歌手 - 歌名」判斷); 依資料夾瀏覽(music 裡的子資料夾)
 // - 下載、刪除、播放清單都執行 music 指令(和 CLI 相同, TUI 的 Message 會留紀錄)
+// - 收音機: 公開的電台目錄(Radio Browser), 預設列出台灣的電台; 我的最愛存在伺服器(每台裝置共用)
 "use strict";
 
 // ==========================================================================
@@ -34,6 +35,8 @@ const MusicApp = (() => {
     clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
     star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4l-5.6 2.9 1.1-6.2L3 9.7l6.2-.9z"/></svg>`,
     moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>`,
+    radio: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l10-5"/><circle cx="15.5" cy="14" r="2.5"/><path d="M6.5 12.5h4M6.5 15.5h4"/></svg>`,
+    starOn: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2L12 17.4l-5.6 2.9 1.1-6.2L3 9.7l6.2-.9z"/></svg>`,
     listAdd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h7M18 14v7M14.5 17.5h7"/></svg>`,
   };
 
@@ -64,7 +67,8 @@ const MusicApp = (() => {
 
   function coverEl(t, cls) {
     const c = h("span", cls);
-    const url = MusicPlayer.coverUrl(t);
+    // 電台: 用電台的圖示(沒有就是收音機)
+    const url = t && t.radio ? t.station.favicon || null : MusicPlayer.coverUrl(t);
     if (url) {
       const img = h("img");
       img.loading = "lazy";
@@ -74,7 +78,7 @@ const MusicApp = (() => {
       img.onerror = () => img.remove();
       c.appendChild(img);
     }
-    c.insertAdjacentHTML("afterbegin", ICON.note);
+    c.insertAdjacentHTML("afterbegin", t && t.radio ? ICON.radio : ICON.note);
     return c;
   }
 
@@ -182,6 +186,7 @@ const MusicApp = (() => {
       if (hasFolders()) nav.append(item("資料夾", null, { kind: "folders", name: "" }, "folder"));
       nav.append(item("最近播放", null, { kind: "recent" }, "clock"));
       nav.append(item("最常聽", null, { kind: "top" }, "star"));
+      nav.append(item("收音機", null, { kind: "radio" }, "radio"));
       nav.append(item("下載", running || null, { kind: "downloads" }, "download"));
       const ph = h("div", "mu-nav-head");
       ph.append(h("span", null, "播放清單"));
@@ -348,6 +353,7 @@ const MusicApp = (() => {
       body.replaceChildren();
       if (mobile) renderMobileTabs();
       if (view.kind === "downloads") return renderDownloads();
+      if (view.kind === "radio") return renderRadio(sameView, keepScroll);
       if (view.kind === "playlists") return renderPlaylistIndex();
       if (view.kind === "artists" || view.kind === "albums") {
         renderGroups(view.kind);
@@ -685,6 +691,218 @@ const MusicApp = (() => {
       body.append(list);
     }
 
+    // ---------------------------------------------------------- 收音機
+    // 我的最愛(伺服器存一份, 每台裝置共用)與探索(公開的電台目錄, 預設台灣最熱門的)
+    const COUNTRIES = [
+      ["TW", "台灣"],
+      ["HK", "香港"],
+      ["JP", "日本"],
+      ["KR", "韓國"],
+      ["US", "美國"],
+      ["GB", "英國"],
+      ["FR", "法國"],
+      ["DE", "德國"],
+      ["", "全世界"],
+    ];
+    // Radio Browser 的分類大多是英文
+    const GENRES = [
+      ["", "全部"],
+      ["pop", "流行"],
+      ["news", "新聞"],
+      ["talk", "談話"],
+      ["jazz", "爵士"],
+      ["classical", "古典"],
+      ["rock", "搖滾"],
+      ["lounge", "輕音樂"],
+      ["anime", "動漫"],
+    ];
+    // 國家用中文名稱(目錄裡是英文, 例如 "Taiwan, Republic Of China")
+    let regionNames = null;
+    try {
+      regionNames = new Intl.DisplayNames(["zh-TW"], { type: "region" });
+    } catch {
+      /* 舊瀏覽器: 用目錄的名稱 */
+    }
+    const countryOf = (st) => {
+      try {
+        if (regionNames && st.countrycode) return regionNames.of(st.countrycode);
+      } catch {
+        /* 不認得的代碼 */
+      }
+      return st.country;
+    };
+    const radio = { tab: "fav", favs: null, q: "", country: "TW", tag: "", results: null, loading: false, error: "", seq: 0 };
+    async function loadFavs() {
+      try {
+        const r = await fetch("/api/music/radio/favorites", { cache: "no-store" });
+        radio.favs = r.ok ? await r.json() : [];
+      } catch {
+        radio.favs = [];
+      }
+      // 第一次開: 沒有最愛就直接到探索
+      if (!radio.favs.length && radio.results === null) radio.tab = "browse";
+      if (view.kind === "radio") render();
+    }
+    const isFav = (st) => (radio.favs || []).some((f) => f.id === st.id);
+    async function toggleFav(st) {
+      const list = isFav(st) ? radio.favs.filter((f) => f.id !== st.id) : [...(radio.favs || []), st];
+      try {
+        const r = await fetch("/api/music/radio/favorites", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(list),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        radio.favs = d;
+        toast(el, isFav(st) ? `已加入我的最愛: ${st.name}` : `已從我的最愛移除: ${st.name}`);
+      } catch (e) {
+        toast(el, `無法儲存: ${e.message}`, false);
+      }
+      render();
+    }
+    async function searchRadio() {
+      const seq = ++radio.seq;
+      radio.loading = true;
+      radio.error = "";
+      render();
+      try {
+        const p = new URLSearchParams({ q: radio.q, country: radio.country, tag: radio.tag });
+        const r = await fetch(`/api/music/radio/search?${p}`, { cache: "no-store" });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        if (seq !== radio.seq) return;
+        radio.results = d;
+      } catch (e) {
+        if (seq !== radio.seq) return;
+        radio.results = [];
+        radio.error = e.message;
+      }
+      radio.loading = false;
+      render();
+    }
+    function stationRow(st, list) {
+      const cur = MusicPlayer.current();
+      const row = h("div", `mu-row mu-radio-row ${cur && cur.radio && cur.station.id === st.id ? "playing" : ""}`);
+      row.dataset.file = `radio:${st.id}`;
+      row.tabIndex = 0;
+      row.append(coverEl({ radio: true, station: st }, "mu-cover"));
+      const txt = h("div", "mu-row-text");
+      txt.append(h("div", "mu-row-title", st.name));
+      const sub = h("div", "mu-row-sub");
+      const tags = st.tags
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      // 正在看的就是這個國家時不用再寫
+      const bits = [radio.tab === "browse" && radio.country && st.countrycode === radio.country ? "" : countryOf(st), ...tags].filter(Boolean);
+      if (bits.length) sub.append(document.createTextNode(bits.join(" · ")));
+      if (st.bitrate) sub.append(h("span", "mu-tag", `${st.bitrate} kbps`));
+      else if (st.hls) sub.append(h("span", "mu-tag", "HLS"));
+      txt.append(sub);
+      row.append(txt);
+      const fav = isFav(st);
+      const star = btn(fav ? "starOn" : "star", fav ? "從我的最愛移除" : "加入我的最愛", `mu-ib mu-fav ${fav ? "on" : ""}`);
+      star.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFav(st);
+      });
+      row.append(star);
+      const play = () => {
+        MusicPlayer.playStation(st, list);
+        if (mobile) el.classList.add("mu-full");
+      };
+      row.addEventListener("click", play);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") play();
+      });
+      return row;
+    }
+    function renderRadio(sameView, keepScroll) {
+      if (radio.favs === null) {
+        radio.favs = [];
+        loadFavs();
+      }
+      if (radio.tab === "browse" && radio.results === null && !radio.loading) searchRadio();
+      const ht = h("div", "mu-head-text");
+      ht.append(h("h2", null, "收音機"));
+      // 手機的寬度不夠放副標題
+      if (!mobile) ht.append(h("span", "mu-head-sub", "網路廣播電台, 直播中"));
+      head.append(ht);
+      const tabs = h("div", "mu-seg");
+      for (const [k, label] of [
+        ["fav", `我的最愛${radio.favs.length ? ` ${radio.favs.length}` : ""}`],
+        ["browse", "探索電台"],
+      ]) {
+        const b = h("button", radio.tab === k ? "on" : "", label);
+        b.addEventListener("click", () => {
+          radio.tab = k;
+          render();
+        });
+        tabs.append(b);
+      }
+      head.append(tabs);
+
+      if (radio.tab === "browse") {
+        const bar = h("div", "mu-radio-filters");
+        const input = h("input");
+        input.type = "search";
+        input.placeholder = "電台名稱, 例如 飛碟、ICRT、BBC";
+        input.value = radio.q;
+        input.spellcheck = false;
+        input.enterKeyHint = "search";
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          radio.q = input.value.trim();
+          searchRadio();
+        });
+        const sel = h("select");
+        sel.setAttribute("aria-label", "國家");
+        for (const [code, name] of COUNTRIES) {
+          const o = h("option", null, name);
+          o.value = code;
+          o.selected = code === radio.country;
+          sel.append(o);
+        }
+        sel.addEventListener("change", () => {
+          radio.country = sel.value;
+          radio.q = input.value.trim();
+          searchRadio();
+        });
+        bar.append(input, sel);
+        body.append(bar);
+        const chips = h("div", "mu-chips");
+        for (const [tag, label] of GENRES) {
+          const c = h("button", `mu-chip ${radio.tag === tag ? "on" : ""}`, label);
+          c.addEventListener("click", () => {
+            radio.tag = tag;
+            radio.q = input.value.trim();
+            searchRadio();
+          });
+          chips.append(c);
+        }
+        body.append(chips);
+      }
+
+      // 左邊的搜尋框: 在目前的清單裡再篩選(電台名稱、分類)
+      const match = ZhFold.matcher(search.value.trim());
+      const all = radio.tab === "fav" ? radio.favs : radio.results || [];
+      const shown = match ? all.filter((s) => match(s.name, s.tags, s.country)) : all;
+      const list = h("div", "mu-list");
+      for (const st of shown) list.append(stationRow(st, shown));
+      if (!shown.length) {
+        let msg;
+        if (radio.tab === "fav") msg = match ? `我的最愛裡找不到「${search.value}」` : "還沒有我的最愛: 到「探索電台」按電台右邊的 ☆ 加入";
+        else if (radio.loading) msg = "載入中…";
+        else if (radio.error) msg = radio.error;
+        else msg = "找不到電台, 換個名稱或分類試試";
+        list.append(h("div", "mu-empty", msg));
+      } else if (radio.tab === "browse" && radio.loading) list.prepend(h("div", "mu-radio-loading", "更新中…"));
+      body.append(list);
+      body.scrollTop = sameView ? keepScroll : 0;
+    }
+
     // ---------------------------------------------------------- 手機
     function renderMobileTabs() {
       let tabs = el.querySelector(".mu-mtabs");
@@ -699,6 +917,7 @@ const MusicApp = (() => {
         ["albums", "專輯"],
         ...(hasFolders() ? [["folders", "資料夾"]] : []),
         ["playlists", "清單"],
+        ["radio", "收音機"],
         ["downloads", "下載"],
       ];
       for (const [k, label] of kinds) {
@@ -779,7 +998,8 @@ const MusicApp = (() => {
     bSleep.addEventListener("click", () => {
       const items = [{ header: "睡眠定時: 時間到慢慢調小聲後暫停" }];
       for (const m of [15, 30, 45, 60, 90]) items.push({ label: `${m} 分鐘`, action: () => MusicPlayer.setSleep(m) });
-      items.push({ label: "這首播完", action: () => MusicPlayer.setSleep("track") });
+      // 電台沒有「這首播完」
+      if (!MusicPlayer.current()?.radio) items.push({ label: "這首播完", action: () => MusicPlayer.setSleep("track") });
       if (MusicPlayer.sleep) items.push("-", { label: "取消定時", action: () => MusicPlayer.setSleep(null) });
       popMenu(el, bSleep, items, mobile);
     });
@@ -927,16 +1147,28 @@ const MusicApp = (() => {
         now.querySelector(".mu-now-cover").replaceWith(coverEl(t, "mu-now-cover"));
       }
       now.querySelector(".mu-now-title").textContent = t ? t.title : "還沒有播放";
-      now.querySelector(".mu-now-sub").textContent = t ? [t.artist, MusicPlayer.source].filter(Boolean).join(" · ") : "點一首歌開始播放";
+      const radioOn = !!(t && t.radio);
+      const err = radioOn ? MusicPlayer.radioError : "";
+      const nowSub = now.querySelector(".mu-now-sub");
+      nowSub.classList.toggle("err", !!err);
+      if (radioOn) nowSub.textContent = err || t.artist || [countryOf(t.station), "網路收音機"].filter(Boolean).join(" · ");
+      else nowSub.textContent = t ? [t.artist, MusicPlayer.source].filter(Boolean).join(" · ") : "點一首歌開始播放";
+      // 電台: 直播沒有進度, 不能隨機、重複、編輯、加入清單、刪除、歌詞
+      el.classList.toggle("mu-radio-on", radioOn);
+      bShuffle.disabled = radioOn;
+      bRepeat.disabled = radioOn;
+      bLyrics.disabled = radioOn;
       bPlay.innerHTML = a.paused ? ICON.play : ICON.pause;
       bPlay.title = a.paused ? "播放" : "暫停";
       bShuffle.classList.toggle("on", MusicPlayer.shuffle);
       bRepeat.classList.toggle("on", MusicPlayer.repeat !== "off");
       bRepeat.dataset.one = MusicPlayer.repeat === "one";
       bRepeat.title = { off: "不重複", all: "重複全部", one: "重複一首" }[MusicPlayer.repeat];
-      bDelete.disabled = !t;
-      bAdd.disabled = !t;
-      bEdit.disabled = !t;
+      bDelete.disabled = !t || radioOn;
+      bAdd.disabled = !t || radioOn;
+      bEdit.disabled = !t || radioOn;
+      bPrev.title = radioOn ? "上一台" : "上一首";
+      bNext.title = radioOn ? "下一台" : "下一首";
       bLyrics.classList.toggle("has", !!(t && t.lyrics.length));
       paintSleep();
       el.classList.toggle("mu-has-track", !!t);
@@ -972,9 +1204,10 @@ const MusicApp = (() => {
       /* 略過 */
     }
     function applyLyrics() {
-      lyPanel.hidden = !showLyrics;
-      bLyrics.classList.toggle("on", showLyrics);
-      el.classList.toggle("mu-show-lyrics", showLyrics);
+      const on = showLyrics && !MusicPlayer.current()?.radio;
+      lyPanel.hidden = !on;
+      bLyrics.classList.toggle("on", on);
+      el.classList.toggle("mu-show-lyrics", on);
     }
     bLyrics.addEventListener("click", () => {
       showLyrics = !showLyrics;
@@ -1001,6 +1234,7 @@ const MusicApp = (() => {
       } else {
         const cur = MusicPlayer.current();
         body.querySelectorAll(".mu-row[data-file]").forEach((r) => r.classList.toggle("playing", !!cur && r.dataset.file === cur.file));
+        applyLyrics();
       }
       // 換歌時把列表捲到正在播放的那首(只在換歌時, 不會在使用者自己捲動時拉回來)
       const curFile = MusicPlayer.current()?.file || null;
@@ -1083,7 +1317,8 @@ if (typeof Apps !== "undefined") Apps.registerView("music", MusicApp);
       el.dataset.cover = coverKey;
       el.querySelector(".mu-mini-cover").replaceWith(MusicApp.coverEl(t, "mu-mini-cover"));
     }
-    el.querySelector(".mu-mini-title").textContent = t.title;
+    el.querySelector(".mu-mini-title").textContent = t.radio && t.artist ? `${t.title} · ${t.artist}` : t.title;
+    el.querySelector(".mu-mini-next").title = t.radio ? "下一台" : "下一首";
     el.querySelector(".mu-mini-play").innerHTML = MusicPlayer.audio.paused ? MusicApp.ICON.play : MusicApp.ICON.pause;
     document.body.classList.toggle("mu-mini-on", !el.hidden);
   }

@@ -44,6 +44,7 @@ use super::music_api;
 use super::notes_api;
 use super::page::{detect_device, render_page};
 use super::photos_api;
+use super::radio_api;
 use super::search_api;
 use super::sysmon::{self, SysMon};
 use super::term_api;
@@ -358,6 +359,12 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/music/file/{name}", get(music_api::file))
         .route("/music/cover/{name}", get(music_api::cover))
         .route("/music/lyrics/{name}", get(music_api::lyrics))
+        // 網路收音機(在音樂 App 裡)
+        .route("/api/music/radio/search", get(radio_api::search))
+        .route("/api/music/radio/click", post(radio_api::click))
+        .route("/api/music/radio/favorites", get(radio_api::favorites).put(radio_api::set_favorites))
+        .route("/api/music/radio/stream", get(radio_api::stream))
+        .route("/api/music/radio/now", get(radio_api::now))
         .with_state(state.services.music.clone());
     let cli = Router::new().route("/api/cli", post(cli_api::cli)).with_state(state.remote.clone());
     // 把本機的檔案傳到另一台; 放在這裡, 別台看這台的檔案時也能叫這台傳送

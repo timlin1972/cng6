@@ -1548,3 +1548,115 @@
 .mu-vtrack:focus-visible .mu-vknob {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--mu-text) 25%, transparent);
 }
+
+/* ---- 收音機 ---- */
+.mu-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--mu-hover);
+}
+
+.mu-seg button {
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mu-text-2);
+  white-space: nowrap;
+}
+
+.mu-seg button.on {
+  background: var(--mu-bg);
+  color: var(--mu-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.mu-radio-filters {
+  display: flex;
+  gap: 8px;
+  padding: 4px 16px 8px;
+}
+
+.mu-radio-filters input,
+.mu-radio-filters select {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--mu-line);
+  border-radius: 8px;
+  background: var(--mu-bg);
+  color: var(--mu-text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.mu-radio-filters input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mu-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+
+.mu-chip {
+  padding: 3px 12px;
+  border: 1px solid var(--mu-line);
+  border-radius: 999px;
+  background: none;
+  font-size: 12px;
+  color: var(--mu-text-2);
+}
+
+.mu-chip.on {
+  border-color: var(--mu-accent);
+  background: var(--mu-accent);
+  color: #fff;
+}
+
+/* 電台列: 最愛的星星一直看得到(其他按鈕滑過才出現) */
+.mu-row .mu-ib.mu-fav {
+  opacity: 1;
+}
+
+.mu-row .mu-ib.mu-fav.on {
+  color: #f5a623 !important;
+}
+
+.mu-radio-row .mu-cover img,
+.mu-radio-on .mu-now-cover img {
+  object-fit: contain;
+}
+
+.mu-radio-loading {
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--mu-text-3);
+}
+
+/* 播放列: 直播沒有進度條, 換成 LIVE 標示 */
+.mu-radio-on .mu-seek > * {
+  display: none;
+}
+
+.mu-radio-on .mu-seek {
+  justify-content: center;
+  min-height: 20px;
+}
+
+.mu-radio-on .mu-seek::before {
+  content: "● LIVE 直播中";
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--mu-accent);
+}
+
+.mu-now-sub.err {
+  color: var(--mu-danger);
+}

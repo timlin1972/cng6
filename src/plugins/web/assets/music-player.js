@@ -1,4 +1,6 @@
 // 音樂: 播放器(全站只有一個, 關掉視窗或離開頁面也會繼續播)、歌詞搜尋、播放紀錄、睡眠定時、鎖定畫面按鍵
+// 網路收音機也用這個播放器: 聽電台時 current() 是一個像歌曲的物件({ radio: true, station, ... }),
+// 播放列、選單列與鎖定畫面不用另外處理; 上一首/下一首換成上一台/下一台
 "use strict";
 
 const MusicPlayer = (() => {
@@ -37,7 +39,84 @@ const MusicPlayer = (() => {
   const coverUrl = (t) => (t && t.cover ? `/music/cover/${enc(t.file)}` : null);
 
   function current() {
+    if (station) return stationTrack;
     return byFile.get(queue[index]) || null;
+  }
+
+  // ---- 網路收音機 ----
+  let station = null; // 正在聽的電台
+  let stations = []; // 上一台 / 下一台用的清單
+  let stationTrack = null; // current() 回傳的物件
+  let radioError = "";
+  let viaProxy = false; // 這次是不是經過伺服器中轉
+  const proxyUrl = (u) => `/api/music/radio/stream?url=${enc(u)}`;
+  // http 的電台(https 網頁不能直接播)、HLS: 由伺服器轉成 MP3
+  const needsProxy = (st) => st.hls || /\.m3u8(\?|$)/i.test(st.url) || st.url.startsWith("http:");
+  function startStream() {
+    radioError = "";
+    viaProxy = needsProxy(station);
+    audio.src = viaProxy ? proxyUrl(station.url) : station.url;
+    audio.play().catch(() => {});
+  }
+  /** 停止接收(直播暫停後再播要從現在的地方開始, 而且不要一直佔著連線) */
+  function dropStream() {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  /** 播放電台; list: 上一台 / 下一台在這個清單裡換 */
+  function playStation(st, list) {
+    station = st;
+    stations = list && list.length ? list.slice() : [st];
+    stationTrack = { file: `radio:${st.id}`, title: st.name, artist: "", album: "", radio: true, station: st, cover: false, lyrics: [], duration: 0 };
+    nowMisses = 0;
+    startStream();
+    // 告訴電台目錄有人聽這台(熱門排序用)
+    fetch(`/api/music/radio/click?id=${enc(st.id)}`, { method: "POST" }).catch(() => {});
+    updateSession();
+    emit();
+    pollNow(true);
+  }
+  function stopRadio() {
+    station = null;
+    stationTrack = null;
+    radioError = "";
+    clearTimeout(nowTimer);
+  }
+  function stepStation(d) {
+    if (stations.length < 2) return;
+    const i = stations.findIndex((s) => s.id === station.id);
+    playStation(stations[(i + d + stations.length) % stations.length], stations);
+  }
+
+  // 正在播的歌名(電台有送 ICY 資訊時), 播放中每 30 秒問一次; HLS 沒有這個資訊
+  let nowTimer = null;
+  let nowMisses = 0;
+  async function pollNow(first = false) {
+    clearTimeout(nowTimer);
+    const st = station;
+    if (!st || st.hls || /\.m3u8(\?|$)/i.test(st.url)) return;
+    if (!first && (audio.paused || document.hidden)) {
+      nowTimer = setTimeout(pollNow, 30000);
+      return;
+    }
+    let title = null;
+    try {
+      title = (await (await fetch(`/api/music/radio/now?url=${enc(st.url)}`)).json()).title;
+    } catch {
+      /* 下次再試 */
+    }
+    if (station !== st) return;
+    // 連兩次都沒有: 這台不提供歌名, 不再問
+    nowMisses = title ? 0 : nowMisses + 1;
+    if (title !== null || nowMisses >= 2) {
+      if ((title || "") !== stationTrack.artist) {
+        stationTrack.artist = title || "";
+        updateSession();
+        emit();
+      }
+    }
+    if (nowMisses < 2) nowTimer = setTimeout(pollNow, 30000);
   }
 
   function setLibrary(data) {
@@ -60,6 +139,7 @@ const MusicPlayer = (() => {
 
   function playAt(i) {
     if (i < 0 || i >= queue.length) return;
+    stopRadio();
     index = i;
     counted = false;
     const t = current();
@@ -99,7 +179,7 @@ const MusicPlayer = (() => {
   /** 播放一個清單, 從 file 開始 */
   function playList(files, file, name) {
     // 點的是正在播放的那首: 不重新播放, 只把佇列換成這個清單(之後的上一首/下一首依這個清單)
-    if (file && queue[index] === file && audio.src) {
+    if (file && !station && queue[index] === file && audio.src) {
       queue = files.slice();
       source = name || "所有歌曲";
       index = queue.indexOf(file);
@@ -115,6 +195,7 @@ const MusicPlayer = (() => {
   }
 
   function next(auto = false) {
+    if (station) return auto ? undefined : stepStation(1);
     if (!queue.length) return;
     if (auto && repeat === "one") return playAt(index);
     if (shuffle && queue.length > 1) {
@@ -130,6 +211,7 @@ const MusicPlayer = (() => {
   }
 
   function prev() {
+    if (station) return stepStation(-1);
     if (!queue.length) return;
     // 播超過 3 秒: 回到開頭
     if (audio.currentTime > 3) {
@@ -140,6 +222,12 @@ const MusicPlayer = (() => {
   }
 
   function toggle() {
+    if (station) {
+      if (audio.paused) startStream();
+      else dropStream();
+      emit();
+      return;
+    }
     if (!current()) {
       if (lib.tracks.length)
         playList(
@@ -157,7 +245,7 @@ const MusicPlayer = (() => {
   let counted = false;
   audio.addEventListener("timeupdate", () => {
     const t = current();
-    if (counted || !t || !audio.duration) return;
+    if (counted || !t || t.radio || !audio.duration) return;
     if (audio.currentTime < Math.min(30, audio.duration / 2)) return;
     counted = true;
     const p = (lib.plays[t.file] ||= { count: 0, last: 0 });
@@ -195,7 +283,8 @@ const MusicPlayer = (() => {
       audio.volume = Math.max(0, vol * (1 - n / 20));
       if (n >= 20) {
         clearInterval(step);
-        audio.pause();
+        if (station) dropStream();
+        else audio.pause();
         audio.volume = vol;
         fading = false;
         emit();
@@ -205,6 +294,11 @@ const MusicPlayer = (() => {
   }
 
   audio.addEventListener("ended", () => {
+    // 電台斷線: 過一下重新連
+    if (station) {
+      setTimeout(() => station && audio.getAttribute("src") && startStream(), 2000);
+      return;
+    }
     if (sleep && sleep.track) {
       sleep = null;
       emit();
@@ -229,6 +323,20 @@ const MusicPlayer = (() => {
     }
   });
   audio.addEventListener("error", () => {
+    if (station) {
+      if (!audio.getAttribute("src")) return; // 自己停掉的
+      // 直接播放失敗(格式、跨網域): 改由伺服器中轉再試一次
+      if (!viaProxy) {
+        viaProxy = true;
+        audio.src = proxyUrl(station.url);
+        audio.play().catch(() => {});
+        return;
+      }
+      radioError = "這個電台現在無法播放";
+      dropStream();
+      emit();
+      return;
+    }
     // 檔案被刪除或格式不支援: 跳下一首
     if (current()) setTimeout(() => next(true), 800);
   });
@@ -238,6 +346,17 @@ const MusicPlayer = (() => {
     if (!("mediaSession" in navigator)) return;
     const t = current();
     if (!t) return;
+    if (t.radio) {
+      const fav = t.station.favicon;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: t.station.name,
+        artist: t.artist || "網路收音機",
+        album: t.station.country || "",
+        artwork: fav && fav.startsWith("https:") ? [{ src: fav }] : [],
+      });
+      setHandlers();
+      return;
+    }
     const art = coverUrl(t);
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
@@ -260,13 +379,13 @@ const MusicPlayer = (() => {
         /* 這個瀏覽器不支援這個動作 */
       }
     };
-    set("play", () => audio.play());
-    set("pause", () => audio.pause());
+    set("play", () => (station ? toggle() : audio.play()));
+    set("pause", () => (station ? toggle() : audio.pause()));
     set("previoustrack", prev);
     set("nexttrack", () => next());
     set("seekbackward", null);
     set("seekforward", null);
-    set("seekto", (d) => (audio.currentTime = d.seekTime));
+    set("seekto", (d) => !station && (audio.currentTime = d.seekTime));
   }
   setHandlers();
 
@@ -363,5 +482,12 @@ const MusicPlayer = (() => {
     deleteTrack,
     quoteArg,
     coverUrl,
+    playStation,
+    get station() {
+      return station;
+    },
+    get radioError() {
+      return radioError;
+    },
   };
 })();

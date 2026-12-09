@@ -247,6 +247,82 @@ const TermApp = (() => {
       sendSize();
     });
 
+    // ---- 手指滑動捲動(平板、手機) ----
+    // xterm 自己的觸控捲動在程式開了滑鼠功能(tmux、less、vim)時沒有作用, 也沒有慣性。
+    // 這裡把上下滑動換成滾輪事件交給 xterm: 一般 shell 捲動之前的輸出, tmux / less 由程式自己捲,
+    // 全螢幕程式送上下鍵(和用滑鼠滾輪一樣); 放手後依速度慣性滑一段。點一下(沒有滑)照原本的(叫出鍵盤)。
+    function touchScroll(target) {
+      let startY = 0;
+      let lastY = 0;
+      let lastT = 0;
+      let v = 0; // px / ms
+      let dragging = false;
+      let raf = 0;
+      const wheel = (dy) => {
+        const t = target.querySelector(".xterm-screen") || target;
+        t.dispatchEvent(new WheelEvent("wheel", { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
+      };
+      const stopFling = () => cancelAnimationFrame(raf);
+      target.addEventListener(
+        "touchstart",
+        (e) => {
+          stopFling();
+          if (e.touches.length !== 1) return;
+          startY = lastY = e.touches[0].clientY;
+          lastT = performance.now();
+          v = 0;
+          dragging = false;
+        },
+        { capture: true, passive: true },
+      );
+      target.addEventListener(
+        "touchmove",
+        (e) => {
+          if (e.touches.length !== 1) return;
+          const y = e.touches[0].clientY;
+          // 超過一點距離才算滑動(否則是點一下)
+          if (!dragging && Math.abs(y - startY) < 8) return;
+          dragging = true;
+          // 不讓 xterm 自己的觸控處理、也不讓瀏覽器捲動頁面
+          e.preventDefault();
+          e.stopPropagation();
+          const now = performance.now();
+          const dy = lastY - y;
+          const dt = Math.max(1, now - lastT);
+          v = 0.8 * (dy / dt) + 0.2 * v;
+          lastY = y;
+          lastT = now;
+          if (dy) wheel(dy);
+        },
+        { capture: true, passive: false },
+      );
+      target.addEventListener(
+        "touchend",
+        (e) => {
+          if (!dragging) return;
+          // 滑動結束: 不要被當成點一下
+          e.preventDefault();
+          e.stopPropagation();
+          dragging = false;
+          // 放手前停住了就不要再滑
+          if (performance.now() - lastT > 80 || Math.abs(v) < 0.2) return;
+          let prev = performance.now();
+          const step = (now) => {
+            const dt = now - prev;
+            prev = now;
+            v *= Math.pow(0.95, dt / 16);
+            if (Math.abs(v) < 0.05) return;
+            wheel(v * dt);
+            raf = requestAnimationFrame(step);
+          };
+          raf = requestAnimationFrame(step);
+        },
+        { capture: true, passive: false },
+      );
+      return stopFling;
+    }
+    let stopTouch = null;
+
     // ---- 手機按鍵列 ----
     function setCtrl(on) {
       ctrl = on;
@@ -308,6 +384,7 @@ const TermApp = (() => {
       fit = new window.FitAddon.FitAddon();
       term.loadAddon(fit);
       term.open(screen);
+      stopTouch = touchScroll(screen);
       try {
         fit.fit();
       } catch {}
@@ -324,6 +401,7 @@ const TermApp = (() => {
       closed = true;
       gen++;
       ro.disconnect();
+      if (stopTouch) stopTouch();
       term?.dispose();
     };
   }

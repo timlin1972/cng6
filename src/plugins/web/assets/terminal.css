@@ -96,3 +96,39 @@
 .tm-key.on {
   background: #0a84ff;
 }
+
+/* 捲軸: 一直看得到(macOS、Windows 11 預設是捲動時才出現的浮動捲軸), 配合終端機的深色 */
+.tm-screen .xterm .xterm-viewport {
+  background-color: #1e1e1e;
+}
+
+.tm-screen .xterm-viewport::-webkit-scrollbar {
+  width: 12px;
+}
+
+.tm-screen .xterm-viewport::-webkit-scrollbar-track {
+  background: #1e1e1e;
+}
+
+.tm-screen .xterm-viewport::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  border: 3px solid #1e1e1e;
+  border-radius: 6px;
+  background: #5a5a5a;
+}
+
+.tm-screen .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: #808080;
+}
+
+/* Firefox 沒有 ::-webkit-scrollbar */
+@supports not selector(::-webkit-scrollbar) {
+  .tm-screen .xterm-viewport {
+    scrollbar-color: #5a5a5a #1e1e1e;
+  }
+}
+
+/* 手指上下滑動由 terminal.js 處理(換成滾輪): 瀏覽器不要拿去捲動頁面 */
+.tm-screen {
+  touch-action: none;
+}

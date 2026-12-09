@@ -23,6 +23,7 @@ mod page;
 mod pdfjs;
 mod photos_api;
 pub mod push;
+mod radio_api;
 mod search_api;
 pub mod server;
 mod sysmon;
