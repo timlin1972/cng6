@@ -223,6 +223,7 @@ impl App {
             todo.clone(),
             calendar.clone(),
             notes.shared_dir(),
+            claude.clone(),
         )));
         // 郵件: plugin 在背景連 Gmail(IMAP), web 提供信箱畫面
         let mail = mail::Shared::new();

@@ -33,6 +33,9 @@ pub struct Info {
     pub started: i64,
     /// 區域網路 IP
     pub ips: Vec<String>,
+    /// 這台收到的 Claude Code 額度(每台都把最新的那份帶著, 收到別台比較新的就採用)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude: Option<crate::plugins::claude::Usage>,
 }
 
 /// MQTT 上傳送的訊息(加密前的 JSON)
@@ -59,6 +62,8 @@ pub struct Collector {
     disks: Disks,
     networks: Networks,
     started: i64,
+    /// Claude Code 額度(跟著狀態一起送給別台)
+    pub claude: Option<crate::plugins::claude::Shared>,
 }
 
 impl Collector {
@@ -75,6 +80,7 @@ impl Collector {
             disks: Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing()),
             networks: Networks::new_with_refreshed_list(),
             started: chrono::Utc::now().timestamp(),
+            claude: None,
         }
     }
 
@@ -149,6 +155,7 @@ impl Collector {
             uptime: System::uptime(),
             started: self.started,
             ips,
+            claude: self.claude.as_ref().map(|c| c.get()).filter(|u| u.updated_at > 0),
         }
     }
 }

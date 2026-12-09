@@ -292,6 +292,43 @@
   line-height: 14px;
 }
 
+.ml-side-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ml-side-toggle:hover {
+  color: var(--ml-text);
+}
+
+.ml-side-toggle svg {
+  width: 11px;
+  height: 11px;
+  transition: transform 0.15s;
+}
+
+.ml-side-toggle.open svg {
+  transform: rotate(90deg);
+}
+
+/* 只剩圖示時: 收合鈕只留箭頭 */
+.ml-side-mini .ml-side-toggle {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 4px;
+}
+
+.ml-side-mini .ml-side-toggle span {
+  display: none;
+}
+
 .ml-side-title {
   padding: 12px 10px 4px;
   font-size: 11px;

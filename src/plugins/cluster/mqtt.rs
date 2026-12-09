@@ -152,6 +152,7 @@ pub enum Cmd {
 /// 背景 thread 需要的其他東西
 pub struct Extra {
     pub bus: Arc<Bus>,
+    pub claude: crate::plugins::claude::Shared,
     pub deps: Deps,
     pub limits: Arc<RwLock<Limits>>,
 }
@@ -195,7 +196,11 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
         limits: extra.limits,
         sync: Sync::new(extra.deps),
         alerts: Alerts::default(),
-        collector: Collector::new(),
+        collector: {
+            let mut c = Collector::new();
+            c.claude = Some(extra.claude);
+            c
+        },
     };
     let mut next: Option<Config> = None;
     loop {
@@ -428,6 +433,13 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
             due = tick.tick() => {
                 let info = w.collector.collect();
                 let connected = state.read().unwrap().connected;
+                // 別台帶來比較新的 Claude 額度就採用
+                if let Some(cl) = &w.collector.claude {
+                    let peers: Vec<_> = state.read().unwrap().nodes.values().filter(|n| !n.me).filter_map(|n| n.info.as_ref()?.claude.clone()).collect();
+                    for u in peers {
+                        cl.adopt(&u);
+                    }
+                }
                 state.write().unwrap().nodes.insert(c.name.clone(), self_node(c, &sess, info.clone(), connected));
                 if connected {
                     // QoS 1: broker 限流時最先丟掉 QoS 0, 狀態送不到會被誤認為「沒有回應」

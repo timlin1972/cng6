@@ -808,3 +808,98 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !clockPop.hidden) toggleClockPop(false);
 });
+
+// ---- 選單列: Claude Code 額度(5 小時 / 每週, 來自 statusLine; cluster 裡每台同步) ----
+const ccWrap = document.querySelector(".cc-wrap");
+const ccBtn = ccWrap.querySelector(".cc-btn");
+const ccPop = ccWrap.querySelector(".cc-pop");
+let ccData = null;
+const ccLevel = (p) => (p >= 90 ? "bad" : p >= 70 ? "warn" : "");
+/** 剩下的時間: 45 分、2 小時 10 分、3 天 4 小時 */
+function ccLeft(secs) {
+  const m = Math.max(0, Math.ceil(secs / 60));
+  if (m < 60) return `${m} 分`;
+  if (m < 1440) return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+  return `${Math.floor(m / 1440)} 天 ${Math.floor((m % 1440) / 60)} 小時`;
+}
+function ccWhen(ts) {
+  const d = new Date(ts * 1000);
+  const wd = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()} (${wd}) ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function ccRender() {
+  const u = ccData;
+  const wins = u ? [["5h", "5 小時", u.five_hour], ["7d", "每週", u.seven_day]].filter((x) => x[2]) : [];
+  ccWrap.hidden = !wins.length;
+  if (!wins.length) return;
+  // 經過的時間用瀏覽器時鐘補上(資料是一分鐘讀一次)
+  const now = u.now + (Date.now() - u.got) / 1000;
+  ccBtn.replaceChildren();
+  for (const [short, , w] of wins) {
+    const used = now >= w.resets_at ? 0 : w.used;
+    const it = document.createElement("span");
+    it.className = "cc-item " + ccLevel(used);
+    it.innerHTML = `<span class="cc-k"></span><span class="cc-bar"><i></i></span><span class="cc-v"></span>`;
+    it.querySelector(".cc-k").textContent = short;
+    it.querySelector("i").style.width = `${used}%`;
+    it.querySelector(".cc-v").textContent = `${Math.round(used)}%`;
+    ccBtn.append(it);
+  }
+  if (ccPop.hidden) return;
+  ccPop.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "cc-title";
+  title.textContent = "Claude Code 用量";
+  ccPop.append(title);
+  for (const [, name, w] of wins) {
+    const reset = now >= w.resets_at;
+    const used = reset ? 0 : w.used;
+    const row = document.createElement("div");
+    row.className = "cc-row " + ccLevel(used);
+    row.innerHTML = `<div class="cc-row-head"><b></b><span class="cc-pct"></span></div><div class="cc-bigbar"><i></i></div><small></small>`;
+    row.querySelector("b").textContent = name;
+    row.querySelector(".cc-pct").textContent = `${used.toFixed(0)}%`;
+    row.querySelector("i").style.width = `${used}%`;
+    row.querySelector("small").textContent = reset ? "已經重置" : `${ccLeft(w.resets_at - now)}後重置 · ${ccWhen(w.resets_at)}`;
+    ccPop.append(row);
+  }
+  const foot = document.createElement("div");
+  foot.className = "cc-foot";
+  foot.textContent = `${ccLeft(now - u.updated_at)}前更新 · 有在用 Claude Code 時才會更新`;
+  ccPop.append(foot);
+}
+async function ccLoad() {
+  try {
+    const r = await fetch("/api/claude/usage", { cache: "no-store" });
+    if (!r.ok) return;
+    const j = await r.json();
+    ccData = j.updated_at ? { ...j, got: Date.now() } : null;
+  } catch {
+    return;
+  }
+  ccRender();
+}
+function toggleCcPop(open) {
+  ccPop.hidden = !open;
+  ccBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    ccRender();
+    ccLoad();
+  }
+}
+ccBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  toggleCcPop(ccPop.hidden);
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!ccPop.hidden && !e.target.closest(".cc-wrap")) toggleCcPop(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !ccPop.hidden) toggleCcPop(false);
+});
+ccLoad();
+setInterval(ccLoad, 60000);
+setInterval(ccRender, 30000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) ccLoad();
+});

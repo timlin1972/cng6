@@ -7,6 +7,10 @@
 //! session 等)不保存。`GET /api/claude/usage` 給 Ulanzi 按鍵(`utils/ulanzi/`)讀。
 //!
 //! 沒在用 Claude Code 時不會有新資料; 過了 `resets_at` 的視窗當成 0%。
+//!
+//! Cluster: 每台把自己手上最新的用量放在狀態(`cluster::node::Info::claude`)裡送出,
+//! 收到別台比較新的(`updated_at` 較大)就採用(`Shared::adopt`), 所以任何一台有在用
+//! Claude Code, 每台都看得到。
 
 use std::sync::{Arc, RwLock};
 
@@ -111,6 +115,27 @@ impl Shared {
             before != (u.five_hour, u.seven_day)
         };
         // 數字有變才寫檔(statusLine 很頻繁)
+        if changed {
+            let json = serde_json::to_string(&self.get()).unwrap_or_default();
+            let _ = std::fs::write(FILE, json);
+        }
+        true
+    }
+}
+
+impl Shared {
+    /// 別台(cluster)送來的用量: 比本機的新才採用; 回傳是否採用
+    pub fn adopt(&self, other: &Usage) -> bool {
+        let changed = {
+            let mut u = self.0.write().unwrap();
+            if other.updated_at <= u.updated_at {
+                return false;
+            }
+            let changed = (u.five_hour, u.seven_day) != (other.five_hour, other.seven_day);
+            *u = other.clone();
+            changed
+        };
+        // 數字有變才寫檔(和 apply_statusline 一樣)
         if changed {
             let json = serde_json::to_string(&self.get()).unwrap_or_default();
             let _ = std::fs::write(FILE, json);

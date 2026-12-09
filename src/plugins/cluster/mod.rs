@@ -179,12 +179,14 @@ impl Cluster {
         todo: crate::plugins::todo::Shared,
         calendar: crate::plugins::calendar::Shared,
         shared_dir: crate::plugins::shared_dir::SharedDir,
+        claude: crate::plugins::claude::Shared,
     ) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let (log_tx, log) = mpsc::channel();
         *shared.tx.write().unwrap() = Some(tx.clone());
         let extra = mqtt::Extra {
             bus: shared.bus.clone(),
+            claude,
             limits: shared.limits.clone(),
             deps: sync::Deps {
                 books,

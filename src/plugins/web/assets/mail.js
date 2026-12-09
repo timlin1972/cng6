@@ -311,7 +311,18 @@ const MailApp = (() => {
       }
       const ul = userLabels();
       if (ul.length) {
-        side.append(h("div", "ml-side-title", "標籤"));
+        // 標籤可以收合(預設收合, 記在這台瀏覽器); 選到的標籤收合時還是顯示
+        const open = localStorage.getItem("cng6.mail.labelsOpen") === "1";
+        const head = h("button", "ml-side-title ml-side-toggle" + (open ? " open" : ""));
+        head.type = "button";
+        head.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>`;
+        head.append(h("span", "", `標籤 (${ul.length})`));
+        head.title = open ? "收合標籤" : "展開標籤";
+        head.onclick = () => {
+          localStorage.setItem("cng6.mail.labelsOpen", open ? "0" : "1");
+          renderFolders();
+        };
+        side.append(head);
         const grp = document.createElement("optgroup");
         grp.label = "標籤";
         for (const l of ul) {
@@ -321,7 +332,7 @@ const MailApp = (() => {
           b.append(h("span", "ml-label", l.display || l.name));
           b.classList.toggle("on", label === l.name);
           b.onclick = () => choose(null, l.name);
-          side.append(b);
+          if (open || label === l.name) side.append(b);
           grp.append(new Option(l.display || l.name, `l:${l.name}`));
         }
         folderSel.append(grp);
