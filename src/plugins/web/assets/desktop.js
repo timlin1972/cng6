@@ -838,6 +838,7 @@ const ccWrap = document.querySelector(".cc-wrap");
 const ccBtn = ccWrap.querySelector(".cc-btn");
 const ccPop = ccWrap.querySelector(".cc-pop");
 let ccData = null;
+// 顏色依用掉的比例: 剩 30% 以下橘色, 剩 10% 以下紅色
 const ccLevel = (p) => (p >= 90 ? "bad" : p >= 70 ? "warn" : "");
 /** 剩下的時間: 45 分、2 小時 10 分、3 天 4 小時 */
 function ccLeft(secs) {
@@ -868,10 +869,14 @@ function ccRender() {
     const used = now >= w.resets_at ? 0 : w.used;
     const it = document.createElement("span");
     it.className = "cc-item " + ccLevel(used);
-    it.innerHTML = `<span class="cc-k"></span><span class="cc-bar"><i></i></span><span class="cc-v"></span>`;
+    // 數字疊兩層: 下層一般顏色, 上層反色且只露出填色的範圍(壓在填色上也看得清楚)
+    it.innerHTML = `<span class="cc-k"></span><span class="cc-bar"><i></i><b></b><b class="on"></b></span>`;
     it.querySelector(".cc-k").textContent = short;
-    it.querySelector("i").style.width = `${used}%`;
-    it.querySelector(".cc-v").textContent = `${Math.round(used)}%`;
+    // 顯示剩下的用量(像電池: 越滿剩越多)
+    const left = Math.min(100, Math.max(0, 100 - used));
+    it.querySelector(".cc-bar").style.setProperty("--p", `${left}%`);
+    for (const n of it.querySelectorAll(".cc-bar b")) n.textContent = `${Math.round(left)}%`;
+    it.title = `${short === "5h" ? "5 小時" : "每週"}: 剩 ${Math.round(left)}%`;
     ccBtn.append(it);
   }
   if (ccPop.hidden) return;
@@ -887,8 +892,9 @@ function ccRender() {
     row.className = "cc-row " + ccLevel(used);
     row.innerHTML = `<div class="cc-row-head"><b></b><span class="cc-pct"></span></div><div class="cc-bigbar"><i></i></div><small></small>`;
     row.querySelector("b").textContent = name;
-    row.querySelector(".cc-pct").textContent = `${used.toFixed(0)}%`;
-    row.querySelector("i").style.width = `${used}%`;
+    const left = Math.min(100, Math.max(0, 100 - used));
+    row.querySelector(".cc-pct").textContent = `剩 ${left.toFixed(0)}%`;
+    row.querySelector("i").style.width = `${left}%`;
     row.querySelector("small").textContent = reset ? "已經重置" : `${ccLeft(w.resets_at - now)}後重置 · ${ccWhen(w.resets_at)}`;
     ccPop.append(row);
   }
