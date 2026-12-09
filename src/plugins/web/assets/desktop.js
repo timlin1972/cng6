@@ -834,6 +834,24 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---- 選單列: Claude Code 額度(5 小時 / 每週, 來自 statusLine; cluster 裡每台同步) ----
+// ---- 新郵件: 有未讀時顯示「N 封新郵件」, 點一下打開郵件 ----
+const mbMail = document.querySelector(".mb-mail");
+async function mbMailLoad() {
+  if (document.hidden) return;
+  try {
+    const r = await fetch("/api/mail", { cache: "no-store" });
+    if (!r.ok) return;
+    const n = ((await r.json()).accounts || []).reduce((sum, a) => sum + (a.unread || 0), 0);
+    mbMail.hidden = !n;
+    mbMail.textContent = `${n > 99 ? "99+" : n} 封新郵件`;
+  } catch {}
+}
+mbMail.addEventListener("click", () => Desktop.open("mail"));
+mbMailLoad();
+setInterval(mbMailLoad, 30000);
+// 回到這個分頁時馬上更新(在別的地方讀過信)
+document.addEventListener("visibilitychange", mbMailLoad);
+
 const ccWrap = document.querySelector(".cc-wrap");
 const ccBtn = ccWrap.querySelector(".cc-btn");
 const ccPop = ccWrap.querySelector(".cc-pop");
@@ -875,7 +893,11 @@ function ccRender() {
     // 顯示剩下的用量(像電池: 越滿剩越多)
     const left = Math.min(100, Math.max(0, 100 - used));
     it.querySelector(".cc-bar").style.setProperty("--p", `${left}%`);
-    for (const n of it.querySelectorAll(".cc-bar b")) n.textContent = `${Math.round(left)}%`;
+    for (const n of it.querySelectorAll(".cc-bar b")) {
+      const t = document.createElement("span");
+      t.textContent = `${Math.round(left)}%`;
+      n.replaceChildren(t);
+    }
     it.title = `${short === "5h" ? "5 小時" : "每週"}: 剩 ${Math.round(left)}%`;
     ccBtn.append(it);
   }

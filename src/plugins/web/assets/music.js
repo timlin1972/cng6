@@ -1063,7 +1063,8 @@ if (typeof Apps !== "undefined") Apps.registerView("music", MusicApp);
   el.className = menubar ? "mu-mini-pc" : "mu-mini-m";
   el.hidden = true;
   el.innerHTML = `<button class="mu-mini-open"><span class="mu-mini-cover"></span><span class="mu-mini-title"></span></button><button class="mu-mini-play" aria-label="播放/暫停"></button><button class="mu-mini-next" aria-label="下一首">${MusicApp.ICON.next}</button>`;
-  if (menubar) menubar.insertBefore(el, menubar.querySelector(".theme-wrap"));
+  // 放在新郵件、Claude Code 用量的左邊: 播放器不是一直都在, 放左邊才不會讓右邊的東西跟著移動
+  if (menubar) menubar.insertBefore(el, menubar.querySelector(".mb-mail") || menubar.querySelector(".cc-wrap") || menubar.querySelector(".theme-wrap"));
   else mobileApp.parentElement.insertBefore(el, mobileApp);
   el.querySelector(".mu-mini-play").addEventListener("click", MusicPlayer.toggle);
   el.querySelector(".mu-mini-next").addEventListener("click", () => MusicPlayer.next());

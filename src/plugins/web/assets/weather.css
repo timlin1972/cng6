@@ -519,3 +519,37 @@
   margin-right: 3px;
   vertical-align: -0.12em;
 }
+
+/* 選單列: 日期時間左邊的目前天氣 */
+.wx-mb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.wx-mb[hidden] {
+  display: none;
+}
+
+.wx-mb:hover {
+  background: rgba(127, 127, 127, 0.25);
+}
+
+.wx-mb-i {
+  display: flex;
+  width: 17px;
+  height: 17px;
+}
+
+.wx-mb-i svg {
+  width: 100%;
+  height: 100%;
+}

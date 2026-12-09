@@ -180,6 +180,26 @@ html {
 }
 
 /* ---- Claude Code 用量 ---- */
+/* 新郵件(有未讀時才出現) */
+.mb-mail {
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.mb-mail[hidden] {
+  display: none;
+}
+
+.mb-mail:hover {
+  background: rgba(127, 127, 127, 0.25);
+}
+
 .cc-wrap {
   position: relative;
 }
@@ -249,8 +269,11 @@ html {
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.2px;
-  /* 數字的字形偏上, 往下補一點才會看起來置中 */
-  padding-top: 2px;
+}
+
+/* 裁掉字型上下的留白(只留數字本身的高度)再置中, 換字型也不會偏上偏下 */
+.cc-bar b span {
+  text-box: trim-both cap alphabetic;
 }
 
 .cc-bar b.on {

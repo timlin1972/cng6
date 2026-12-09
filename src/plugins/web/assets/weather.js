@@ -405,3 +405,66 @@ const WeatherApp = (() => {
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("weather", WeatherApp);
+
+// ==========================================================================
+// 選單列(PC): 日期時間左邊顯示目前位置的天氣, 點一下打開天氣
+// 不能定位(沒有權限、不是 https)時用第一個城市
+// ==========================================================================
+(() => {
+  const menubar = document.querySelector("#menubar");
+  const clock = menubar && menubar.querySelector(".clock-wrap");
+  if (!clock) return;
+  const btn = document.createElement("button");
+  btn.className = "wx-mb";
+  btn.hidden = true;
+  menubar.insertBefore(btn, clock);
+  btn.addEventListener("click", () => window.Desktop && Desktop.open("weather"));
+  /** 目前位置; 不能定位時回傳 null */
+  function position() {
+    if (!window.isSecureContext || !navigator.geolocation) return Promise.resolve(null);
+    return new Promise((ok) =>
+      navigator.geolocation.getCurrentPosition(
+        (p) => ok(p.coords),
+        () => ok(null),
+        { enableHighAccuracy: false, timeout: 20000, maximumAge: 10 * 60 * 1000 },
+      ),
+    );
+  }
+  async function hereCity() {
+    // 拒絕過就不再問(每 10 分鐘問一次很煩); 沒問過時瀏覽器會問一次
+    const perm = await navigator.permissions?.query({ name: "geolocation" }).catch(() => null);
+    if (perm?.state === "denied") return null;
+    const c = await position();
+    if (!c) return null;
+    const r = await fetch(`/api/weather/here?lat=${c.latitude.toFixed(4)}&lon=${c.longitude.toFixed(4)}`, { cache: "no-store" });
+    return r.ok ? r.json() : null;
+  }
+  async function load() {
+    let city;
+    try {
+      city = await hereCity().catch(() => null);
+      if (!city) {
+        const r = await fetch("/api/weather", { cache: "no-store" });
+        if (!r.ok) return;
+        city = (await r.json()).cities?.[0];
+      }
+    } catch {
+      return;
+    }
+    const cur = city?.forecast?.current;
+    btn.hidden = !cur;
+    if (!cur) return;
+    const temp = document.createElement("span");
+    temp.className = "wx-mb-t";
+    temp.textContent = `${Math.round(cur.temp)}°`;
+    btn.replaceChildren(WeatherApp.icon(cur.code, cur.is_day, "wx-mb-i"), temp);
+    const label = `${city.name} · ${WeatherApp.desc(cur.code)} ${Math.round(cur.temp)}°(體感 ${Math.round(cur.feels)}°)`;
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    // 圖示自己的 title(天氣描述)會蓋過按鈕的, 拿掉
+    btn.querySelector(".wx-mb-i").removeAttribute("title");
+  }
+  load();
+  // 伺服器預設每 15 分鐘更新一次天氣, 這裡 10 分鐘讀一次就夠
+  setInterval(load, 10 * 60 * 1000);
+})();

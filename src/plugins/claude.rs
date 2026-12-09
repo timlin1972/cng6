@@ -9,8 +9,11 @@
 //! 沒在用 Claude Code 時不會有新資料; 過了 `resets_at` 的視窗當成 0%。
 //!
 //! Cluster: 每台把自己手上最新的用量放在狀態(`cluster::node::Info::claude`)裡送出,
-//! 收到別台比較新的(`updated_at` 較大)就採用(`Shared::adopt`), 所以任何一台有在用
-//! Claude Code, 每台都看得到。
+//! 收到別台的就合併(`Shared::adopt`), 所以任何一台有在用 Claude Code, 每台都看得到。
+//!
+//! 合併不看誰送得晚, 而是看視窗本身(`merge_window`): 用量是整個帳號共用的,
+//! 同一個視窗(`resets_at` 相同)裡只會往上加。開著但沒在用的 Claude Code 也會
+//! 一直重畫狀態列、送出它手上的舊數字, 這種比較小的就忽略。
 
 use std::sync::{Arc, RwLock};
 
@@ -85,6 +88,14 @@ impl Shared {
         self.0.read().unwrap().clone()
     }
 
+    /// 存檔(測試時不寫: FILE 是相對路徑, 會蓋掉專案目錄裡正在用的資料)
+    fn save(&self) {
+        if cfg!(not(test)) {
+            let json = serde_json::to_string(&self.get()).unwrap_or_default();
+            let _ = std::fs::write(FILE, json);
+        }
+    }
+
     /// 收到 statusLine 的 JSON; 回傳是否有用量資料
     pub fn apply_statusline(&self, v: &Value, now: i64) -> bool {
         let Some((five, seven)) = parse_statusline(v) else {
@@ -93,48 +104,69 @@ impl Shared {
         let changed = {
             let mut u = self.0.write().unwrap();
             let before = (u.five_hour, u.seven_day);
-            merge(&mut u, five, seven, now);
+            // 舊數字(沒在用的那台)不算更新
+            if merge(&mut u, five, seven) {
+                u.updated_at = u.updated_at.max(now);
+            }
             before != (u.five_hour, u.seven_day)
         };
         // 數字有變才寫檔(statusLine 很頻繁)
         if changed {
-            let json = serde_json::to_string(&self.get()).unwrap_or_default();
-            let _ = std::fs::write(FILE, json);
+            self.save();
         }
         true
     }
 }
 
 impl Shared {
-    /// 別台(cluster)送來的用量: 比本機的新才採用; 回傳是否採用
+    /// 別台(cluster)送來的用量: 每個視窗各自合併(`merge_window`); 回傳數字是否有變
     pub fn adopt(&self, other: &Usage) -> bool {
         let changed = {
             let mut u = self.0.write().unwrap();
-            if other.updated_at <= u.updated_at {
-                return false;
+            let before = (u.five_hour, u.seven_day);
+            if merge(&mut u, other.five_hour, other.seven_day) {
+                u.updated_at = u.updated_at.max(other.updated_at);
             }
-            let changed = (u.five_hour, u.seven_day) != (other.five_hour, other.seven_day);
-            *u = other.clone();
-            changed
+            before != (u.five_hour, u.seven_day)
         };
-        // 數字有變才寫檔(和 apply_statusline 一樣)
         if changed {
-            let json = serde_json::to_string(&self.get()).unwrap_or_default();
-            let _ = std::fs::write(FILE, json);
+            self.save();
         }
-        true
+        changed
     }
 }
 
-/// 某個視窗沒出現時保留舊的(Claude Code 可能只給其中一個)
-fn merge(u: &mut Usage, five: Option<Window>, seven: Option<Window>, now: i64) {
-    if five.is_some() {
-        u.five_hour = five;
+/// 兩份 `resets_at` 差在這個秒數內當成同一個視窗(各台算出來的可能差一點)
+const SAME_WINDOW_SECS: i64 = 60;
+
+/// 合併一個視窗; 回傳新的這份是不是「目前的」資料(不是舊數字)
+///
+/// - 新的視窗(`resets_at` 比較晚): 用新的
+/// - 同一個視窗: 用量只會往上加, 取比較大的
+/// - 比較早的視窗: 上一輪的舊資料, 不理
+fn merge_window(cur: &mut Option<Window>, new: Option<Window>) -> bool {
+    let Some(n) = new else { return false };
+    match *cur {
+        Some(c) if n.resets_at < c.resets_at - SAME_WINDOW_SECS => false,
+        Some(c) if n.resets_at <= c.resets_at + SAME_WINDOW_SECS => {
+            if n.used > c.used {
+                *cur = Some(n);
+            }
+            n.used >= c.used
+        }
+        _ => {
+            *cur = Some(n);
+            true
+        }
     }
-    if seven.is_some() {
-        u.seven_day = seven;
-    }
-    u.updated_at = now;
+}
+
+/// 兩個視窗各自合併; 某個視窗沒出現時保留舊的(Claude Code 可能只給其中一個)。
+/// 回傳是否有任何一個是目前的資料(用來決定要不要更新 `updated_at`)
+fn merge(u: &mut Usage, five: Option<Window>, seven: Option<Window>) -> bool {
+    let a = merge_window(&mut u.five_hour, five);
+    let b = merge_window(&mut u.seven_day, seven);
+    a || b
 }
 
 /// 剩下的時間, 例如 `45m`、`2h10m`、`3d04h`
@@ -244,12 +276,61 @@ mod tests {
         let mut u = Usage::default();
         let a = Window { used: 10.0, resets_at: 100 };
         let b = Window { used: 20.0, resets_at: 200 };
-        merge(&mut u, Some(a), Some(b), 1);
+        merge(&mut u, Some(a), Some(b));
         let a2 = Window { used: 15.0, resets_at: 100 };
-        merge(&mut u, Some(a2), None, 2);
+        merge(&mut u, Some(a2), None);
         assert_eq!(u.five_hour, Some(a2));
         assert_eq!(u.seven_day, Some(b));
-        assert_eq!(u.updated_at, 2);
+    }
+
+    #[test]
+    fn stale_numbers_ignored() {
+        // 有在用的那台: 48%; 開著沒在用的那台一直送 30%(同一個視窗)
+        let s = Shared(Arc::new(RwLock::new(Usage::default())));
+        let w = |used: f64, resets_at: i64| json!({ "used_percentage": used, "resets_at": resets_at });
+        let line = |five: Value, seven: Value| json!({ "rate_limits": { "five_hour": five, "seven_day": seven } });
+        s.apply_statusline(&line(w(10.0, 5000), w(48.0, 90000)), 100);
+        s.apply_statusline(&line(w(2.0, 5000), w(30.0, 90000)), 200);
+        let u = s.get();
+        assert_eq!(u.seven_day.unwrap().used, 48.0);
+        assert_eq!(u.five_hour.unwrap().used, 10.0);
+        // 只有舊數字: 更新時間不動
+        assert_eq!(u.updated_at, 100);
+        // 差幾秒的 resets_at 也算同一個視窗
+        s.apply_statusline(&line(w(12.0, 5003), w(49.0, 89998)), 300);
+        assert_eq!(s.get().seven_day.unwrap(), Window { used: 49.0, resets_at: 89998 });
+        assert_eq!(s.get().updated_at, 300);
+        // 重置後的新視窗: 數字變小也採用; 上一輪的舊資料不理
+        s.apply_statusline(&line(w(1.0, 23000), w(49.0, 89998)), 400);
+        assert_eq!(s.get().five_hour.unwrap(), Window { used: 1.0, resets_at: 23000 });
+        s.apply_statusline(&line(w(12.0, 5003), w(49.0, 89998)), 500);
+        assert_eq!(s.get().five_hour.unwrap().used, 1.0);
+    }
+
+    #[test]
+    fn adopt_merges_per_window() {
+        let s = Shared(Arc::new(RwLock::new(Usage {
+            five_hour: Some(Window { used: 10.0, resets_at: 5000 }),
+            seven_day: Some(Window { used: 48.0, resets_at: 90000 }),
+            updated_at: 100,
+        })));
+        // 別台比較晚送、但數字是舊的: 不採用
+        let old = Usage {
+            five_hour: Some(Window { used: 3.0, resets_at: 5000 }),
+            seven_day: Some(Window { used: 30.0, resets_at: 90000 }),
+            updated_at: 900,
+        };
+        assert!(!s.adopt(&old));
+        assert_eq!(s.get().updated_at, 100);
+        // 別台比較早送、但數字比較大(那台才是在用的): 採用
+        let newer = Usage {
+            five_hour: Some(Window { used: 20.0, resets_at: 5000 }),
+            seven_day: Some(Window { used: 50.0, resets_at: 90000 }),
+            updated_at: 50,
+        };
+        assert!(s.adopt(&newer));
+        assert_eq!(s.get().seven_day.unwrap().used, 50.0);
+        assert_eq!(s.get().updated_at, 100);
     }
 
     #[test]
