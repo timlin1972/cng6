@@ -18,12 +18,6 @@ const GlobalSearch = (() => {
     mail: { icon: "mail", color: "red", app: "mail" },
   };
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const mobile = () => !!window.MobileNav;
 
   function openApp(name) {
@@ -40,7 +34,14 @@ const GlobalSearch = (() => {
         // 從這首開始播整個「所有歌曲」
         const all = MusicPlayer.lib.tracks.map((t) => t.file);
         if (all.includes(it.key)) MusicPlayer.playList(all, it.key, "所有歌曲");
-        else MusicPlayer.load().then(() => MusicPlayer.playList(MusicPlayer.lib.tracks.map((t) => t.file), it.key, "所有歌曲"));
+        else
+          MusicPlayer.load().then(() =>
+            MusicPlayer.playList(
+              MusicPlayer.lib.tracks.map((t) => t.file),
+              it.key,
+              "所有歌曲",
+            ),
+          );
         return openApp("music");
       }
       case "books":

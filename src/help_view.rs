@@ -20,12 +20,7 @@ pub struct HelpView {
 
 impl HelpView {
     pub fn new(title: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            lines: Vec::new(),
-            scroll: 0,
-            page: 10,
-        }
+        Self { title: title.into(), lines: Vec::new(), scroll: 0, page: 10 }
     }
 
     pub fn text(&mut self, text: impl Into<String>) {
@@ -38,19 +33,13 @@ impl HelpView {
 
     /// 區段標題
     pub fn heading(&mut self, text: impl Into<String>) {
-        self.lines.push(Line::styled(
-            text.into(),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ));
+        self.lines.push(Line::styled(text.into(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
     }
 
     /// 兩欄的表格, 左欄(按鍵/指令)會對齊
     pub fn table(&mut self, rows: &[(String, String)]) {
         if rows.is_empty() {
-            self.lines
-                .push(Line::styled("  (無)", Style::default().fg(Color::DarkGray)));
+            self.lines.push(Line::styled("  (無)", Style::default().fg(Color::DarkGray)));
             return;
         }
         let width = rows.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
@@ -71,7 +60,7 @@ impl HelpView {
     /// 處理按鍵, 回傳 true 表示要關閉說明
     pub fn on_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') => return true,
+            KeyCode::Esc | KeyCode::Char('q' | '?') => return true,
             KeyCode::Up | KeyCode::Char('k') => self.scroll = self.scroll.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll += 1,
             KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(self.page),
@@ -94,19 +83,10 @@ impl HelpView {
         let want_h = self.lines.len() as u16 + 2;
 
         let scrollable = want_h > area.height;
-        let hint = if scrollable {
-            " Esc / q / ? 關閉   ↑↓ PgUp PgDn 捲動 "
-        } else {
-            " Esc / q / ? 關閉 "
-        };
+        let hint = if scrollable { " Esc / q / ? 關閉   ↑↓ PgUp PgDn 捲動 " } else { " Esc / q / ? 關閉 " };
         let w = want_w.max(hint.width() as u16 + 4).min(area.width);
         let h = want_h.min(area.height);
-        let rect = Rect::new(
-            area.x + (area.width - w) / 2,
-            area.y + (area.height - h) / 2,
-            w,
-            h,
-        );
+        let rect = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
 
         let block = Block::default()
             .borders(Borders::ALL)
@@ -120,11 +100,6 @@ impl HelpView {
         self.scroll = self.scroll.min(self.max_scroll());
 
         frame.render_widget(Clear, rect);
-        frame.render_widget(
-            Paragraph::new(self.lines.clone())
-                .block(block)
-                .scroll((self.scroll as u16, 0)),
-            rect,
-        );
+        frame.render_widget(Paragraph::new(self.lines.clone()).block(block).scroll((self.scroll as u16, 0)), rect);
     }
 }

@@ -103,11 +103,7 @@ impl Cli {
         }
         self.history_loaded = true;
         if let Ok(content) = std::fs::read_to_string(HISTORY_FILE) {
-            let mut old: Vec<String> = content
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(String::from)
-                .collect();
+            let mut old: Vec<String> = content.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
             old.append(&mut self.history);
             self.history = old;
             self.trim_history();
@@ -182,10 +178,7 @@ impl Plugin for Cli {
     }
 
     fn help(&self) -> Vec<(&str, &str)> {
-        vec![
-            ("history", "列出指令歷史"),
-            ("history clear", "清除指令歷史"),
-        ]
+        vec![("history", "列出指令歷史"), ("history clear", "清除指令歷史")]
     }
 
     /// CLI 固定在最下方, 不受 `panel` 指令控制
@@ -209,16 +202,8 @@ impl Plugin for Cli {
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
-            (
-                "history_save",
-                "指令歷史存到 cli_history.txt, 重新啟動後仍可用 ↑ 叫出 (true/false)",
-                "true".into(),
-            ),
-            (
-                "history_max",
-                "指令歷史最多保留幾筆, 10~100000",
-                "500".into(),
-            ),
+            ("history_save", "指令歷史存到 cli_history.txt, 重新啟動後仍可用 ↑ 叫出 (true/false)", "true".into()),
+            ("history_max", "指令歷史最多保留幾筆, 10~100000", "500".into()),
         ]
     }
 
@@ -275,9 +260,7 @@ impl Plugin for Cli {
             KeyCode::Char(_) if ctrl => return false,
             // 像 Cisco 一樣, `?` 立即列出可用指令, 不會插入輸入列;
             // 但在引號內(例如 `echo "what?`)就當作一般字元
-            KeyCode::Char('?')
-                if !in_quote(&self.input[..self.cursor].iter().collect::<String>()) =>
-            {
+            KeyCode::Char('?') if !in_quote(&self.input[..self.cursor].iter().collect::<String>()) => {
                 let before: String = self.input[..self.cursor].iter().collect();
                 ctx.push(Action::Describe(before));
             }
@@ -329,11 +312,7 @@ impl Plugin for Cli {
             self.at_top = path.is_empty();
             self.prompt = format!("{}> ", path.join(" "));
         }
-        if let Event::Completed {
-            before,
-            replacement,
-        } = event
-        {
+        if let Event::Completed { before, replacement } = event {
             // 確認輸入在補完期間沒有變動
             let current: String = self.input[..self.cursor].iter().collect();
             if current == *before {
@@ -363,9 +342,7 @@ impl Plugin for Cli {
         }
 
         let prompt_style = if focused {
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD)
+            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(Color::DarkGray)
         };
@@ -373,19 +350,10 @@ impl Plugin for Cli {
         let line = if !focused && self.input.is_empty() {
             Line::from(vec![
                 prompt,
-                Span::styled(
-                    "Esc 回到 CLI, Ctrl-N/Ctrl-P 切換 focus",
-                    Style::default().fg(Color::DarkGray),
-                ),
+                Span::styled("Esc 回到 CLI, Ctrl-N/Ctrl-P 切換 focus", Style::default().fg(Color::DarkGray)),
             ])
         } else if self.input.is_empty() {
-            Line::from(vec![
-                prompt,
-                Span::styled(
-                    "輸入指令, 'help' 查看說明",
-                    Style::default().fg(Color::DarkGray),
-                ),
-            ])
+            Line::from(vec![prompt, Span::styled("輸入指令, 'help' 查看說明", Style::default().fg(Color::DarkGray))])
         } else {
             let visible: String = self.input[self.scroll..].iter().collect();
             Line::from(vec![prompt, Span::raw(visible)])

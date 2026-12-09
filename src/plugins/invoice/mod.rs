@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::plugins::mail;
-use crate::plugins::todo;
 use crate::plugins::mail::imap::{Job, Op, Out};
+use crate::plugins::todo;
 use crate::webui::{Card, Status, WebMeta};
 use lottery::{Period, Winning};
 
@@ -35,7 +35,7 @@ const QUERY: &str = "發票";
 /// 之後定時檢查新信的範圍
 const RECENT_QUERY: &str = "發票 newer_than:3d";
 /// 定時檢查新信的間隔
-const RESCAN: Duration = Duration::from_secs(10 * 60);
+const RESCAN: Duration = Duration::from_mins(10);
 /// 一次讀幾封信
 const BATCH: usize = 10;
 /// 領獎期限剩幾天時提醒
@@ -182,7 +182,11 @@ fn hid(account: &str, msg: &str) -> String {
 }
 
 /// 一張發票的狀態
-fn evaluate(r: &Record, winning: &BTreeMap<String, Winning>, today: NaiveDate) -> (&'static str, Option<(String, u32)>) {
+fn evaluate(
+    r: &Record,
+    winning: &BTreeMap<String, Winning>,
+    today: NaiveDate,
+) -> (&'static str, Option<(String, u32)>) {
     let Some(p) = Period::parse_key(&r.period) else {
         return ("waiting", None);
     };
@@ -195,10 +199,7 @@ fn evaluate(r: &Record, winning: &BTreeMap<String, Winning>, today: NaiveDate) -
     if today < p.draw_date() {
         return ("pending", None);
     }
-    let won = winning
-        .get(&r.period)
-        .and_then(|w| lottery::check(&r.number[2..], w))
-        .map(|(n, a)| (n.to_string(), a));
+    let won = winning.get(&r.period).and_then(|w| lottery::check(&r.number[2..], w)).map(|(n, a)| (n.to_string(), a));
     if today > claim_to {
         return ("expired", won);
     }
@@ -212,10 +213,7 @@ fn evaluate(r: &Record, winning: &BTreeMap<String, Winning>, today: NaiveDate) -
 impl Shared {
     pub fn new(mail: mail::Shared, todo: todo::Shared) -> Self {
         let path = PathBuf::from(FILE);
-        let store = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let store = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let me = Self {
             inner: Arc::new(Inner {
                 path,
@@ -305,12 +303,8 @@ impl Shared {
 
     pub fn unknown(&self) -> Vec<Unknown> {
         let s = self.inner.store.lock().unwrap();
-        let mut v: Vec<Unknown> = s
-            .unknown
-            .iter()
-            .filter(|u| !s.hidden.contains(&hid(&u.account, &u.msg)))
-            .cloned()
-            .collect();
+        let mut v: Vec<Unknown> =
+            s.unknown.iter().filter(|u| !s.hidden.contains(&hid(&u.account, &u.msg))).cloned().collect();
         v.sort_by_key(|u| std::cmp::Reverse(u.received));
         v
     }
@@ -330,8 +324,11 @@ impl Shared {
         account: Option<String>,
         msg: Option<String>,
     ) -> Result<(), String> {
-        let n: String = number.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase();
-        if n.len() != 10 || !n[..2].chars().all(|c| c.is_ascii_uppercase()) || !n[2..].chars().all(|c| c.is_ascii_digit()) {
+        let n: String = number.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase();
+        if n.len() != 10
+            || !n[..2].chars().all(|c| c.is_ascii_uppercase())
+            || !n[2..].chars().all(|c| c.is_ascii_digit())
+        {
             return Err("發票號碼是兩個英文字母加 8 位數字, 例如 AB-12345678".into());
         }
         let d = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").map_err(|_| "請輸入發票日期".to_string())?;
@@ -478,10 +475,15 @@ impl Shared {
             let latest_missing = {
                 let p = Period::of(t.date_naive());
                 // 已經開獎、還沒有號碼的最新一期
-                let prev = Period::new(if p.month == 1 { p.roc - 1 } else { p.roc }, if p.month == 1 { 11 } else { p.month - 2 });
-                prev.is_some_and(|q| t.date_naive() >= q.draw_date() && !self.inner.store.lock().unwrap().winning.contains_key(&q.key()))
+                let prev = Period::new(
+                    if p.month == 1 { p.roc - 1 } else { p.roc },
+                    if p.month == 1 { 11 } else { p.month - 2 },
+                );
+                prev.is_some_and(|q| {
+                    t.date_naive() >= q.draw_date() && !self.inner.store.lock().unwrap().winning.contains_key(&q.key())
+                })
             };
-            let every = if draw_day || latest_missing { Duration::from_secs(15 * 60) } else { Duration::from_secs(6 * 3600) };
+            let every = if draw_day || latest_missing { Duration::from_mins(15) } else { Duration::from_hours(6) };
             if last_rss.is_none_or(|l| l.elapsed() > every) {
                 last_rss = Some(Instant::now());
                 self.fetch_winning().await;
@@ -521,19 +523,8 @@ impl Shared {
 
     async fn fetch_winning(&self) {
         let got = tokio::task::spawn_blocking(|| {
-            let agent = ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(20)))
-                .build()
-                .new_agent();
-            agent
-                .get(lottery::RSS_URL)
-                .call()
-                .ok()?
-                .body_mut()
-                .with_config()
-                .limit(1024 * 1024)
-                .read_to_string()
-                .ok()
+            let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().new_agent();
+            agent.get(lottery::RSS_URL).call().ok()?.body_mut().with_config().limit(1024 * 1024).read_to_string().ok()
         })
         .await
         .ok()
@@ -557,9 +548,8 @@ impl Shared {
 
     async fn scan_account(&self, account: &str, full: bool) -> Result<(), String> {
         let q = if full { QUERY } else { RECENT_QUERY };
-        let ids = match self.mail.request(account, Job::Search { q: q.into() }).await? {
-            Out::Ids(v) => v,
-            _ => return Err("回應錯誤".into()),
+        let Out::Ids(ids) = self.mail.request(account, Job::Search { q: q.into() }).await? else {
+            return Err("回應錯誤".into());
         };
         // 搜尋結果是空的: 可能是 Gmail 暫時出錯, 不要因此清掉整個清單
         if full && !ids.is_empty() {
@@ -569,7 +559,10 @@ impl Shared {
             let s = self.inner.store.lock().unwrap();
             let seen = s.scanned.get(account);
             ids.into_iter()
-                .filter(|id| seen.is_none_or(|x| !x.contains(&id.to_string())) && !s.hidden.contains(&hid(account, &id.to_string())))
+                .filter(|id| {
+                    seen.is_none_or(|x| !x.contains(&id.to_string()))
+                        && !s.hidden.contains(&hid(account, &id.to_string()))
+                })
                 .collect()
         };
         {
@@ -625,7 +618,7 @@ impl Shared {
                         notice_prize: None,
                         notice_amount: None,
                         auto_deposit: false,
-            mail_gone: false,
+                        mail_gone: false,
                     });
                 }
                 // 財政部的中獎通知: 已經有這張就補上中獎資訊, 沒有就新增一筆
@@ -661,7 +654,11 @@ impl Shared {
                         }),
                     }
                 }
-                if sc.invoices.is_empty() && sc.wins.is_empty() && sc.likely && !s.unknown.iter().any(|u| u.account == account && u.msg == msg) {
+                if sc.invoices.is_empty()
+                    && sc.wins.is_empty()
+                    && sc.likely
+                    && !s.unknown.iter().any(|u| u.account == account && u.msg == msg)
+                {
                     s.unknown.push(Unknown {
                         account: account.to_string(),
                         msg,
@@ -714,9 +711,8 @@ impl Shared {
         };
         let mut found = 0;
         for chunk in ids.chunks(BATCH) {
-            let raws = match self.mail.request(account, Job::Peek { ids: chunk.to_vec() }).await? {
-                Out::Raws(v) => v,
-                _ => continue,
+            let Out::Raws(raws) = self.mail.request(account, Job::Peek { ids: chunk.to_vec() }).await? else {
+                continue;
             };
             let parsed = self.parse_all(raws).await;
             let mut s = self.inner.store.lock().unwrap();
@@ -820,7 +816,7 @@ impl Shared {
         let mut notes = Vec::new();
         let mut add_todo = Vec::new();
         let mut changed = false;
-        for r in s.records.iter_mut() {
+        for r in &mut s.records {
             let (status, won) = evaluate(r, &winning, t);
             let Some((prize, amount)) = won else { continue };
             if status != "won" {
@@ -988,7 +984,11 @@ impl Plugin for Invoice {
             ["list"] => {
                 for x in self.shared.views() {
                     let st = match x.status {
-                        "won" => format!("中獎 {} {} 元", x.prize.as_deref().unwrap_or(""), money(x.prize_amount.unwrap_or(0) as u64)),
+                        "won" => format!(
+                            "中獎 {} {} 元",
+                            x.prize.as_deref().unwrap_or(""),
+                            money(x.prize_amount.unwrap_or(0) as u64)
+                        ),
                         "lost" => "沒中獎".into(),
                         "pending" => format!("{} 開獎", x.draw),
                         "waiting" => "等中獎號碼".into(),
@@ -1045,9 +1045,7 @@ impl Plugin for Invoice {
         } else {
             format!("{} 張發票", v.len())
         };
-        let mut card = Card::new()
-            .status(if won.is_empty() { Status::Good } else { Status::Warning })
-            .summary(summary);
+        let mut card = Card::new().status(if won.is_empty() { Status::Good } else { Status::Warning }).summary(summary);
         let pending = v.iter().filter(|x| matches!(x.status, "pending" | "waiting")).count();
         let rows: Vec<(String, String)> = won
             .iter()
@@ -1096,17 +1094,16 @@ mod tests {
         let mut w = BTreeMap::new();
         w.insert(
             "11509".to_string(),
-            Winning {
-                special: "97606522".into(),
-                grand: "76160702".into(),
-                first: vec!["02096005".into()],
-            },
+            Winning { special: "97606522".into(), grand: "76160702".into(), first: vec!["02096005".into()] },
         );
         let d = |y, m, dd| NaiveDate::from_ymd_opt(y, m, dd).unwrap();
         // 開獎前
         assert_eq!(evaluate(&rec("AB11111005", "11509"), &w, d(2026, 11, 20)).0, "pending");
         // 開獎後: 中六獎、沒中
-        assert_eq!(evaluate(&rec("AB11111005", "11509"), &w, d(2026, 11, 26)), ("won", Some(("六獎".to_string(), 200))));
+        assert_eq!(
+            evaluate(&rec("AB11111005", "11509"), &w, d(2026, 11, 26)),
+            ("won", Some(("六獎".to_string(), 200)))
+        );
         assert_eq!(evaluate(&rec("AB12345678", "11509"), &w, d(2026, 11, 26)).0, "lost");
         // 領獎期限過了
         assert_eq!(evaluate(&rec("AB11111005", "11509"), &w, d(2027, 3, 6)).0, "expired");

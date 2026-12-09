@@ -24,226 +24,37 @@
 "use strict";
 
 const NotesBoard = (() => {
-  /** "ink" = 跟著文字顏色(深色模式是白的) */
-  const COLORS = ["ink", "#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa", "#fdd835", "#00897b", "#6d4c41", "#9e9e9e"];
-  const COLOR_NAMES = { ink: "黑(深色模式是白)", "#e53935": "紅", "#1e88e5": "藍", "#43a047": "綠", "#fb8c00": "橘", "#8e24aa": "紫", "#fdd835": "黃", "#00897b": "藍綠", "#6d4c41": "咖啡", "#9e9e9e": "灰" };
-  const WIDTHS = [1, 2, 4, 8, 12];
-  /** 文字的大小(世界座標的 px)跟著粗細 */
-  const textSize = (w) => 12 + w * 3;
-  const FONT = `system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif`;
-  const LINE = 1.3;
-  const ICON = {
-    pen: `<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>`,
-    hl: `<path d="M9 15l-4 4h5l2-2"/><path d="M8 14l7-9 4 4-9 7z"/>`,
-    eraser: `<path d="M8 20h12"/><path d="M5 15l9-9 5 5-8 8H8z"/>`,
-    text: `<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>`,
-    select: `<path d="M9 3H7M13 3h2M19 3h2v2M3 9V7M3 13v2M3 3h1v1M3 19v2h2M9 21h2M21 9v2"/><path d="M13 13l8 3-3.4 1.2L16 21z"/>`,
-    move: `<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`,
-    undo: `<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>`,
-    redo: `<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>`,
-    fit: `<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
-    image: `<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 8"/>`,
-    layers: `<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>`,
-    bg: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>`,
-    export: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>`,
-    eye: `<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`,
-    eyeoff: `<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>`,
-    trash: `<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>`,
-    plus: `<path d="M12 5v14M5 12h14"/>`,
-    up: `<path d="M6 15l6-6 6 6"/>`,
-    down: `<path d="M6 9l6 6 6-6"/>`,
-    line: `<path d="M5 19L19 5"/>`,
-    arrow: `<path d="M5 19L19 5"/><path d="M10 5h9v9"/>`,
-    rect: `<rect x="4" y="6" width="16" height="12" rx="1"/>`,
-    ellipse: `<ellipse cx="12" cy="12" rx="9" ry="7"/>`,
-    copy: `<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>`,
-    dup: `<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11"/><path d="M14 11v6M11 14h6"/>`,
-    paste: `<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 11h6M9 15h4"/>`,
-    tolayer: `<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l4 2.2"/><path d="M15 17h6M18 14l3 3-3 3"/>`,
-    more: `<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>`,
-    left: `<path d="M15 6l-6 6 6 6"/>`,
-    right: `<path d="M9 6l6 6-6 6"/>`,
-  };
-  const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
-
-  const FIRST_LAYER = { id: "L1", name: "圖層 1" };
-  const FIRST_PAGE = "P1";
-  const SHAPES = [
-    ["line", "直線"],
-    ["arrow", "箭頭"],
-    ["rect", "方框"],
-    ["ellipse", "圓"],
-  ];
-  /** 頁面底圖; 沒寫的(舊檔)是點 */
-  const BGS = [
-    ["none", "空白"],
-    ["lines", "橫線"],
-    ["dots", "點"],
-    ["grid", "方格"],
-  ];
-  const DEFAULT_BG = "dots";
-  const okBg = (v) => BGS.some(([k]) => k === v);
-  const isImg = (s) => s.t === "img";
-  const isTxt = (s) => s.t === "txt";
-  const isShape = (s) => s.t === "shape";
-  const isStroke = (s) => (s.t === "pen" || s.t === "hl" || s.t == null) && Array.isArray(s.p);
-  /** 有外框的東西(圖片、文字): 可以點選、縮放 */
-  const isBox = (s) => isImg(s) || isTxt(s);
-  const KNOWN = ["pen", "hl", "img", "txt", "shape"];
-  /** 這版看得懂、可以畫的東西 */
-  const known = (s) =>
-    isImg(s)
-      ? typeof s.src === "string" && s.w > 0 && s.h > 0
-      : isTxt(s)
-        ? typeof s.text === "string" && s.s > 0 && isFinite(s.x) && isFinite(s.y)
-        : isShape(s)
-          ? SHAPES.some(([k]) => k === s.k) && Array.isArray(s.a) && s.a.length === 4 && s.a.every(isFinite) && s.w > 0
-          : isStroke(s);
-  /** 看得懂的要格式正確; 看不懂的(新版的東西)照樣留著 */
-  const okItem = (s) => s && typeof s.id === "string" && (known(s) || (typeof s.t === "string" && !KNOWN.includes(s.t)));
-  /** 形狀的折線 [x, y, ...](圓用 48 個點) */
-  function shapePts(s) {
-    const [x1, y1, x2, y2] = s.a;
-    if (s.k === "rect") return [x1, y1, x2, y1, x2, y2, x1, y2, x1, y1];
-    if (s.k === "ellipse") {
-      const cx = (x1 + x2) / 2;
-      const cy = (y1 + y2) / 2;
-      const rx = Math.abs(x2 - x1) / 2;
-      const ry = Math.abs(y2 - y1) / 2;
-      const out = [];
-      for (let i = 0; i <= 48; i++) out.push(cx + rx * Math.cos((i / 48) * Math.PI * 2), cy + ry * Math.sin((i / 48) * Math.PI * 2));
-      return out;
-    }
-    return [x1, y1, x2, y2];
-  }
-  const ptsCache = new WeakMap();
-  /** 筆畫、形狀的點 [x, y, ...] */
-  function ptsOf(s) {
-    let p = ptsCache.get(s);
-    if (!p) {
-      if (isShape(s)) p = shapePts(s);
-      else {
-        p = [];
-        for (let i = 0; i < s.p.length; i += 3) p.push(s.p[i], s.p[i + 1]);
-      }
-      ptsCache.set(s, p);
-    }
-    return p;
-  }
-  /** 線的半寬(算範圍、碰撞用) */
-  const halfW = (s) => (s.t === "hl" ? s.w * 2 : s.w / 2);
-  /** 點到線段的距離 */
-  function segDist(x, y, ax, ay, bx, by) {
-    const dx = bx - ax;
-    const dy = by - ay;
-    const l = dx * dx + dy * dy;
-    const t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0;
-    return Math.hypot(x - ax - t * dx, y - ay - t * dy);
-  }
-  /** 量文字用的(不畫) */
-  let measurer = null;
-  const boxCache = new WeakMap();
-  /** 圖片、文字的範圍 {x, y, w, h} */
-  function boxOf(s) {
-    if (isImg(s)) return s;
-    let b = boxCache.get(s);
-    if (!b) {
-      measurer = measurer || document.createElement("canvas").getContext("2d");
-      measurer.font = `${s.s}px ${FONT}`;
-      const lines = s.text.split("\n");
-      const w = Math.max(s.s * 0.5, ...lines.map((t) => measurer.measureText(t).width));
-      b = { x: s.x, y: s.y, w, h: lines.length * s.s * LINE };
-      boxCache.set(s, b);
-    }
-    return b;
-  }
-
-  /** → { bg, layers: [下 → 上], pages, items }; 每個東西的 l 一定是存在的圖層, g 一定是存在的頁 */
-  function parse(text) {
-    let layers = [];
-    let pages = [];
-    let items = [];
-    let bg = DEFAULT_BG;
-    try {
-      const d = JSON.parse(text);
-      if (d && okBg(d.bg)) bg = d.bg;
-      if (d && Array.isArray(d.layers)) layers = d.layers.filter((L) => L && typeof L.id === "string").map((L) => ({ id: L.id, name: String(L.name || "圖層"), ...(L.hidden ? { hidden: true } : {}) }));
-      if (d && Array.isArray(d.pages)) pages = d.pages.filter((P) => P && typeof P.id === "string").map((P) => ({ id: P.id }));
-      if (d && Array.isArray(d.strokes)) items = d.strokes.filter(okItem);
-    } catch {}
-    if (!layers.length) layers = [{ ...FIRST_LAYER }];
-    if (!pages.length) pages = [{ id: FIRST_PAGE }];
-    const ids = new Set(layers.map((L) => L.id));
-    const pids = new Set(pages.map((P) => P.id));
-    for (const s of items) {
-      if (!ids.has(s.l)) s.l = layers[0].id;
-      if (typeof s.g !== "string") s.g = pages[0].id;
-      // 舊版存檔時沒有留頁的清單: 補回來, 不要把東西擠到同一頁
-      else if (!pids.has(s.g)) {
-        pids.add(s.g);
-        pages.push({ id: s.g });
-      }
-    }
-    return { bg, layers, pages, items };
-  }
-  function serialize({ bg = DEFAULT_BG, layers, pages = [{ id: FIRST_PAGE }], items }) {
-    const head = `{"v":2,"bg":${JSON.stringify(bg)},"layers":${JSON.stringify(layers)},"pages":${JSON.stringify(pages)},"strokes":[`;
-    if (!items.length) return `${head}]}\n`;
-    return `${head}\n${items.map((s) => JSON.stringify(s)).join(",\n")}\n]}\n`;
-  }
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  /** 以 id 三方合併: 兩邊新加的都留下, 任一邊刪掉的就刪掉, 只有一邊改的用改過的 */
-  function mergeById(B, M, T) {
-    const bm = new Map(B.map((x) => [x.id, x]));
-    const mm = new Map(M.map((x) => [x.id, x]));
-    const tIds = new Set(T.map((x) => x.id));
-    const out = [];
-    for (const t of T) {
-      const b = bm.get(t.id);
-      const m = mm.get(t.id);
-      if (b && !m) continue;
-      out.push(m && b && !same(m, b) && same(t, b) ? m : t);
-    }
-    for (const m of M) if (!tIds.has(m.id) && !bm.has(m.id)) out.push(m);
-    return out;
-  }
-  /** 圖層、頁: 合併之外, 只有我調過順序就照我的順序 */
-  function mergeList(B, M, T) {
-    let out = mergeById(B, M, T);
-    const old = new Set(B.map((L) => L.id));
-    const order = (x) => x.filter((L) => old.has(L.id)).map((L) => L.id).join();
-    if (order(M) !== order(B) && order(T) === order(B)) {
-      const idx = new Map(M.map((L, i) => [L.id, i]));
-      out = out.map((L, i) => [idx.has(L.id) ? idx.get(L.id) : 1e6 + i, L]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
-    }
-    return out;
-  }
-  function merge(base, mine, theirs) {
-    const b = parse(base);
-    const m = parse(mine);
-    const t = parse(theirs);
-    let layers = mergeList(b.layers, m.layers, t.layers);
-    if (!layers.length) layers = [{ ...FIRST_LAYER }];
-    let pages = mergeList(b.pages, m.pages, t.pages);
-    if (!pages.length) pages = [{ id: FIRST_PAGE }];
-    const ids = new Set(layers.map((L) => L.id));
-    const pids = new Set(pages.map((P) => P.id));
-    const items = mergeById(b.items, m.items, t.items).filter((s) => ids.has(s.l) && pids.has(s.g));
-    const bg = m.bg !== b.bg && t.bg === b.bg ? m.bg : t.bg;
-    return serialize({ bg, layers, pages, items });
-  }
-  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const round = (v) => Math.round(v * 10) / 10;
-  const clone = (v) => JSON.parse(JSON.stringify(v));
-  const imgUrl = (src) => `/notes/image?path=${encodeURIComponent(src)}`;
-  const IMG_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
+  const {
+    COLORS,
+    COLOR_NAMES,
+    WIDTHS,
+    textSize,
+    FONT,
+    LINE,
+    svg,
+    FIRST_LAYER,
+    FIRST_PAGE,
+    SHAPES,
+    BGS,
+    DEFAULT_BG,
+    isImg,
+    isTxt,
+    isShape,
+    isBox,
+    known,
+    ptsOf,
+    halfW,
+    segDist,
+    boxOf,
+    parse,
+    serialize,
+    merge,
+    newId,
+    round,
+    clone,
+    imgUrl,
+    IMG_TYPES,
+  } = NotesBoardModel;
 
   /**
    * 在 host 裡建立白板
@@ -305,6 +116,83 @@ const NotesBoard = (() => {
       if (WIDTHS.includes(saved.width)) width = saved.width;
       if (SHAPES.some(([k]) => k === saved.shape)) shape = saved.shape;
     } catch {}
+    /** 拆出去的檔案(notes-board-*.js)讀寫這些狀態用 */
+    function state() {
+      return (state.s ??= {
+        get layers() {
+          return layers;
+        },
+        set layers(v) {
+          layers = v;
+        },
+        get pages() {
+          return pages;
+        },
+        set pages(v) {
+          pages = v;
+        },
+        get items() {
+          return items;
+        },
+        set items(v) {
+          items = v;
+        },
+        get active() {
+          return active;
+        },
+        set active(v) {
+          active = v;
+        },
+        get page() {
+          return page;
+        },
+        set page(v) {
+          page = v;
+        },
+        get sel() {
+          return sel;
+        },
+        set sel(v) {
+          sel = v;
+        },
+        get lasso() {
+          return lasso;
+        },
+        set lasso(v) {
+          lasso = v;
+        },
+        get editing() {
+          return editing;
+        },
+        set editing(v) {
+          editing = v;
+        },
+        get tool() {
+          return tool;
+        },
+        set tool(v) {
+          tool = v;
+        },
+        get live() {
+          return live;
+        },
+        set live(v) {
+          live = v;
+        },
+        get color() {
+          return color;
+        },
+        get width() {
+          return width;
+        },
+        get W() {
+          return W;
+        },
+        get H() {
+          return H;
+        },
+      });
+    }
     /** 用過觸控筆: 手指只用來移動 */
     let penSeen = false;
 
@@ -367,14 +255,18 @@ const NotesBoard = (() => {
     }
     tools.shape.classList.add("bd-hascaret");
     const shapeItems = SHAPES.map(([k, label]) => {
-      const b = mitem(label, () => {
-        shape = k;
-        tool = "shape";
-        sel.clear();
-        remember();
-        togglePanel(null);
-        draw();
-      }, k);
+      const b = mitem(
+        label,
+        () => {
+          shape = k;
+          tool = "shape";
+          sel.clear();
+          remember();
+          togglePanel(null);
+          draw();
+        },
+        k,
+      );
       shapeMenu.append(b);
       return [k, b];
     });
@@ -472,7 +364,15 @@ const NotesBoard = (() => {
     bar.addEventListener("scroll", () => panels.some((x) => !x.hidden && x !== pageMenu) && togglePanel(null), { passive: true });
     const layersBtn = btn("layers", "圖層", () => togglePanel(layerPanel, layersBtn));
     const moreBtn = btn("more", "更多: 匯入圖片、貼上、頁面底圖、匯出", () => togglePanel(moreMenu, moreBtn));
-    bar.append(undoBtn, redoBtn, ...selBtns, h("span", "bd-sep"), layersBtn, btn("fit", "顯示全部", () => fit()), moreBtn);
+    bar.append(
+      undoBtn,
+      redoBtn,
+      ...selBtns,
+      h("span", "bd-sep"),
+      layersBtn,
+      btn("fit", "顯示全部", () => fit()),
+      moreBtn,
+    );
 
     // 「更多」選單
     const closeThen = (fn) => () => {
@@ -480,8 +380,16 @@ const NotesBoard = (() => {
       fn();
     };
     moreMenu.append(
-      mitem("匯入圖片", closeThen(() => fileInput.click()), "image"),
-      mitem("貼上", closeThen(() => pasteFromMenu()), "paste"),
+      mitem(
+        "匯入圖片",
+        closeThen(() => fileInput.click()),
+        "image",
+      ),
+      mitem(
+        "貼上",
+        closeThen(() => pasteFromMenu()),
+        "paste",
+      ),
       h("div", "bd-msep"),
       h("div", "bd-mlabel", "頁面底圖"),
     );
@@ -502,8 +410,16 @@ const NotesBoard = (() => {
     moreMenu.append(
       bgRow,
       h("div", "bd-msep"),
-      mitem("存成 PNG(這一頁)", closeThen(() => exportImage("png")), "export"),
-      mitem("存成 JPG(這一頁)", closeThen(() => exportImage("jpg")), "export"),
+      mitem(
+        "存成 PNG(這一頁)",
+        closeThen(() => exportImage("png")),
+        "export",
+      ),
+      mitem(
+        "存成 JPG(這一頁)",
+        closeThen(() => exportImage("jpg")),
+        "export",
+      ),
     );
 
     // 換頁
@@ -513,7 +429,12 @@ const NotesBoard = (() => {
     pageLabel.type = "button";
     pageLabel.title = "頁: 跳到別頁、刪除這一頁";
     pageLabel.onclick = () => togglePanel(pageMenu);
-    pager.append(prevBtn, pageLabel, nextBtn, btn("plus", "新增一頁(加在這一頁後面)", () => addPage()));
+    pager.append(
+      prevBtn,
+      pageLabel,
+      nextBtn,
+      btn("plus", "新增一頁(加在這一頁後面)", () => addPage()),
+    );
 
     function remember() {
       try {
@@ -563,20 +484,28 @@ const NotesBoard = (() => {
           b.classList.toggle("on", here.size === 1 && here.has(L.id));
           return b;
         }),
-        mitem("新的圖層", () => {
-          togglePanel(null);
-          moveSelTo(null);
-        }, "plus"),
+        mitem(
+          "新的圖層",
+          () => {
+            togglePanel(null);
+            moveSelTo(null);
+          },
+          "plus",
+        ),
       );
     }
     function renderPages() {
       if (pageMenu.hidden) return;
       const count = new Map(pages.map((P) => [P.id, 0]));
       for (const s of items) count.set(s.g, (count.get(s.g) || 0) + 1);
-      const del = mitem("刪除這一頁", () => {
-        togglePanel(null);
-        deletePage();
-      }, "trash");
+      const del = mitem(
+        "刪除這一頁",
+        () => {
+          togglePanel(null);
+          deletePage();
+        },
+        "trash",
+      );
       del.disabled = pages.length < 2;
       pageMenu.replaceChildren(
         ...pages.map((P, i) => {
@@ -592,259 +521,62 @@ const NotesBoard = (() => {
       );
     }
 
-    // ---- 圖層面板 ----
-    function renderLayers() {
-      if (layerPanel.hidden) return;
-      const head = h("div", "bd-phead");
-      head.append(h("span", "", "圖層"), btn("plus", "新增圖層", () => addLayer()));
-      const rows = [...layers].reverse().map((L) => {
-        const i = layers.indexOf(L);
-        const row = h("div", `bd-layer${L.id === active ? " on" : ""}${L.hidden ? " off" : ""}`);
-        const n = items.filter((s) => s.l === L.id).length;
-        const nm = h("span", "bd-lname", L.name);
-        nm.title = L.id === active ? "按一下改名" : "按一下選這個圖層";
-        nm.append(h("small", "", ` · ${n}`));
-        nm.onclick = () => {
-          if (L.id !== active) {
-            active = L.id;
-            paintBar();
-            draw();
-            return;
-          }
-          const v = prompt("圖層名稱", L.name);
-          if (v == null || !v.trim() || v.trim() === L.name) return;
-          layerOp(() => (layerOf(L.id).name = v.trim().slice(0, 40)));
-        };
-        const up = btn("up", "往上", () => moveLayer(L.id, 1));
-        const down = btn("down", "往下", () => moveLayer(L.id, -1));
-        up.disabled = i === layers.length - 1;
-        down.disabled = i === 0;
-        row.append(
-          btn(L.hidden ? "eyeoff" : "eye", L.hidden ? "顯示" : "隱藏", () => layerOp(() => (layerOf(L.id).hidden ? delete layerOf(L.id).hidden : (layerOf(L.id).hidden = true)))),
-          nm,
-          up,
-          down,
-          btn("trash", "刪除圖層", () => deleteLayer(L.id)),
-        );
-        return row;
-      });
-      layerPanel.replaceChildren(head, ...rows);
+    // ---- 圖層面板與頁: 新增、顯示 / 隱藏、上下移、改名、刪除; 換頁、新增頁、刪除頁(notes-board-layers.js) ----
+    function boardLayers() {
+      return (boardLayers.m ??= BoardLayers({ btn, draw, endEdit, fit, fixRefs, layerOf, layerPanel, pageIdx, paintBar, record, view, views }, state()));
     }
-    /** 改圖層(可以復原) */
-    function layerOp(fn, del = []) {
-      const lb = clone(layers);
-      fn();
-      if (!layers.length) layers = [{ id: newId(), name: "圖層 1" }];
-      fixRefs();
-      record({ add: [], del, lb, la: clone(layers) });
-      draw();
+    function addPage(...a) {
+      return boardLayers().addPage(...a);
     }
-    const newLayer = () => ({ id: newId(), name: `圖層 ${Math.max(0, ...layers.map((L) => +(/^圖層 (\d+)$/.exec(L.name) || [])[1] || 0)) + 1}` });
-    function addLayer() {
-      const L = newLayer();
-      layerOp(() => {
-        // 加在目前圖層的上面
-        layers.splice(layers.indexOf(layerOf(active)) + 1, 0, L);
-        active = L.id;
-      });
+    function deletePage(...a) {
+      return boardLayers().deletePage(...a);
     }
-    function moveLayer(id, d) {
-      const i = layers.findIndex((L) => L.id === id);
-      const j = i + d;
-      if (i < 0 || j < 0 || j >= layers.length) return;
-      layerOp(() => ([layers[i], layers[j]] = [layers[j], layers[i]]));
+    function ensureVisible(...a) {
+      return boardLayers().ensureVisible(...a);
     }
-    function deleteLayer(id) {
-      const L = layerOf(id);
-      if (!L) return;
-      const gone = items.filter((s) => s.l === id);
-      if (gone.length && !confirm(`刪除「${L.name}」和上面的 ${gone.length} 個東西?(可以復原)`)) return;
-      layerOp(() => {
-        layers = layers.filter((x) => x.id !== id);
-        items = items.filter((s) => s.l !== id);
-      }, gone);
+    function gotoPage(...a) {
+      return boardLayers().gotoPage(...a);
     }
-    /** 在隱藏的圖層上畫: 先讓它顯示 */
-    function ensureVisible() {
-      if (layerOf(active)?.hidden) layerOp(() => delete layerOf(active).hidden);
+    function newLayer(...a) {
+      return boardLayers().newLayer(...a);
     }
-
-    // ---- 頁 ----
-    const saveView = () => views.set(page, { ...view });
-    /** 換到那一頁的位置(沒看過的頁: 顯示全部) */
-    function showPage() {
-      const v = views.get(page);
-      if (v) {
-        Object.assign(view, v);
-        draw();
-      } else fit();
+    function renderLayers(...a) {
+      return boardLayers().renderLayers(...a);
     }
-    function gotoPage(i) {
-      if (i < 0 || i >= pages.length || pages[i].id === page) return;
-      endEdit();
-      saveView();
-      sel.clear();
-      lasso = null;
-      page = pages[i].id;
-      showPage();
-      paintBar();
+    function showPage(...a) {
+      return boardLayers().showPage(...a);
     }
-    /** 改頁的清單(可以復原) */
-    function pageOp(fn, del = []) {
-      const pb = clone(pages);
-      fn();
-      if (!pages.length) pages = [{ id: newId() }];
-      fixRefs();
-      record({ add: [], del, pb, pa: clone(pages) });
+    // ---- 選取的東西: 改樣式、換圖層、複製、剪下、貼上、複製一份(notes-board-clip.js) ----
+    function boardClip() {
+      return (boardClip.m ??= BoardClip(
+        { bounds, deleteSel, draw, endEdit, ensureVisible, layerOf, newLayer, notify, record, replaceItem, selected, shifted, view },
+        state(),
+      ));
     }
-    function addPage() {
-      endEdit();
-      saveView();
-      const P = { id: newId() };
-      views.set(P.id, { x: 0, y: 0, s: view.s });
-      pageOp(() => {
-        pages.splice(pageIdx() + 1, 0, P);
-        page = P.id;
-        sel.clear();
-      });
-      showPage();
+    function clipGet(...a) {
+      return boardClip().clipGet(...a);
     }
-    function deletePage() {
-      if (pages.length < 2) return;
-      const gone = items.filter((s) => s.g === page);
-      if (gone.length && !confirm(`刪除第 ${pageIdx() + 1} 頁和上面的 ${gone.length} 個東西?(可以復原)`)) return;
-      endEdit();
-      const i = pageIdx();
-      const id = page;
-      pageOp(() => {
-        pages = pages.filter((P) => P.id !== id);
-        items = items.filter((s) => s.g !== id);
-        page = pages[Math.max(0, i - 1)].id;
-      }, gone);
-      views.delete(id);
-      showPage();
+    function copySel(...a) {
+      return boardClip().copySel(...a);
     }
-
-    // ---- 選取的東西: 改樣式、換圖層、複製、貼上 ----
-    /** 選取的筆畫、形狀、文字改成目前的顏色(size: 粗細 / 字的大小) */
-    function restyleSel(size = false) {
-      const was = [];
-      const now = [];
-      for (const o of selected()) {
-        if (isImg(o) || !known(o)) continue;
-        const n = size ? (isTxt(o) ? { ...o, s: textSize(width) } : { ...o, w: width }) : { ...o, c: color };
-        if (same(n, o)) continue;
-        was.push(o);
-        now.push(n);
-      }
-      if (!now.length) return;
-      now.forEach(replaceItem);
-      record({ add: now, del: was });
+    function duplicateSel(...a) {
+      return boardClip().duplicateSel(...a);
     }
-    /** 選取的東西移到圖層 id(null: 新的圖層) */
-    function moveSelTo(id) {
-      const olds = selected();
-      if (!olds.length) return;
-      const lb = clone(layers);
-      if (!id) {
-        const L = newLayer();
-        layers.push(L);
-        id = L.id;
-      } else if (olds.every((s) => s.l === id)) return;
-      delete layerOf(id).hidden;
-      const now = olds.map((o) => ({ ...o, l: id }));
-      now.forEach(replaceItem);
-      active = id;
-      record({ add: now, del: olds, ...(same(lb, layers) ? {} : { lb, la: clone(layers) }) });
-      draw();
-      notify(`移到「${layerOf(id).name}」`);
+    function moveSelTo(...a) {
+      return boardClip().moveSelTo(...a);
     }
-    function clipGet() {
-      try {
-        const d = JSON.parse(localStorage.getItem(CLIP_KEY) || "null");
-        if (d && Array.isArray(d.items)) return d;
-      } catch {}
-      return clipMem;
+    function pasteClip(...a) {
+      return boardClip().pasteClip(...a);
     }
-    function clipSet(d) {
-      clipMem = d;
-      try {
-        localStorage.setItem(CLIP_KEY, JSON.stringify(d));
-      } catch {}
+    function pasteFromMenu(...a) {
+      return boardClip().pasteFromMenu(...a);
     }
-    /** 複製(cut: 剪下); 系統剪貼簿放文字的內容, 貼上時用來分辨是不是我們複製的 */
-    function copySel(cut = false) {
-      const list = selected().filter(known);
-      if (!list.length) return;
-      const sig = list.filter(isTxt).map((s) => s.text).join("\n") || "(白板上的東西)";
-      const d = { items: clone(list), sig };
-      clipSet(d);
-      const w = navigator.clipboard?.writeText?.(sig);
-      if (w) w.catch(() => clipSet({ ...clipGet(), noSys: true }));
-      else clipSet({ ...d, noSys: true });
-      if (cut) deleteSel();
-      notify(cut ? `剪下了 ${list.length} 個東西` : `複製了 ${list.length} 個東西`);
+    function pasteText(...a) {
+      return boardClip().pasteText(...a);
     }
-    /**
-     * 貼上一批東西(新的 id, 放在目前的頁); 原本的位置在畫面裡就往右下偏一點, 不然放在畫面中間
-     * → 貼上的東西
-     */
-    function pasteItems(list, alwaysOffset = false) {
-      list = list.filter(known);
-      const b = bounds(list);
-      if (!b) return [];
-      endEdit();
-      const k = 1 / view.s;
-      const cx = (b.x0 + b.x1) / 2;
-      const cy = (b.y0 + b.y1) / 2;
-      const inView = cx > -view.x * k && cx < (W - view.x) * k && cy > -view.y * k && cy < (H - view.y) * k;
-      const [dx, dy] = alwaysOffset || inView ? [24 * k, 24 * k] : [(W / 2 - view.x) * k - cx, (H / 2 - view.y) * k - cy];
-      if (list.some((o) => !layerOf(o.l) || layerOf(o.l).hidden)) ensureVisible();
-      const added = list.map((o) => ({ ...shifted(o, dx, dy), id: newId(), l: layerOf(o.l) && !layerOf(o.l).hidden ? o.l : active, g: page }));
-      items.push(...added);
-      sel = new Set(added.map((s) => s.id));
-      tool = "select";
-      record({ add: added, del: [] });
-      draw();
-      return added;
+    function restyleSel(...a) {
+      return boardClip().restyleSel(...a);
     }
-    function duplicateSel() {
-      pasteItems(selected(), true);
-    }
-    function pasteClip() {
-      const c = clipGet();
-      if (!c || !c.items.length) return notify("沒有複製的東西", false);
-      const added = pasteItems(c.items);
-      // 下一次貼上: 再往右下偏
-      if (added.length) clipSet({ ...c, items: clone(added) });
-    }
-    /** 貼上一般的文字: 變成文字, 放在畫面中間 */
-    function pasteText(t) {
-      t = t.replace(/\r\n?/g, "\n").replace(/\s+$/, "").slice(0, 5000);
-      if (!t.trim()) return;
-      endEdit();
-      ensureVisible();
-      const it = { id: newId(), t: "txt", l: active, g: page, x: 0, y: 0, s: textSize(width), c: color, text: t };
-      const b = boxOf(it);
-      const n = { ...it, x: round((W / 2 - view.x) / view.s - b.w / 2), y: round((H / 2 - view.y) / view.s - b.h / 2) };
-      items.push(n);
-      sel = new Set([n.id]);
-      tool = "select";
-      record({ add: [n], del: [] });
-      draw();
-    }
-    /** 「更多」選單的貼上(手機沒有 Ctrl+V): 系統剪貼簿是別的文字就貼文字, 不然貼複製的東西 */
-    async function pasteFromMenu() {
-      const c = clipGet();
-      let t = null;
-      try {
-        t = await navigator.clipboard.readText();
-      } catch {}
-      if (t && t.trim() && (!c || (t !== c.sig && !c.noSys))) pasteText(t);
-      else if (c) pasteClip();
-      else notify("沒有可以貼上的東西", false);
-    }
-
     // ---- 圖片快取 ----
     const imgs = new Map(); // src → { img, ok, fail }
     function imgOf(src) {
@@ -1045,7 +777,17 @@ const NotesBoard = (() => {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       // 底圖(跟著移動、縮放)
-      paintBg(ctx, view.s * dpr, view.x * dpr, view.y * dpr, canvas.width, canvas.height, dpr, cssVar("--bd-dot", "rgba(0,0,0,.13)"), cssVar("--bd-rule", "rgba(0,0,0,.09)"));
+      paintBg(
+        ctx,
+        view.s * dpr,
+        view.x * dpr,
+        view.y * dpr,
+        canvas.width,
+        canvas.height,
+        dpr,
+        cssVar("--bd-dot", "rgba(0,0,0,.13)"),
+        cssVar("--bd-rule", "rgba(0,0,0,.09)"),
+      );
       ctx.setTransform(view.s * dpr, 0, 0, view.s * dpr, view.x * dpr, view.y * dpr);
       paintAll(ctx, ink(), true);
       const k = 1 / view.s;
@@ -1224,74 +966,24 @@ const NotesBoard = (() => {
       draw();
     }
 
-    // ---- 文字 ----
-    /** 開始打字: item 是新的(isNew)或既有的文字 */
-    function startEdit(item, isNew = false) {
-      endEdit();
-      editing = { item: { ...item }, isNew };
-      active = item.l;
-      sel.clear();
-      editor.value = item.text;
-      editor.hidden = false;
-      paintBar();
-      draw();
-      editor.focus({ preventScroll: true });
-      if (!isNew) editor.select();
+    // ---- 文字: 開始打字、編輯框的位置、結束時存成文字(notes-board-text.js) ----
+    function boardText() {
+      return (boardText.m ??= BoardText({ draw, editor, ensureVisible, hitBox, host, ink, paintBar, record, replaceItem, view }, state()));
     }
-    /** 正在打的字換成目前的顏色、大小 */
-    function paintEditor() {
-      if (!editing) return;
-      editing.item.c = color;
-      editing.item.s = textSize(width);
-      placeEditor();
+    function endEdit(...a) {
+      return boardText().endEdit(...a);
     }
-    /** 輸入框對齊文字的位置(跟著移動、縮放) */
-    function placeEditor() {
-      if (!editing) return;
-      const it = editing.item;
-      const b = boxOf({ ...it, text: editor.value || " " });
-      const st = editor.style;
-      st.left = `${view.x + it.x * view.s}px`;
-      st.top = `${view.y + it.y * view.s}px`;
-      st.font = `${it.s * view.s}px/${LINE} ${FONT}`;
-      st.width = `${(b.w + it.s) * view.s}px`;
-      st.height = `${b.h * view.s}px`;
-      st.color = it.c === "ink" ? ink() : it.c;
+    function openText(...a) {
+      return boardText().openText(...a);
     }
-    /** 打完字: 存起來(空的就不加 / 刪掉) */
-    function endEdit() {
-      if (!editing) return;
-      const { item, isNew } = editing;
-      editing = null;
-      editor.hidden = true;
-      if (document.activeElement === editor) host.focus({ preventScroll: true });
-      const text = editor.value.replace(/\s+$/, "");
-      const cur = items.find((s) => s.id === item.id);
-      if (!text) {
-        if (cur && !isNew) {
-          items = items.filter((s) => s !== cur);
-          record({ add: [], del: [cur] });
-        }
-      } else {
-        const n = { ...item, text };
-        if (!cur) {
-          items.push(n);
-          record({ add: [n], del: [] });
-        } else if (!same(n, cur)) {
-          replaceItem(n);
-          record({ add: [n], del: [cur] });
-        }
-      }
-      paintBar();
-      draw();
+    function paintEditor(...a) {
+      return boardText().paintEditor(...a);
     }
-    /** 文字工具點一下: 點到文字就改, 不然在這裡開始打 */
-    function openText(x, y) {
-      const hit = hitBox(x, y, isTxt);
-      if (hit) return startEdit(hit);
-      ensureVisible();
-      const sz = textSize(width);
-      startEdit({ id: newId(), t: "txt", l: active, g: page, x: round(x), y: round(y - (sz * LINE) / 2), s: sz, c: color, text: "" }, true);
+    function placeEditor(...a) {
+      return boardText().placeEditor(...a);
+    }
+    function startEdit(...a) {
+      return boardText().startEdit(...a);
     }
     editor.addEventListener("input", () => placeEditor());
     editor.addEventListener("blur", () => endEdit());
@@ -1303,53 +995,12 @@ const NotesBoard = (() => {
       }
     });
 
-    // ---- 匯入圖片 ----
-    function naturalSize(file) {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => resolve({ img, w: img.naturalWidth, h: img.naturalHeight });
-        img.onerror = () => resolve(null);
-        img.src = URL.createObjectURL(file);
-      });
+    // ---- 匯入圖片(按鈕、貼上、拖進來), 存到附件資料夾(notes-board-images.js) ----
+    function boardImages() {
+      return (boardImages.m ??= BoardImages({ draw, ensureVisible, imgs, notify, record, upload, view }, state()));
     }
-    async function importFiles(files) {
-      files = [...files].filter((f) => IMG_TYPES.includes(f.type));
-      if (!files.length) return;
-      if (!upload) return notify("這裡不能匯入圖片", false);
-      ensureVisible();
-      const added = [];
-      notify(files.length > 1 ? `上傳 ${files.length} 張圖片…` : "上傳圖片…");
-      for (const f of files) {
-        const nat = await naturalSize(f);
-        if (!nat || !nat.w || !nat.h) {
-          notify(`看不懂這張圖片: ${f.name}`, false);
-          continue;
-        }
-        let src;
-        try {
-          src = await upload(f);
-        } catch (e) {
-          notify(`圖片沒有存: ${e.message}`, false);
-          continue;
-        }
-        // 先用剛讀好的圖, 不用再下載一次
-        if (!imgs.has(src)) imgs.set(src, { img: nat.img, ok: true, fail: false });
-        // 放在畫面中間, 最大佔畫面的六成
-        const k = Math.min(1, (W * 0.6) / view.s / nat.w, (H * 0.6) / view.s / nat.h);
-        const w = round(nat.w * k);
-        const hh = round(nat.h * k);
-        const off = added.length * 24;
-        const cx = (W / 2 - view.x) / view.s + off;
-        const cy = (H / 2 - view.y) / view.s + off;
-        added.push({ id: newId(), t: "img", l: active, g: page, src, x: round(cx - w / 2), y: round(cy - hh / 2), w, h: hh });
-      }
-      if (!added.length) return;
-      items.push(...added);
-      sel = new Set(added.map((s) => s.id));
-      tool = "select";
-      record({ add: added, del: [] });
-      draw();
-      notify(added.length > 1 ? `匯入了 ${added.length} 張圖片` : "匯入了圖片");
+    function importFiles(...a) {
+      return boardImages().importFiles(...a);
     }
     fileInput.onchange = () => {
       importFiles(fileInput.files);
@@ -1520,7 +1171,8 @@ const NotesBoard = (() => {
       if (live && !cancel) {
         if (isShape(live)) {
           const [x1, y1, x2, y2] = live.a;
-          if (Math.hypot(x2 - x1, y2 - y1) * view.s < 4) cancel = true; // 只點一下
+          if (Math.hypot(x2 - x1, y2 - y1) * view.s < 4)
+            cancel = true; // 只點一下
           else live.a = live.a.map(round);
         } else if (!live.p.length) cancel = true;
         else live.p = live.p.map(round);
@@ -1548,77 +1200,15 @@ const NotesBoard = (() => {
       return [x1 + Math.sign(dx || 1) * m, y1 + Math.sign(dy || 1) * m];
     }
 
-    // ---- 畫完停住: 拉直 / 變成形狀 ----
-    let snapT = 0;
-    let snapAt = null; // 最後一次有動的位置(螢幕)
-    function armSnap(e) {
-      const [sx, sy] = local(e);
-      if (snapAt && Math.hypot(sx - snapAt[0], sy - snapAt[1]) < 5) return;
-      snapAt = [sx, sy];
-      clearTimeout(snapT);
-      snapT = setTimeout(trySnap, 550);
+    // ---- 畫完停住: 拉直成直線, 畫一圈停住變成方框或圓(notes-board-snap.js) ----
+    function boardSnap() {
+      return (boardSnap.m ??= BoardSnap({ local, redraw, view }, state()));
     }
-    function stopSnap() {
-      clearTimeout(snapT);
-      snapAt = null;
+    function armSnap(...a) {
+      return boardSnap().armSnap(...a);
     }
-    function trySnap() {
-      if (!live || live.snap || isShape(live)) return;
-      const q = live.p;
-      const n = q.length / 3;
-      if (n < 4) return;
-      const sx = q[0];
-      const sy = q[1];
-      const ex = q[(n - 1) * 3];
-      const ey = q[(n - 1) * 3 + 1];
-      let len = 0;
-      let dev = 0;
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
-      for (let i = 0; i < n; i++) {
-        const x = q[i * 3];
-        const y = q[i * 3 + 1];
-        if (i) len += Math.hypot(x - q[i * 3 - 3], y - q[i * 3 - 2]);
-        dev = Math.max(dev, segDist(x, y, sx, sy, ex, ey));
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-      if (len * view.s < 30) return;
-      const d = Math.hypot(ex - sx, ey - sy);
-      if (dev <= Math.max(8 / view.s, d * 0.08)) {
-        // 直線: 只留頭尾兩點(舊版也看得懂)
-        let pr = 0;
-        for (let i = 0; i < n; i++) pr += q[i * 3 + 2];
-        pr = Math.round(pr / n);
-        live.p = [sx, sy, pr, ex, ey, pr];
-        live.snap = "line";
-      } else if (live.t === "pen" && d < len * 0.25) {
-        // 一圈: 方框或圓, 看哪個比較像
-        const w = x1 - x0;
-        const hh = y1 - y0;
-        const m = Math.min(w, hh);
-        if (m * view.s < 16) return;
-        const cx = (x0 + x1) / 2;
-        const cy = (y0 + y1) / 2;
-        let ell = 0;
-        let box = 0;
-        for (let i = 0; i < n; i++) {
-          const x = q[i * 3];
-          const y = q[i * 3 + 1];
-          ell += Math.abs(Math.hypot((x - cx) / (w / 2), (y - cy) / (hh / 2)) - 1) * ((w + hh) / 4);
-          box += Math.min(Math.abs(x - x0), Math.abs(x - x1), Math.abs(y - y0), Math.abs(y - y1));
-        }
-        ell /= n;
-        box /= n;
-        if (Math.min(ell, box) > m * 0.12) return;
-        live = { id: live.id, t: "shape", k: ell < box ? "ellipse" : "rect", l: live.l, g: live.g, c: live.c, w: live.w, a: [x0, y0, x1, y1], snap: "closed" };
-      } else return;
-      navigator.vibrate?.(8);
-      redraw();
+    function stopSnap(...a) {
+      return boardSnap().stopSnap(...a);
     }
     function startPinch() {
       const [a, b] = [...pts.values()];
@@ -1726,7 +1316,15 @@ const NotesBoard = (() => {
       liveId = e.pointerId;
       if (tool === "shape") live = { id: newId(), t: "shape", k: shape, l: active, g: page, c: color, w: width, a: [x, y, x, y] };
       else {
-        live = { id: newId(), t: tool === "hl" ? "hl" : "pen", l: active, g: page, c: color, w: width, p: [x, y, Math.round((e.pointerType === "pen" ? e.pressure || 0.5 : 0.5) * 100)] };
+        live = {
+          id: newId(),
+          t: tool === "hl" ? "hl" : "pen",
+          l: active,
+          g: page,
+          c: color,
+          w: width,
+          p: [x, y, Math.round((e.pointerType === "pen" ? e.pressure || 0.5 : 0.5) * 100)],
+        };
         armSnap(e);
       }
       redraw();
@@ -1919,41 +1517,12 @@ const NotesBoard = (() => {
       }
     });
 
-    // ---- 匯出 PNG / JPG(白底, 只有顯示中的圖層) ----
-    async function exportImage(type) {
-      endEdit();
-      const list = visible();
-      const b = bounds(list);
-      if (!b) return notify("這一頁是空的(或圖層都隱藏了)", false);
-      await waitImages(list);
-      const m = 24;
-      const w = b.x1 - b.x0 + m * 2;
-      const hh = b.y1 - b.y0 + m * 2;
-      // 最多 2 倍, 也不超過約 1600 萬像素(瀏覽器的上限)
-      const scale = Math.min(2, Math.sqrt(16e6 / (w * hh)));
-      const c = document.createElement("canvas");
-      c.width = Math.max(1, Math.ceil(w * scale));
-      c.height = Math.max(1, Math.ceil(hh * scale));
-      const g = c.getContext("2d");
-      g.fillStyle = "#ffffff";
-      g.fillRect(0, 0, c.width, c.height);
-      paintBg(g, scale, (m - b.x0) * scale, (m - b.y0) * scale, c.width, c.height, scale, "rgba(0,0,0,.18)", "rgba(0,0,0,.12)");
-      g.setTransform(scale, 0, 0, scale, (m - b.x0) * scale, (m - b.y0) * scale);
-      // 白底: 「黑」一定畫成黑色
-      paintAll(g, "#1d1d1f", false);
-      const mime = type === "jpg" ? "image/jpeg" : "image/png";
-      c.toBlob(
-        (blob) => {
-          if (!blob) return notify("匯出失敗", false);
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = `${name()}${pages.length > 1 ? ` 第${pageIdx() + 1}頁` : ""}.${type}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        },
-        mime,
-        0.92,
-      );
+    // ---- 匯出 PNG / JPG(白底, 目前這一頁, 只有顯示中的圖層)(notes-board-export.js) ----
+    function boardExport() {
+      return (boardExport.m ??= BoardExport({ bounds, endEdit, name, notify, pageIdx, paintAll, paintBg, visible, waitImages }, state()));
+    }
+    function exportImage(...a) {
+      return boardExport().exportImage(...a);
     }
 
     const ro = new ResizeObserver(() => resize());
@@ -2003,8 +1572,5 @@ const NotesBoard = (() => {
   }
 
   const EMPTY = serialize({ layers: [{ ...FIRST_LAYER }], pages: [{ id: FIRST_PAGE }], items: [] });
-  /** 複製的東西(同一個網頁裡的白板之間共用; 也存在 localStorage, 別的分頁也能貼) */
-  const CLIP_KEY = "cng6.board.clip";
-  let clipMem = null;
   return { create, merge, parse, serialize, EMPTY };
 })();

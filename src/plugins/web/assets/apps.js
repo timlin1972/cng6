@@ -114,13 +114,6 @@ const Apps = (() => {
   const STATUS_TEXT = { good: "正常", warning: "注意", critical: "警告", off: "停止" };
   const STATUS_ICON = { warning: "▲", critical: "●", off: "○" };
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   /**
    * 把卡片的元件畫進 container。
    * onAction(promise): 按鈕或開關送出指令後呼叫, 用來顯示結果與重新整理
@@ -289,7 +282,24 @@ const Apps = (() => {
     };
   }
 
-  return { api, ICONS, COLORS, iconSvg, icon, load, find, get list() { return list; }, exec, views, registerView, renderWidgets, mountCard, STATUS_TEXT };
+  return {
+    api,
+    ICONS,
+    COLORS,
+    iconSvg,
+    icon,
+    load,
+    find,
+    get list() {
+      return list;
+    },
+    exec,
+    views,
+    registerView,
+    renderWidgets,
+    mountCard,
+    STATUS_TEXT,
+  };
 })();
 
 // ---- 自動更新: 倒數重新啟動的橫幅, 重新啟動後前端程式有變就重新載入 ----
@@ -433,8 +443,19 @@ window.CNG6Push = (() => {
   }
   function label() {
     const ua = navigator.userAgent;
-    const os = ios ? (/iPad/.test(ua) || navigator.maxTouchPoints > 1 && /Mac/.test(ua) ? "iPad" : "iPhone")
-      : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "裝置";
+    const os = ios
+      ? /iPad/.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(ua))
+        ? "iPad"
+        : "iPhone"
+      : /Android/.test(ua)
+        ? "Android"
+        : /Windows/.test(ua)
+          ? "Windows"
+          : /Mac/.test(ua)
+            ? "Mac"
+            : /Linux/.test(ua)
+              ? "Linux"
+              : "裝置";
     const br = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
     return standalone ? `${os} App` : `${os} ${br}`.trim();
   }

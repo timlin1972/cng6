@@ -35,7 +35,7 @@ const RECENT: u32 = 5;
 /// 一次通知最多列出幾封
 const NOTIFY_MAX: usize = 5;
 /// Gmail 會在 30 分鐘沒動靜時斷線, IDLE 要在這之前重新開始
-const IDLE_RENEW: Duration = Duration::from_secs(25 * 60);
+const IDLE_RENEW: Duration = Duration::from_mins(25);
 /// 一個要求最多等多久
 const JOB_TIMEOUT: Duration = Duration::from_secs(90);
 /// 記住最近讀過的幾封信(網頁讀信時會連續要內文、圖片、附件)
@@ -90,12 +90,21 @@ pub enum Job {
         offset: usize,
     },
     /// 整封信的原始內容(讀信會標成已讀)
-    Raw { id: u64 },
-    Op { ids: Vec<u64>, op: Op },
+    Raw {
+        id: u64,
+    },
+    Op {
+        ids: Vec<u64>,
+        op: Op,
+    },
     /// 在「所有郵件」裡搜尋(Gmail 語法), 回傳信件 id(新到舊)
-    Search { q: String },
+    Search {
+        q: String,
+    },
     /// 讀整封信但不標成已讀(例如掃描發票): (id, 收到的時間, 內容)
-    Peek { ids: Vec<u64> },
+    Peek {
+        ids: Vec<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,9 +241,7 @@ fn start_all(shared: &Shared, running: &mut HashMap<String, Worker>) {
 
 fn tls() -> TlsConnector {
     use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring};
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
+    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let cfg = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
         .with_safe_default_protocol_versions()
         .expect("TLS 版本")
@@ -245,31 +252,17 @@ fn tls() -> TlsConnector {
 
 async fn connect(email: &str, password: &str) -> Result<Sess, String> {
     let fut = async {
-        let tcp = TcpStream::connect((HOST, PORT))
-            .await
-            .map_err(|e| format!("無法連線 {HOST}: {e}"))?;
+        let tcp = TcpStream::connect((HOST, PORT)).await.map_err(|e| format!("無法連線 {HOST}: {e}"))?;
         let name = ServerName::try_from(HOST).map_err(|e| e.to_string())?;
-        let stream = tls()
-            .connect(name, tcp)
-            .await
-            .map_err(|e| format!("TLS 失敗: {e}"))?;
+        let stream = tls().connect(name, tcp).await.map_err(|e| format!("TLS 失敗: {e}"))?;
         let mut client = async_imap::Client::new(stream);
         // 伺服器的歡迎訊息
-        client
-            .read_response()
-            .await
-            .map_err(|e| format!("連線中斷: {e}"))?
-            .ok_or("連線中斷")?;
+        client.read_response().await.map_err(|e| format!("連線中斷: {e}"))?.ok_or("連線中斷")?;
         // 應用程式密碼顯示時有空白, 貼上時可能帶著
         let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
-        client
-            .login(email, &password)
-            .await
-            .map_err(|(e, _)| login_error(&e.to_string()))
+        client.login(email, &password).await.map_err(|(e, _)| login_error(&e.to_string()))
     };
-    timeout(Duration::from_secs(30), fut)
-        .await
-        .map_err(|_| "連線逾時".to_string())?
+    timeout(Duration::from_secs(30), fut).await.map_err(|_| "連線逾時".to_string())?
 }
 
 fn login_error(e: &str) -> String {
@@ -306,10 +299,7 @@ async fn gm_search(s: &mut Sess, before: &str, q: &str) -> Result<Vec<u32>, Stri
         drain(s);
         return Ok(r.into_iter().collect());
     }
-    let tag = s
-        .run_command(format!("UID SEARCH CHARSET UTF-8 {before}X-GM-RAW {{{}}}", q.len()))
-        .await
-        .map_err(e2s)?;
+    let tag = s.run_command(format!("UID SEARCH CHARSET UTF-8 {before}X-GM-RAW {{{}}}", q.len())).await.map_err(e2s)?;
     loop {
         let r = s.read_response().await.map_err(|e| e.to_string())?.ok_or("連線中斷")?;
         match r.parsed() {
@@ -402,27 +392,21 @@ fn summary(f: &Fetch) -> Option<Summary> {
     let msg = mail_parser::MessageParser::new().parse(header);
     let (from, from_addr) = msg
         .as_ref()
-        .and_then(|m| m.from())
+        .and_then(mail_parser::Message::from)
         .and_then(|l| l.first())
         .map(|a| {
             let addr = a.address().unwrap_or_default().to_string();
             (a.name().map(str::to_string).unwrap_or_else(|| addr.clone()), addr)
         })
         .unwrap_or_default();
-    let subject = msg
-        .as_ref()
-        .and_then(|m| m.subject())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let attach = msg
-        .as_ref()
-        .and_then(|m| m.content_type())
-        .is_some_and(|c| c.ctype().eq_ignore_ascii_case("multipart") && c.subtype().is_some_and(|s| s.eq_ignore_ascii_case("mixed")));
+    let subject = msg.as_ref().and_then(|m| m.subject()).unwrap_or("").trim().to_string();
+    let attach = msg.as_ref().and_then(mail_parser::Message::content_type).is_some_and(|c| {
+        c.ctype().eq_ignore_ascii_case("multipart") && c.subtype().is_some_and(|s| s.eq_ignore_ascii_case("mixed"))
+    });
     let ts = f
         .internal_date()
         .map(|d| d.timestamp())
-        .or_else(|| msg.as_ref().and_then(|m| m.date()).map(|d| d.to_timestamp()))
+        .or_else(|| msg.as_ref().and_then(mail_parser::Message::date).map(|d| d.to_timestamp()))
         .unwrap_or(0);
     let mut unread = true;
     let mut starred = false;
@@ -633,13 +617,7 @@ impl Command {
 
     async fn open(&mut self) -> Result<(), String> {
         let mut s = connect(&self.acct.email, &self.acct.password).await?;
-        let names: Vec<_> = s
-            .list(Some(""), Some("*"))
-            .await
-            .map_err(e2s)?
-            .try_collect()
-            .await
-            .map_err(e2s)?;
+        let names: Vec<_> = s.list(Some(""), Some("*")).await.map_err(e2s)?.try_collect().await.map_err(e2s)?;
         drain(&s);
         let mut n = Names::default();
         for name in &names {
@@ -663,11 +641,7 @@ impl Command {
                 Some("junk") => n.junk = name.name().to_string(),
                 _ => {}
             }
-            n.labels.push(Label {
-                name: name.name().to_string(),
-                display: decode_mutf7(name.name()),
-                special,
-            });
+            n.labels.push(Label { name: name.name().to_string(), display: decode_mutf7(name.name()), special });
         }
         n.labels.sort_by_key(|l| l.display.to_lowercase());
         if n.all.is_empty() {
@@ -777,33 +751,16 @@ impl Command {
                 // UID 越大越新
                 uids.sort_unstable_by(|a, b| b.cmp(a));
                 let total = uids.len();
-                let set: Vec<String> = uids
-                    .iter()
-                    .skip(*offset)
-                    .take(PAGE)
-                    .map(u32::to_string)
-                    .collect();
-                let items = if set.is_empty() {
-                    Vec::new()
-                } else {
-                    fetch_summaries(s, &set.join(","), true).await?
-                };
-                Ok(Out::List(ListPage {
-                    total,
-                    offset: *offset,
-                    items,
-                }))
+                let set: Vec<String> = uids.iter().skip(*offset).take(PAGE).map(u32::to_string).collect();
+                let items = if set.is_empty() { Vec::new() } else { fetch_summaries(s, &set.join(","), true).await? };
+                Ok(Out::List(ListPage { total, offset: *offset, items }))
             }
             Job::Raw { id } => {
                 if let Some((_, raw)) = self.cache.iter().find(|(i, _)| i == id) {
                     return Ok(Out::Raw(raw.clone()));
                 }
-                let (mailbox, uids) = self
-                    .locate(&[*id])
-                    .await?
-                    .into_iter()
-                    .next()
-                    .ok_or("找不到這封信(可能已經刪除)")?;
+                let (mailbox, uids) =
+                    self.locate(&[*id]).await?.into_iter().next().ok_or("找不到這封信(可能已經刪除)")?;
                 self.select(&mailbox).await?;
                 let s = self.sess()?;
                 // BODY[](不是 PEEK): 讀信同時標成已讀
@@ -815,10 +772,7 @@ impl Command {
                     .await
                     .map_err(e2s)?;
                 drain(s);
-                let raw = list
-                    .iter()
-                    .find_map(|f| f.body().map(<[u8]>::to_vec))
-                    .ok_or("讀取失敗")?;
+                let raw = list.iter().find_map(|f| f.body().map(<[u8]>::to_vec)).ok_or("讀取失敗")?;
                 let raw = Arc::new(raw);
                 self.cache.push_front((*id, raw.clone()));
                 self.cache.truncate(CACHE);
@@ -838,11 +792,11 @@ impl Command {
                         Op::Star => run_store(s, &set, "+FLAGS.SILENT (\\Flagged)").await?,
                         Op::Unstar => run_store(s, &set, "-FLAGS.SILENT (\\Flagged)").await?,
                         Op::Archive if in_all => {
-                            run_store(s, &set, "-X-GM-LABELS.SILENT (\\Inbox)").await?
+                            run_store(s, &set, "-X-GM-LABELS.SILENT (\\Inbox)").await?;
                         }
                         Op::Archive => {}
                         Op::Inbox if in_all => {
-                            run_store(s, &set, "+X-GM-LABELS.SILENT (\\Inbox)").await?
+                            run_store(s, &set, "+X-GM-LABELS.SILENT (\\Inbox)").await?;
                         }
                         // 從垃圾桶或垃圾郵件救回
                         Op::Inbox => s.uid_mv(&set, "INBOX").await.map_err(e2s)?,
@@ -861,11 +815,7 @@ impl Command {
     async fn locate(&mut self, ids: &[u64]) -> Result<Vec<(String, Vec<u32>)>, String> {
         let mut out = Vec::new();
         let mut missing: Vec<u64> = ids.to_vec();
-        let boxes = [
-            self.names.all.clone(),
-            self.names.trash.clone(),
-            self.names.junk.clone(),
-        ];
+        let boxes = [self.names.all.clone(), self.names.trash.clone(), self.names.junk.clone()];
         for mailbox in boxes {
             if missing.is_empty() || mailbox.is_empty() {
                 continue;
@@ -884,13 +834,8 @@ impl Command {
             }
             // 哪些找到了: 再拿一次 MSGID
             let set: Vec<String> = uids.iter().map(u32::to_string).collect();
-            let found: Vec<Fetch> = s
-                .uid_fetch(set.join(","), "(UID X-GM-MSGID)")
-                .await
-                .map_err(e2s)?
-                .try_collect()
-                .await
-                .map_err(e2s)?;
+            let found: Vec<Fetch> =
+                s.uid_fetch(set.join(","), "(UID X-GM-MSGID)").await.map_err(e2s)?.try_collect().await.map_err(e2s)?;
             drain(s);
             let found: Vec<u64> = found.iter().filter_map(|f| f.gmail_msg_id().copied()).collect();
             missing.retain(|id| !found.contains(id));
@@ -904,13 +849,7 @@ impl Command {
 }
 
 async fn run_store(s: &mut Sess, set: &str, q: &str) -> Result<(), String> {
-    let _: Vec<Fetch> = s
-        .uid_store(set, q)
-        .await
-        .map_err(e2s)?
-        .try_collect()
-        .await
-        .map_err(e2s)?;
+    let _: Vec<Fetch> = s.uid_store(set, q).await.map_err(e2s)?.try_collect().await.map_err(e2s)?;
     Ok(())
 }
 

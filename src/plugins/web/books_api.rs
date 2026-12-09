@@ -31,8 +31,8 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use super::server::Peer;
-use crate::plugins::books::{Shared, haodoo};
 use crate::plugins::books::library::{self, Book, Content, Kind, Library, Progress};
+use crate::plugins::books::{Shared, haodoo};
 
 /// 上傳大小上限
 pub const MAX_UPLOAD: usize = 500 * 1024 * 1024;
@@ -62,12 +62,7 @@ struct List {
 
 pub async fn list(State(st): State<BooksState>) -> Response {
     let shared = st.shared.clone();
-    match blocking(move || List {
-        dir: shared.dir().display().to_string(),
-        books: shared.books(),
-    })
-    .await
-    {
+    match blocking(move || List { dir: shared.dir().display().to_string(), books: shared.books() }).await {
         Some(l) => ([(header::CACHE_CONTROL, "no-store")], Json(l)).into_response(),
         None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -89,13 +84,7 @@ pub async fn detail(State(st): State<BooksState>, Path(file): Path<String>) -> R
         let dir = shared.dir();
         let (title, author, content) = shared.lib().content(&dir, &file)?;
         let progress = shared.lib().progress(&dir, &file);
-        Some(Detail {
-            file,
-            title,
-            author,
-            content,
-            progress,
-        })
+        Some(Detail { file, title, author, content, progress })
     })
     .await
     .flatten();
@@ -133,12 +122,7 @@ pub async fn save_progress(
 }
 
 fn mime_of(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match path.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("xhtml" | "xht") => "application/xhtml+xml; charset=utf-8",
         Some("html" | "htm") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -180,9 +164,7 @@ pub async fn resource(
     Path((file, path)): Path<(String, String)>,
     Query(q): Query<ResQuery>,
 ) -> Response {
-    if !library::is_safe_name(&file)
-        || !matches!(library::kind_of(&file), Some(Kind::Epub | Kind::Mobi))
-    {
+    if !library::is_safe_name(&file) || !matches!(library::kind_of(&file), Some(Kind::Epub | Kind::Mobi)) {
         return not_found();
     }
     let epub = Library::epub_path(&st.shared.dir(), &file);
@@ -190,12 +172,11 @@ pub async fn resource(
     let Some(data) = blocking(move || zip_entry(&epub, &name)).await.flatten() else {
         return not_found();
     };
-    let mime =
-        if q.as_.as_deref() == Some("html") && mime_of(&path).starts_with("application/xhtml") {
-            "text/html; charset=utf-8"
-        } else {
-            mime_of(&path)
-        };
+    let mime = if q.as_.as_deref() == Some("html") && mime_of(&path).starts_with("application/xhtml") {
+        "text/html; charset=utf-8"
+    } else {
+        mime_of(&path)
+    };
     (
         [
             (header::CONTENT_TYPE, mime),
@@ -207,31 +188,18 @@ pub async fn resource(
         .into_response()
 }
 
-pub async fn txt_chapter(
-    State(st): State<BooksState>,
-    Path((file, n)): Path<(String, usize)>,
-) -> Response {
+pub async fn txt_chapter(State(st): State<BooksState>, Path((file, n)): Path<(String, usize)>) -> Response {
     let shared = st.shared.clone();
-    match blocking(move || shared.lib().txt_chapter_html(&shared.dir(), &file, n))
-        .await
-        .flatten()
-    {
-        Some(html) => (
-            [
-                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-                (header::CONTENT_SECURITY_POLICY, CSP),
-            ],
-            html,
-        )
-            .into_response(),
+    match blocking(move || shared.lib().txt_chapter_html(&shared.dir(), &file, n)).await.flatten() {
+        Some(html) => {
+            ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CONTENT_SECURITY_POLICY, CSP)], html)
+                .into_response()
+        }
         None => not_found(),
     }
 }
 
-pub async fn comic_page(
-    State(st): State<BooksState>,
-    Path((file, n)): Path<(String, usize)>,
-) -> Response {
+pub async fn comic_page(State(st): State<BooksState>, Path((file, n)): Path<(String, usize)>) -> Response {
     let shared = st.shared.clone();
     let res = blocking(move || {
         let dir = shared.dir();
@@ -242,30 +210,18 @@ pub async fn comic_page(
     .await
     .flatten();
     match res {
-        Some((mime, data)) => (
-            [
-                (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
-            ],
-            data,
-        )
-            .into_response(),
+        Some((mime, data)) => {
+            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")], data).into_response()
+        }
         None => not_found(),
     }
 }
 
-pub async fn raw_file(
-    State(st): State<BooksState>,
-    Path(file): Path<String>,
-    req: Request,
-) -> Response {
+pub async fn raw_file(State(st): State<BooksState>, Path(file): Path<String>, req: Request) -> Response {
     if !library::is_safe_name(&file) || library::kind_of(&file).is_none() {
         return not_found();
     }
-    match ServeFile::new(st.shared.dir().join(&file))
-        .oneshot(req)
-        .await
-    {
+    match ServeFile::new(st.shared.dir().join(&file)).oneshot(req).await {
         Ok(res) => res.map(Body::new).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -286,14 +242,9 @@ pub async fn cover(State(st): State<BooksState>, Path(file): Path<String>) -> Re
     .await
     .flatten();
     match res {
-        Some((mime, data)) => (
-            [
-                (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
-            ],
-            data,
-        )
-            .into_response(),
+        Some((mime, data)) => {
+            ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")], data).into_response()
+        }
         None => not_found(),
     }
 }
@@ -310,31 +261,20 @@ pub async fn upload(
     body: Bytes,
 ) -> Response {
     if !library::is_safe_name(&name) || library::kind_of(&name).is_none() {
-        return (
-            StatusCode::BAD_REQUEST,
-            "只接受 epub / mobi / azw / azw3 / txt / pdf / cbz / zip",
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, "只接受 epub / mobi / azw / azw3 / txt / pdf / cbz / zip").into_response();
     }
     if body.is_empty() {
         return (StatusCode::BAD_REQUEST, "檔案是空的").into_response();
     }
     let dir = st.shared.dir();
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("無法建立資料夾: {e}"),
-        )
-            .into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("無法建立資料夾: {e}")).into_response();
     }
     // 同名時加上 -1、-2…
     let mut final_name = name.clone();
     if dir.join(&name).exists() {
         let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-        final_name = (1..)
-            .map(|i| format!("{stem}-{i}.{ext}"))
-            .find(|n| !dir.join(n).exists())
-            .unwrap();
+        final_name = (1..).map(|i| format!("{stem}-{i}.{ext}")).find(|n| !dir.join(n).exists()).unwrap();
     }
     let tmp = dir.join(format!(".{final_name}.uploading"));
     let result = async {
@@ -346,11 +286,7 @@ pub async fn upload(
         let _ = tokio::fs::remove_file(&tmp).await;
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("無法寫入: {e}")).into_response();
     }
-    let _ = st.log.send(format!(
-        "web {}: 上傳電子書 {final_name} ({} KB)",
-        peer.ip(),
-        body.len() / 1024
-    ));
+    let _ = st.log.send(format!("web {}: 上傳電子書 {final_name} ({} KB)", peer.ip(), body.len() / 1024));
     Json(Uploaded { name: final_name }).into_response()
 }
 
@@ -402,9 +338,7 @@ pub async fn haodoo_download(
     let res = blocking(move || haodoo::download(&dir, &req.code, &req.title, req.vertical)).await;
     match res {
         Some(Ok(name)) => {
-            let _ = st
-                .log
-                .send(format!("web {}: 從好讀下載 {name}", peer.ip()));
+            let _ = st.log.send(format!("web {}: 從好讀下載 {name}", peer.ip()));
             Json(Uploaded { name }).into_response()
         }
         Some(Err(e)) => bad_gateway(e),
@@ -420,7 +354,8 @@ pub async fn haodoo_download(
 const FONT_CSS_HOST: &str = "https://fonts.googleapis.com/css2";
 const FONT_FILE_HOST: &str = "https://fonts.gstatic.com/";
 /// 用新版瀏覽器的 User-Agent, Google Fonts 才會給 woff2 與 unicode-range 分片
-const FONT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
+const FONT_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
 
 fn font_family(name: &str) -> Option<&'static str> {
     match name {
@@ -498,22 +433,12 @@ pub async fn font_css(State(st): State<BooksState>, Path(name): Path<String>) ->
     .await
     .flatten();
     match res {
-        Some(css) => (
-            [
-                (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-                (header::CACHE_CONTROL, "public, max-age=86400"),
-            ],
-            css,
-        )
-            .into_response(),
+        Some(css) => {
+            ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")], css)
+                .into_response()
+        }
         // 下載不到(沒網路): 給空的 CSS, 閱讀器退回裝置上的字型
-        None => (
-            [
-                (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-                (header::CACHE_CONTROL, "no-store"),
-            ],
-            "",
-        )
+        None => ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], "")
             .into_response(),
     }
 }
@@ -524,9 +449,7 @@ fn safe_font_path(path: &str) -> bool {
         && path.ends_with(".woff2")
         && path.len() < 300
         && !path.contains("..")
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
 }
 
 pub async fn font_file(State(st): State<BooksState>, Path(path): Path<String>) -> Response {
@@ -538,16 +461,8 @@ pub async fn font_file(State(st): State<BooksState>, Path(path): Path<String>) -
         if let Ok(data) = std::fs::read(&file) {
             return Some(data);
         }
-        let mut res = font_agent()
-            .get(format!("{FONT_FILE_HOST}{path}"))
-            .call()
-            .ok()?;
-        let data = res
-            .body_mut()
-            .with_config()
-            .limit(20 * 1024 * 1024)
-            .read_to_vec()
-            .ok()?;
+        let mut res = font_agent().get(format!("{FONT_FILE_HOST}{path}")).call().ok()?;
+        let data = res.body_mut().with_config().limit(20 * 1024 * 1024).read_to_vec().ok()?;
         save_cache(&file, &data);
         Some(data)
     })
@@ -555,10 +470,7 @@ pub async fn font_file(State(st): State<BooksState>, Path(path): Path<String>) -
     .flatten();
     match res {
         Some(data) => (
-            [
-                (header::CONTENT_TYPE, "font/woff2"),
-                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-            ],
+            [(header::CONTENT_TYPE, "font/woff2"), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")],
             data,
         )
             .into_response(),

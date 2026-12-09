@@ -16,9 +16,7 @@ use std::time::SystemTime;
 use lofty::prelude::*;
 use serde::Serialize;
 
-pub const AUDIO_EXT: &[&str] = &[
-    "mp3", "m4a", "opus", "flac", "ogg", "oga", "wav", "webm", "aac",
-];
+pub const AUDIO_EXT: &[&str] = &["mp3", "m4a", "opus", "flac", "ogg", "oga", "wav", "webm", "aac"];
 const COVER_EXT: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const LYRICS_EXT: &[&str] = &["lrc", "srt", "vtt"];
 pub const PLAYLIST_EXT: &str = "m3u8";
@@ -26,10 +24,7 @@ pub const PLAYLIST_EXT: &str = "m3u8";
 const MAX_DEPTH: usize = 4;
 
 fn ext_of(name: &str) -> Option<String> {
-    Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
+    Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
 }
 
 pub fn is_audio(name: &str) -> bool {
@@ -110,18 +105,9 @@ fn read_meta(path: &Path, mtime: SystemTime, size: u64) -> Meta {
     if let Ok(file) = lofty::read_from_path(path) {
         meta.duration = file.properties().duration().as_secs_f64();
         if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
-            meta.title = tag
-                .title()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            meta.artist = tag
-                .artist()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
-            meta.album = tag
-                .album()
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default();
+            meta.title = tag.title().map(|s| s.trim().to_string()).unwrap_or_default();
+            meta.artist = tag.artist().map(|s| s.trim().to_string()).unwrap_or_default();
+            meta.album = tag.album().map(|s| s.trim().to_string()).unwrap_or_default();
             meta.embedded_cover = !tag.pictures().is_empty();
         }
     }
@@ -184,49 +170,40 @@ impl Cache {
                     Some((k, l)) if is_lang(l) => (k, l.to_string()),
                     _ => (base, String::new()),
                 };
-                lyrics.entry(key).or_default().push(Lyrics {
-                    file: format!("{prefix}{name}"),
-                    lang,
-                });
+                lyrics.entry(key).or_default().push(Lyrics { file: format!("{prefix}{name}"), lang });
             }
         }
 
         let mut cache = self.0.lock().unwrap();
-        let tracks = audio
-            .into_iter()
-            .map(|(name, md)| {
-                let path = dir.join(&name);
-                let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                let meta = match cache.get(&path) {
-                    Some(m) if m.mtime == mtime && m.size == md.len() => m.clone(),
-                    _ => {
-                        let m = read_meta(&path, mtime, md.len());
-                        cache.insert(path, m.clone());
-                        m
-                    }
-                };
-                let base = stem(&name);
-                let cover = covers
-                    .get(base)
-                    .map(|c| format!("{prefix}{c}"))
-                    .or_else(|| meta.embedded_cover.then(|| "embedded".to_string()));
-                let mut ly = lyrics.get(base).cloned().unwrap_or_default();
-                ly.sort_by(|a, b| a.lang.cmp(&b.lang));
-                Track {
-                    title: if meta.title.is_empty() {
-                        base.to_string()
-                    } else {
-                        meta.title.clone()
-                    },
-                    artist: meta.artist.clone(),
-                    album: meta.album.clone(),
-                    duration: meta.duration,
-                    size: meta.size,
-                    cover,
-                    lyrics: ly,
-                    file: format!("{prefix}{name}"),
+        let tracks = audio.into_iter().map(|(name, md)| {
+            let path = dir.join(&name);
+            let mtime = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let meta = match cache.get(&path) {
+                Some(m) if m.mtime == mtime && m.size == md.len() => m.clone(),
+                _ => {
+                    let m = read_meta(&path, mtime, md.len());
+                    cache.insert(path, m.clone());
+                    m
                 }
-            });
+            };
+            let base = stem(&name);
+            let cover = covers
+                .get(base)
+                .map(|c| format!("{prefix}{c}"))
+                .or_else(|| meta.embedded_cover.then(|| "embedded".to_string()));
+            let mut ly = lyrics.get(base).cloned().unwrap_or_default();
+            ly.sort_by(|a, b| a.lang.cmp(&b.lang));
+            Track {
+                title: if meta.title.is_empty() { base.to_string() } else { meta.title.clone() },
+                artist: meta.artist.clone(),
+                album: meta.album.clone(),
+                duration: meta.duration,
+                size: meta.size,
+                cover,
+                lyrics: ly,
+                file: format!("{prefix}{name}"),
+            }
+        });
         out.extend(tracks);
     }
 }
@@ -253,10 +230,7 @@ pub fn set_tag(path: &Path, field: &str, value: &str) -> Result<(), String> {
     let primary = file.primary_tag_type();
     // 沒有主要標籤(例如只有 ID3v1 的 mp3): 先複製現有的標籤, 不然其他欄位會不見
     if file.primary_tag().is_none() {
-        let mut tag = file
-            .first_tag()
-            .cloned()
-            .unwrap_or_else(|| Tag::new(primary));
+        let mut tag = file.first_tag().cloned().unwrap_or_else(|| Tag::new(primary));
         tag.re_map(primary);
         file.insert_tag(tag);
     }
@@ -270,13 +244,10 @@ pub fn set_tag(path: &Path, field: &str, value: &str) -> Result<(), String> {
         ("album", true) => tag.remove_album(),
         ("album", false) => tag.set_album(value),
         _ => {
-            return Err(format!(
-                "不能修改的欄位 '{field}', 可用 title / artist / album"
-            ));
+            return Err(format!("不能修改的欄位 '{field}', 可用 title / artist / album"));
         }
     }
-    tag.save_to_path(path, WriteOptions::default())
-        .map_err(|e| format!("無法寫入標籤: {e}"))
+    tag.save_to_path(path, WriteOptions::default()).map_err(|e| format!("無法寫入標籤: {e}"))
 }
 
 /// 內嵌封面 (資料, MIME)
@@ -284,10 +255,7 @@ pub fn embedded_cover(path: &Path) -> Option<(Vec<u8>, String)> {
     let file = lofty::read_from_path(path).ok()?;
     let tag = file.primary_tag().or_else(|| file.first_tag())?;
     let pic = tag.pictures().first()?;
-    let mime = pic
-        .mime_type()
-        .map(|m| m.as_str().to_string())
-        .unwrap_or_else(|| "image/jpeg".into());
+    let mime = pic.mime_type().map(|m| m.as_str().to_string()).unwrap_or_else(|| "image/jpeg".into());
     Some((pic.data().to_vec(), mime))
 }
 
@@ -308,13 +276,9 @@ pub fn delete_track(root: &Path, file: &str) -> std::io::Result<Vec<String>> {
             let s = stem(&name);
             let is_side = (COVER_EXT.contains(&ext.as_str()) && s == base)
                 || (LYRICS_EXT.contains(&ext.as_str())
-                    && (s == base
-                        || s.rsplit_once('.')
-                            .is_some_and(|(k, l)| k == base && is_lang(l))));
+                    && (s == base || s.rsplit_once('.').is_some_and(|(k, l)| k == base && is_lang(l))));
             // 同名的其他音樂檔(不同格式)共用封面時就不要刪
-            let shared = AUDIO_EXT
-                .iter()
-                .any(|a| dir.join(format!("{base}.{a}")).exists());
+            let shared = AUDIO_EXT.iter().any(|a| dir.join(format!("{base}.{a}")).exists());
             if is_side && !shared && std::fs::remove_file(e.path()).is_ok() {
                 removed.push(format!("{prefix}{name}"));
             }
@@ -331,11 +295,8 @@ pub fn rename_track(root: &Path, rel: &str, new_name: &str) -> Result<String, St
     let prefix = if sub.is_empty() { String::new() } else { format!("{sub}/") };
     let new_name = new_name.trim();
     let ext = ext_of(file).unwrap_or_default();
-    let new_file = if ext_of(new_name).is_some_and(|e| e == ext) {
-        new_name.to_string()
-    } else {
-        format!("{new_name}.{ext}")
-    };
+    let new_file =
+        if ext_of(new_name).is_some_and(|e| e == ext) { new_name.to_string() } else { format!("{new_name}.{ext}") };
     if !is_safe_name(&new_file) || stem(&new_file).trim().is_empty() {
         return Err("檔名不能是空的, 也不能有 / \\ 或以 . 開頭".into());
     }
@@ -348,9 +309,7 @@ pub fn rename_track(root: &Path, rel: &str, new_name: &str) -> Result<String, St
     }
     let (old_base, new_base) = (stem(file), stem(&new_file));
     // 同名的其他音樂檔(不同格式)共用封面、歌詞時, 只改音樂檔
-    let shared = AUDIO_EXT
-        .iter()
-        .any(|a| *a != ext && dir.join(format!("{old_base}.{a}")).exists());
+    let shared = AUDIO_EXT.iter().any(|a| *a != ext && dir.join(format!("{old_base}.{a}")).exists());
     let mut sides = Vec::new();
     if !shared && let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
@@ -461,15 +420,7 @@ mod tests {
     fn scan_pairs_sidecars() {
         let dir = std::env::temp_dir().join(format!("cng6-music-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for f in [
-            "A song.mp3",
-            "A song.jpg",
-            "A song.zh-TW.srt",
-            "A song.en.srt",
-            "B.flac",
-            "B.lrc",
-            "notes.txt",
-        ] {
+        for f in ["A song.mp3", "A song.jpg", "A song.zh-TW.srt", "A song.en.srt", "B.flac", "B.lrc", "notes.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         let tracks = Cache::default().scan(&dir);
@@ -507,14 +458,18 @@ mod tests {
         // 子資料夾: 路徑當識別, 封面歌詞在同一個資料夾配對; 隱藏資料夾不算
         std::fs::create_dir_all(dir.join("一把青/內")).unwrap();
         std::fs::create_dir_all(dir.join(".hidden")).unwrap();
-        for f in ["一把青/D.mp3", "一把青/D.jpg", "一把青/D.lrc", "一把青/內/E.mp3", ".hidden/F.mp3", "D.jpg"] {
+        for f in ["一把青/D.mp3", "一把青/D.jpg", "一把青/D.lrc", "一把青/內/E.mp3", ".hidden/F.mp3", "D.jpg"]
+        {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         let tracks = Cache::default().scan(&dir);
         let files: Vec<_> = tracks.iter().map(|t| t.file.as_str()).collect();
         assert_eq!(files, ["B.flac", "C.flac", "一把青/D.mp3", "一把青/內/E.mp3"]);
         let d = &tracks[2];
-        assert_eq!((d.title.as_str(), d.cover.as_deref(), d.lyrics[0].file.as_str()), ("D", Some("一把青/D.jpg"), "一把青/D.lrc"));
+        assert_eq!(
+            (d.title.as_str(), d.cover.as_deref(), d.lyrics[0].file.as_str()),
+            ("D", Some("一把青/D.jpg"), "一把青/D.lrc")
+        );
         write_playlist(&dir, "最愛", &["B.flac".into(), "一把青/D.mp3".into()]).unwrap();
         assert_eq!(playlists(&dir)["最愛"], ["B.flac", "一把青/D.mp3"]);
         assert_eq!(rename_track(&dir, "一把青/D.mp3", "新D").unwrap(), "一把青/新D.mp3");
@@ -523,7 +478,12 @@ mod tests {
         let removed = delete_track(&dir, "一把青/新D.mp3").unwrap();
         assert_eq!(removed.len(), 3, "{removed:?}");
         assert!(dir.join("D.jpg").exists());
-        assert!(is_safe_path("a/b.mp3") && !is_safe_path("../a.mp3") && !is_safe_path("a/.h/b.mp3") && !is_safe_path("/a.mp3"));
+        assert!(
+            is_safe_path("a/b.mp3")
+                && !is_safe_path("../a.mp3")
+                && !is_safe_path("a/.h/b.mp3")
+                && !is_safe_path("/a.mp3")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

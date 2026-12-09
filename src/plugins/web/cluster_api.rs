@@ -46,10 +46,8 @@ pub async fn proxy(
 ) -> Response {
     let (parts, body) = req.into_parts();
     let query = parts.uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-    let mut fwd = Request::builder()
-        .method(parts.method.clone())
-        .uri(format!("/{rest}{query}"));
-    for (k, v) in parts.headers.iter() {
+    let mut fwd = Request::builder().method(parts.method.clone()).uri(format!("/{rest}{query}"));
+    for (k, v) in &parts.headers {
         fwd = fwd.header(k, v);
     }
     let Ok(fwd) = fwd.body(body) else {
@@ -137,11 +135,8 @@ pub async fn send(State(st): State<ClusterState>, Json(req): Json<SendReq>) -> R
             errors.push(format!("{name}: {last}"));
         }
     }
-    Json(SendRes {
-        message: format!("已傳送 {} 個檔案到 {} 的「{INBOX}」", sent.len(), req.node),
-        errors,
-    })
-    .into_response()
+    Json(SendRes { message: format!("已傳送 {} 個檔案到 {} 的「{INBOX}」", sent.len(), req.node), errors })
+        .into_response()
 }
 
 /// 上傳一個檔案到 `node` 的「收到的檔案」; 失敗時回傳 (可以重試, 原因)
@@ -151,9 +146,7 @@ async fn upload_once(
     path: &std::path::Path,
     name: &str,
 ) -> Result<(), (bool, String)> {
-    let file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| (false, e.to_string()))?;
+    let file = tokio::fs::File::open(path).await.map_err(|e| (false, e.to_string()))?;
     let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, 128 * 1024));
     let uri = format!("/api/files/upload?root=0&path={}&name={}", enc(INBOX), enc(name));
     let fwd = Request::builder()

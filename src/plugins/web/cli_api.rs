@@ -63,17 +63,14 @@ pub async fn cli(
         "apps" => Op::Apps,
         "candidates" => Op::Candidates,
         _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                "op 必須是 exec / complete / describe / settings / apps / candidates",
-            )
+            return (StatusCode::BAD_REQUEST, "op 必須是 exec / complete / describe / settings / apps / candidates")
                 .into_response();
         }
     };
     let (reply_tx, reply_rx) = oneshot::channel();
     let sent = tx.send(Request {
         session: req.session.chars().take(64).collect(),
-        peer: peer.ip().to_string(),
+        peer: peer.ip().clone(),
         op,
         line: req.line,
         reply: reply_tx,
@@ -84,14 +81,7 @@ pub async fn cli(
     match tokio::time::timeout(Duration::from_secs(10), reply_rx).await {
         Ok(Ok(reply)) => Json(CliResponse {
             path: reply.path,
-            output: reply
-                .output
-                .into_iter()
-                .map(|(level, text)| OutLine {
-                    level: level_name(level),
-                    text,
-                })
-                .collect(),
+            output: reply.output.into_iter().map(|(level, text)| OutLine { level: level_name(level), text }).collect(),
             replacement: reply.replacement,
             settings: reply.settings,
             apps: reply.apps,

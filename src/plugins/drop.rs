@@ -77,7 +77,8 @@ pub fn valid_id(id: &str) -> bool {
 /// 檔名清乾淨: 去掉路徑、控制字元, 太長的截掉
 pub fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let s: String = base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_string();
+    let s: String =
+        base.chars().filter(|c| !c.is_control()).collect::<String>().trim().trim_start_matches('.').to_string();
     let s: String = s.chars().take(200).collect();
     if s.is_empty() { "檔案".into() } else { s }
 }
@@ -104,7 +105,10 @@ impl Shared {
     }
 
     fn reload(&self) {
-        let items = std::fs::read(self.dir().join(INDEX)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let items = std::fs::read(self.dir().join(INDEX))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         *self.0.items.lock().unwrap() = items;
         self.bump();
     }
@@ -304,7 +308,8 @@ impl Plugin for Drop {
                 Ok(())
             }
             "keep_days" => {
-                let d: u64 = value.trim().parse().ok().filter(|d| (1..=365).contains(d)).ok_or("請輸入 1~365 的天數")?;
+                let d: u64 =
+                    value.trim().parse().ok().filter(|d| (1..=365).contains(d)).ok_or("請輸入 1~365 的天數")?;
                 self.shared.0.keep_days.store(d, Ordering::Relaxed);
                 Ok(())
             }
@@ -320,7 +325,11 @@ impl Plugin for Drop {
                     ctx.info("  還沒有內容");
                 }
                 for it in list {
-                    let what = if it.kind == "text" { short(&it.text, 60) } else { format!("[檔案] {} ({})", it.name, fmt_size(it.size)) };
+                    let what = if it.kind == "text" {
+                        short(&it.text, 60)
+                    } else {
+                        format!("[檔案] {} ({})", it.name, fmt_size(it.size))
+                    };
                     ctx.info(format!("  {}  {what}", it.from));
                 }
             }
@@ -346,12 +355,21 @@ impl Plugin for Drop {
 
     fn web_card(&self) -> Option<Card> {
         let list = self.shared.list();
-        let mut card = Card::new().summary(if list.is_empty() { "還沒有內容".to_string() } else { format!("{} 項", list.len()) });
+        let mut card = Card::new().summary(if list.is_empty() {
+            "還沒有內容".to_string()
+        } else {
+            format!("{} 項", list.len())
+        });
         let rows: Vec<(String, String)> = list
             .iter()
             .rev()
             .take(4)
-            .map(|i| (i.from.clone(), if i.kind == "text" { short(&i.text, 30) } else { format!("[檔案] {}", short(&i.name, 24)) }))
+            .map(|i| {
+                (
+                    i.from.clone(),
+                    if i.kind == "text" { short(&i.text, 30) } else { format!("[檔案] {}", short(&i.name, 24)) },
+                )
+            })
             .collect();
         if !rows.is_empty() {
             card = card.table(rows);

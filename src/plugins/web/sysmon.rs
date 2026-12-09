@@ -14,8 +14,8 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use sysinfo::{
-    Components, CpuRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind,
-    ProcessesToUpdate, RefreshKind, System,
+    Components, CpuRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
+    System,
 };
 use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
@@ -141,11 +141,7 @@ impl Collector {
     fn sample(&mut self) -> Sample {
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
-        self.sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing(),
-        );
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
         self.components.refresh(false);
         self.disks.refresh(true);
         self.networks.refresh(true);
@@ -156,12 +152,7 @@ impl Collector {
         let temps = self
             .components
             .iter()
-            .filter_map(|c| {
-                c.temperature().map(|t| Temp {
-                    name: c.label().to_string(),
-                    c: t,
-                })
-            })
+            .filter_map(|c| c.temperature().map(|t| Temp { name: c.label().to_string(), c: t }))
             .collect();
 
         let mut net: Vec<Net> = self
@@ -181,7 +172,7 @@ impl Collector {
         let (mut read, mut write) = (0u64, 0u64);
         let mut seen_mount = HashSet::new();
         let mut disks = Vec::new();
-        for d in self.disks.iter() {
+        for d in &self.disks {
             if seen_dev.insert(d.name().to_os_string()) {
                 let u = d.usage();
                 read += u.read_bytes;
@@ -189,18 +180,14 @@ impl Collector {
             }
             let mount = d.mount_point().display().to_string();
             if d.total_space() > 0 && seen_mount.insert(mount.clone()) {
-                disks.push(DiskSpace {
-                    mount,
-                    used: d.total_space() - d.available_space(),
-                    total: d.total_space(),
-                });
+                disks.push(DiskSpace { mount, used: d.total_space() - d.available_space(), total: d.total_space() });
             }
         }
 
         Sample {
             t: chrono::Utc::now().timestamp_millis(),
             cpu: self.sys.global_cpu_usage(),
-            cores: self.sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
+            cores: self.sys.cpus().iter().map(sysinfo::Cpu::cpu_usage).collect(),
             mem_used: self.sys.used_memory(),
             mem_total: self.sys.total_memory(),
             swap_used: self.sys.used_swap(),
@@ -214,12 +201,7 @@ impl Collector {
             uptime: System::uptime(),
             run: self.run_secs(),
             // Linux 上 thread 也會被列出來, 只算真正的 process
-            procs: self
-                .sys
-                .processes()
-                .values()
-                .filter(|p| p.thread_kind().is_none())
-                .count(),
+            procs: self.sys.processes().values().filter(|p| p.thread_kind().is_none()).count(),
         }
     }
 }
@@ -293,14 +275,7 @@ pub async fn snapshot(State(mon): State<Arc<SysMon>>) -> Response {
         body.push_str(s);
     }
     body.push_str("]}");
-    (
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        body,
-    )
-        .into_response()
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], body).into_response()
 }
 
 /// `GET /api/system/stream`: 每秒推送一筆新資料
@@ -309,7 +284,7 @@ pub async fn stream(
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
     let events = BroadcastStream::new(mon.tx.subscribe())
         // 落後太多(Lagged)就略過, 下一筆會跟上
-        .filter_map(|r| r.ok())
+        .filter_map(std::result::Result::ok)
         .map(|json| Ok(Event::default().data(&*json)));
     Sse::new(events).keep_alive(KeepAlive::default())
 }

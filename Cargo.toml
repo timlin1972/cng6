@@ -1,6 +1,6 @@
 [package]
 name = "cng6"
-version = "2.19.0"
+version = "2.19.1"
 edition = "2024"
 
 [dependencies]
@@ -37,6 +37,30 @@ libc = "0.2"
 # 解開有密碼的 PDF 對帳單(只用解密, 不要 rayon、chrono)
 lopdf = { version = "0.48", default-features = false }
 regex = "1"
+
+# 除了預設的 clippy, 再多檢查這些(clippy::pedantic 裡挑出來、不會誤報的)
+[lints.clippy]
+borrow_as_ptr = "warn"
+bool_to_int_with_if = "warn"
+cloned_instead_of_copied = "warn"
+doc_link_with_quotes = "warn"
+duration_suboptimal_units = "warn"
+explicit_iter_loop = "warn"
+ignored_unit_patterns = "warn"
+implicit_clone = "warn"
+inconsistent_struct_constructor = "warn"
+manual_assert_eq = "warn"
+manual_let_else = "warn"
+manual_midpoint = "warn"
+match_wildcard_for_single_variants = "warn"
+needless_continue = "warn"
+needless_raw_string_hashes = "warn"
+range_plus_one = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+stable_sort_primitive = "warn"
+unchecked_time_subtraction = "warn"
+unnested_or_patterns = "warn"
 
 # 減少 debug 編譯的寫入量(SD 卡在大量寫入時容易卡住)
 [profile.dev]

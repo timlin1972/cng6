@@ -203,9 +203,7 @@ impl Shared {
             auto: st.auto,
             phase: st.phase.key(),
             remaining_ms: match st.phase {
-                Phase::Countdown(t) => {
-                    Some(t.saturating_duration_since(Instant::now()).as_millis() as u64)
-                }
+                Phase::Countdown(t) => Some(t.saturating_duration_since(Instant::now()).as_millis() as u64),
                 _ => None,
             },
             running: st.running.clone(),
@@ -234,10 +232,7 @@ struct Repo {
 impl Repo {
     fn default_repo() -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let build = vec![
-            root.join("utils/build.sh").to_string_lossy().into_owned(),
-            "build".into(),
-        ];
+        let build = vec![root.join("utils/build.sh").to_string_lossy().into_owned(), "build".into()];
         Self { root, build }
     }
 
@@ -259,28 +254,19 @@ impl Repo {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         } else {
             let err = String::from_utf8_lossy(&out.stderr);
-            let line = err
-                .lines()
-                .map(str::trim)
-                .rfind(|l| !l.is_empty())
-                .unwrap_or("失敗");
+            let line = err.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("失敗");
             Err(format!("git {}: {line}", args.first().unwrap_or(&"")))
         }
     }
 
     fn commit(&self, rev: &str) -> Result<Commit, String> {
         let s = self.git(&["log", "-1", "--format=%H%x1f%h%x1f%s", rev])?;
-        parse_commits(&s)
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("找不到 {rev}"))
+        parse_commits(&s).into_iter().next().ok_or_else(|| format!("找不到 {rev}"))
     }
 
     /// 工作目錄有沒有已追蹤檔案的修改(未追蹤的檔案不算)
     fn dirty(&self) -> bool {
-        self.git(&["status", "--porcelain", "--untracked-files=no"])
-            .map(|s| !s.is_empty())
-            .unwrap_or(false)
+        self.git(&["status", "--porcelain", "--untracked-files=no"]).map(|s| !s.is_empty()).unwrap_or(false)
     }
 
     fn build(&self) -> Result<(), String> {
@@ -295,11 +281,7 @@ impl Repo {
             return Ok(());
         }
         // 取第一個 error 那一行當摘要
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let line = text
             .lines()
             .find(|l| l.starts_with("error"))
@@ -363,18 +345,12 @@ fn run(repo: &Repo, shared: &Shared, req: Req) {
     let checked = (|| -> Result<(Commit, Commit, Vec<Commit>, bool, bool), String> {
         repo.git(&["fetch", "--quiet"])?;
         let head = repo.commit("HEAD")?;
-        let up = repo
-            .commit("@{upstream}")
-            .map_err(|_| "目前的分支沒有設定 upstream".to_string())?;
-        let can_ff = repo
-            .git(&["merge-base", "--is-ancestor", "HEAD", "@{upstream}"])
-            .is_ok();
+        let up = repo.commit("@{upstream}").map_err(|_| "目前的分支沒有設定 upstream".to_string())?;
+        let can_ff = repo.git(&["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]).is_ok();
         let running = shared.0.lock().unwrap().running.clone();
         let base = running.map_or(head.hash.clone(), |c| c.hash);
         let pending = parse_commits(
-            &repo
-                .git(&["log", "--format=%H%x1f%h%x1f%s", &format!("{base}..@{{upstream}}")])
-                .unwrap_or_default(),
+            &repo.git(&["log", "--format=%H%x1f%h%x1f%s", &format!("{base}..@{{upstream}}")]).unwrap_or_default(),
         );
         Ok((head, up, pending, can_ff, repo.dirty()))
     })();
@@ -433,10 +409,7 @@ fn run(repo: &Repo, shared: &Shared, req: Req) {
     if let Some(reason) = reason {
         if manual || st.announced.as_deref() != Some(&up.hash) {
             let n = st.pending.len();
-            st.log(
-                true,
-                format!("有新版 {} (新的 commit {n} 個); {reason}, 輸入 'update now' 更新", up.label()),
-            );
+            st.log(true, format!("有新版 {} (新的 commit {n} 個); {reason}, 輸入 'update now' 更新", up.label()));
             st.announced = Some(up.hash.clone());
         }
         st.phase = Phase::Available;
@@ -490,22 +463,14 @@ impl Update {
         }
         if repo.root.join(".git").exists() || is_repo(&repo.root) {
             let s = shared.clone();
-            std::thread::Builder::new()
-                .name("update".into())
-                .spawn(move || worker(repo, s))
-                .ok();
+            std::thread::Builder::new().name("update".into()).spawn(move || worker(repo, s)).ok();
         }
         Self { shared, cluster }
     }
 }
 
 fn is_repo(root: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--git-dir"])
-        .output()
-        .is_ok_and(|o| o.status.success())
+    Command::new("git").arg("-C").arg(root).args(["rev-parse", "--git-dir"]).output().is_ok_and(|o| o.status.success())
 }
 
 fn ago(ts: i64) -> String {
@@ -540,16 +505,8 @@ impl Plugin for Update {
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
-            (
-                "auto",
-                "on: 自動更新並重新啟動 / notify: 只提示 / off: 不檢查",
-                "on".into(),
-            ),
-            (
-                "interval",
-                "檢查間隔(秒, 60~86400)",
-                DEFAULT_INTERVAL.to_string(),
-            ),
+            ("auto", "on: 自動更新並重新啟動 / notify: 只提示 / off: 不檢查", "on".into()),
+            ("interval", "檢查間隔(秒, 60~86400)", DEFAULT_INTERVAL.to_string()),
         ]
     }
 
@@ -576,10 +533,7 @@ impl Plugin for Update {
                     s.running.as_ref().map_or("不明".into(), Commit::label),
                     dirty(s.running_dirty)
                 ));
-                ctx.info(format!(
-                    "  upstream: {}",
-                    s.target.as_ref().map_or("還沒檢查".into(), Commit::label)
-                ));
+                ctx.info(format!("  upstream: {}", s.target.as_ref().map_or("還沒檢查".into(), Commit::label)));
                 for c in s.pending.iter().take(10) {
                     ctx.info(format!("    + {}", c.label()));
                 }
@@ -706,25 +660,15 @@ impl Plugin for Update {
             | Phase::Restarting => (Status::Warning, phase_text(&st.phase)),
             Phase::Checking => (Status::Good, phase_text(&st.phase)),
         };
-        let status = if st.auto == Auto::Off && status == Status::Good {
-            Status::Off
-        } else {
-            status
-        };
+        let status = if st.auto == Auto::Off && status == Status::Good { Status::Off } else { status };
         let mut rows = vec![
             (
                 "執行中".to_string(),
                 s.running.as_ref().map_or("不明".into(), Commit::label)
                     + if s.running_dirty { "(有修改)" } else { "" },
             ),
-            (
-                "Git 最新".to_string(),
-                s.target.as_ref().map_or("還沒檢查".into(), Commit::label),
-            ),
-            (
-                "上次檢查".to_string(),
-                s.last_check.map_or("—".into(), ago),
-            ),
+            ("Git 最新".to_string(), s.target.as_ref().map_or("還沒檢查".into(), Commit::label)),
+            ("上次檢查".to_string(), s.last_check.map_or("—".into(), ago)),
             (
                 "自動更新".to_string(),
                 format!("{} · 每 {}", st.auto.text(), cluster::human_duration(st.interval as i64)),
@@ -779,10 +723,9 @@ fn phase_text(p: &Phase) -> String {
         Phase::Building => "下載並編譯新版中…".into(),
         Phase::Ready => "新版已編譯好".into(),
         Phase::Deferred(_) => "新版已編譯好, 等傳輸結束".into(),
-        Phase::Countdown(t) => format!(
-            "{} 秒後重新啟動",
-            t.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64
-        ),
+        Phase::Countdown(t) => {
+            format!("{} 秒後重新啟動", t.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64)
+        }
         Phase::Failed(m) => format!("更新失敗: {m}"),
         Phase::Restarting => "重新啟動中…".into(),
     }
@@ -812,12 +755,12 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("cng6-update-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        sh(&tmp, "git init -q --bare -b main origin.git && git clone -q origin.git a 2>/dev/null && cd a && git checkout -q -b main && echo 1 > f && git add f && git commit -qm one && git push -q -u origin main");
+        sh(
+            &tmp,
+            "git init -q --bare -b main origin.git && git clone -q origin.git a 2>/dev/null && cd a && git checkout -q -b main && echo 1 > f && git add f && git commit -qm one && git push -q -u origin main",
+        );
         sh(&tmp, "git clone -q origin.git b && cd b && echo 2 > f && git commit -qam two && git push -q");
-        let repo = Repo {
-            root: tmp.join("a"),
-            build: vec!["sh".into(), "-c".into(), "touch built".into()],
-        };
+        let repo = Repo { root: tmp.join("a"), build: vec!["sh".into(), "-c".into(), "touch built".into()] };
         let shared = Shared::new();
         let running = repo.commit("HEAD").unwrap();
         shared.0.lock().unwrap().running = Some(running.clone());
@@ -847,10 +790,7 @@ mod tests {
         assert_eq!(repo.commit("HEAD").unwrap().title, "two");
 
         // 主執行緒: 倒數, 時間到要求重新啟動
-        let mut p = Update {
-            shared: shared.clone(),
-            cluster: cluster::Shared::new(),
-        };
+        let mut p = Update { shared: shared.clone(), cluster: cluster::Shared::new() };
         let mut ctx = Ctx::new();
         p.on_tick(&mut ctx);
         assert!(matches!(shared.0.lock().unwrap().phase, Phase::Countdown(_)));

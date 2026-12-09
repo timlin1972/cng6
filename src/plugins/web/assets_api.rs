@@ -108,7 +108,7 @@ async fn update_account(State(s): State<Shared>, Path(id): Path<String>, Json(a)
 }
 
 async fn reorder(State(s): State<Shared>, Json(ids): Json<Vec<String>>) -> Response {
-    reply(blocking(move || s.reorder(&ids).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.reorder(&ids).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn set_icon(State(s): State<Shared>, Path(id): Path<String>, body: Bytes) -> Response {
@@ -116,19 +116,26 @@ async fn set_icon(State(s): State<Shared>, Path(id): Path<String>, body: Bytes) 
 }
 
 async fn clear_icon(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    reply(blocking(move || s.clear_icon(&id).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.clear_icon(&id).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn icon(State(s): State<Shared>, Path(id): Path<String>) -> Response {
     match s.icon(&id) {
         // 網址帶版本號, 換圖示就換網址, 可以放心快取
-        Some(png) => ([(axum::http::header::CONTENT_TYPE, "image/png"), (axum::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable")], png).into_response(),
+        Some(png) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "image/png"),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+            ],
+            png,
+        )
+            .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
 async fn delete_account(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    reply(blocking(move || s.delete_account(&id).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.delete_account(&id).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn txns(State(s): State<Shared>, Path(id): Path<String>) -> Response {
@@ -144,7 +151,7 @@ async fn update_txn(State(s): State<Shared>, Path(id): Path<String>, Json(t): Js
 }
 
 async fn delete_txn(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    reply(blocking(move || s.delete_txn(&id).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.delete_txn(&id).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn add_checkpoint(State(s): State<Shared>, Path(id): Path<String>, Json(c): Json<CheckpointInput>) -> Response {
@@ -152,7 +159,7 @@ async fn add_checkpoint(State(s): State<Shared>, Path(id): Path<String>, Json(c)
 }
 
 async fn delete_checkpoint(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    reply(blocking(move || s.delete_checkpoint(&id).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.delete_checkpoint(&id).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn set_categories(State(s): State<Shared>, Json(list): Json<Vec<Category>>) -> Response {
@@ -165,8 +172,19 @@ struct ScanQ {
 }
 
 async fn scan(State(s): State<Shared>, Query(q): Query<ScanQ>, headers: HeaderMap, body: Bytes) -> Response {
-    let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif" | "application/pdf") {
+    let mime = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        mime.as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif" | "application/pdf"
+    ) {
         return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)或 PDF");
     }
     if body.is_empty() {
@@ -176,16 +194,24 @@ async fn scan(State(s): State<Shared>, Query(q): Query<ScanQ>, headers: HeaderMa
         return err("這個檔案不是 PDF");
     }
     // PDF 的密碼放在 header(不放網址, 免得留在記錄裡), 用 encodeURIComponent 編過
-    let password = headers.get("x-pdf-password").and_then(|v| v.to_str().ok()).map(crate::plugins::books::epub::percent_decode).unwrap_or_default();
+    let password = headers
+        .get("x-pdf-password")
+        .and_then(|v| v.to_str().ok())
+        .map(crate::plugins::books::epub::percent_decode)
+        .unwrap_or_default();
     let r = tokio::task::spawn_blocking(move || {
-        use crate::plugins::assets::scan::{unlock_pdf, Unlock};
+        use crate::plugins::assets::scan::{Unlock, unlock_pdf};
         let opened = if mime == "application/pdf" {
             match unlock_pdf(&body, &password) {
                 Unlock::Plain => None,
                 Unlock::Opened(d) => Some(d),
                 Unlock::NeedPassword { wrong } => {
                     let msg = if wrong { "密碼不對" } else { "這個 PDF 有密碼" };
-                    return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg, "need_password": true, "wrong": wrong }))).into_response();
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "error": msg, "need_password": true, "wrong": wrong })),
+                    )
+                        .into_response();
                 }
                 Unlock::Failed(e) => return err(e),
             }
@@ -219,11 +245,11 @@ async fn update_transfer(State(s): State<Shared>, Path(link): Path<String>, Json
 }
 
 async fn delete_transfer(State(s): State<Shared>, Path(link): Path<String>) -> Response {
-    reply(blocking(move || s.delete_transfer(&link).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.delete_transfer(&link).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn unlink_transfer(State(s): State<Shared>, Path(link): Path<String>) -> Response {
-    reply(blocking(move || s.unlink_transfer(&link).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.unlink_transfer(&link).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn candidates(State(s): State<Shared>, Path(id): Path<String>) -> Response {
@@ -301,7 +327,7 @@ async fn update_trade(State(s): State<Shared>, Path(id): Path<String>, Json(t): 
 }
 
 async fn delete_trade(State(s): State<Shared>, Path(id): Path<String>) -> Response {
-    reply(blocking(move || s.delete_trade(&id).map(|_| json!({ "ok": true }))).await)
+    reply(blocking(move || s.delete_trade(&id).map(|()| json!({ "ok": true }))).await)
 }
 
 #[derive(Deserialize)]
@@ -318,7 +344,15 @@ async fn lookup(State(s): State<Shared>, Path(id): Path<String>, Query(q): Query
 }
 
 async fn stock_scan(State(s): State<Shared>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    let mime = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif") {
         return err("請上傳截圖(PNG、JPEG、WebP 或 HEIC)");
     }

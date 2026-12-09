@@ -60,8 +60,9 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:發票日期|開立日期|開立時間|開立日|交易日期|日期)\s*[:：]?\s*(\d{3,4})\s*[/\-.年]\s*(\d{1,2})\s*[/\-.月]\s*(\d{1,2})").unwrap()
 });
 /// 中獎通知的表格一列: 發票號碼 | 中獎獎別 | 中獎金額(號碼中間 4 碼會被遮住, 例如 CU8****435)
-static WIN_ROW: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"([A-Z]{2})[-－]?([\d*]{8})[\s|]*([^\s|\d*][^\s|]{0,19}獎)[\s|]*([\d,]{2,12})").unwrap());
+static WIN_ROW: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"([A-Z]{2})[-－]?([\d*]{8})[\s|]*([^\s|\d*][^\s|]{0,19}獎)[\s|]*([\d,]{2,12})").unwrap()
+});
 static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:總計|總金額|發票金額|應付金額|合計|金額|Total)\s*[:：]?\s*(?:NT\$|NTD|TWD|\$|新台幣|新臺幣)?\s*([\d,]{1,12})").unwrap()
 });
@@ -121,12 +122,7 @@ pub fn find_in_text(text: &str, received: NaiveDate) -> Vec<Found> {
             f.amount = f.amount.or(amount);
             continue;
         }
-        out.push(Found {
-            number,
-            period,
-            date,
-            amount,
-        });
+        out.push(Found { number, period, date, amount });
     }
     out
 }
@@ -152,7 +148,7 @@ fn pdf_text(data: &[u8], password: Option<&str>) -> Option<String> {
 fn raw_header_big5(raw: &[u8], name: &str) -> Option<String> {
     let end = raw.windows(4).position(|w| w == b"\r\n\r\n").or_else(|| raw.windows(2).position(|w| w == b"\n\n"))?;
     let head = &raw[..end];
-    let lower: Vec<u8> = head.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let lower: Vec<u8> = head.iter().map(u8::to_ascii_lowercase).collect();
     let key = format!("\n{}:", name.to_ascii_lowercase());
     let start = lower.windows(key.len()).position(|w| w == key.as_bytes())? + key.len();
     let mut v = Vec::new();
@@ -183,11 +179,8 @@ pub fn scan(raw: &[u8], received: i64, password: &dyn Fn(&str) -> Option<String>
         .and_then(|l| l.first())
         .map(|a| a.name().or(a.address()).unwrap_or("").to_string())
         .unwrap_or_default();
-    r.from_addr = msg
-        .from()
-        .and_then(|l| l.first())
-        .and_then(|a| a.address().map(|s| s.to_lowercase()))
-        .unwrap_or_default();
+    r.from_addr =
+        msg.from().and_then(|l| l.first()).and_then(|a| a.address().map(str::to_lowercase)).unwrap_or_default();
     let pdf_pw = password(&r.from_addr);
     if r.subject.contains('\u{FFFD}')
         && let Some(s) = raw_header_big5(raw, "Subject")
@@ -224,9 +217,15 @@ pub fn scan(raw: &[u8], received: i64, password: &dyn Fn(&str) -> Option<String>
                 None => r.locked_pdf = true,
             }
         } else if ct == "text/html" || name.ends_with(".html") || name.ends_with(".htm") {
-            texts.push(mail_parser::html_to_text(&String::from_utf8_lossy(&p.text().map(|t| t.into_owned().into_bytes()).unwrap_or_else(|| data.to_vec()))));
+            texts.push(mail_parser::html_to_text(&String::from_utf8_lossy(
+                &p.text().map(|t| t.into_owned().into_bytes()).unwrap_or_else(|| data.to_vec()),
+            )));
         } else if ct.starts_with("text/") || name.ends_with(".txt") {
-            texts.push(p.text().map(|t| t.into_owned()).unwrap_or_else(|| String::from_utf8_lossy(&data).into_owned()));
+            texts.push(
+                p.text()
+                    .map(std::borrow::Cow::into_owned)
+                    .unwrap_or_else(|| String::from_utf8_lossy(&data).into_owned()),
+            );
         }
     }
     for t in &texts {
@@ -348,7 +347,16 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>\u{60a8}\u{7684}\u{624b}\u{6a5f
         std::fs::write(&ps, "%!PS\n/Helvetica findfont 12 scalefont setfont 72 700 moveto (Invoice AB-12345678 115/09/10) show showpage\n").unwrap();
         let pdf = dir.join("a.pdf");
         let ok = std::process::Command::new("gs")
-            .args(["-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=pdfwrite", "-sOwnerPassword=o", "-sUserPassword=pw1", "-dEncryptionR=3", "-dKeyLength=128"])
+            .args([
+                "-q",
+                "-dNOPAUSE",
+                "-dBATCH",
+                "-sDEVICE=pdfwrite",
+                "-sOwnerPassword=o",
+                "-sUserPassword=pw1",
+                "-dEncryptionR=3",
+                "-dKeyLength=128",
+            ])
             .arg(format!("-sOutputFile={}", pdf.display()))
             .arg(&ps)
             .status()
@@ -375,4 +383,3 @@ Content-Type: text/html; charset=utf-8\r\n\r\n<p>\u{60a8}\u{7684}\u{624b}\u{6a5f
         assert!(s.invoices.is_empty() && s.likely);
     }
 }
-

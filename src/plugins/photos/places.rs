@@ -36,7 +36,8 @@ fn index() -> &'static Index {
         let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for line in DATA.lines().filter(|l| !l.starts_with('#')) {
             let mut c = line.split('\t');
-            let (Some(kind), Some(name), Some(lat), Some(lng), Some(pop)) = (c.next(), c.next(), c.next(), c.next(), c.next())
+            let (Some(kind), Some(name), Some(lat), Some(lng), Some(pop)) =
+                (c.next(), c.next(), c.next(), c.next(), c.next())
             else {
                 continue;
             };
@@ -81,7 +82,10 @@ pub fn name(lat: f64, lng: f64) -> Option<&'static str> {
                     }
                     continue;
                 }
-                if p.pop >= BIG && d <= BIG_KM && big.is_none_or(|(bd, bp)| p.pop > bp.pop || (p.pop == bp.pop && d < bd)) {
+                if p.pop >= BIG
+                    && d <= BIG_KM
+                    && big.is_none_or(|(bd, bp)| p.pop > bp.pop || (p.pop == bp.pop && d < bd))
+                {
                     big = Some((d, p));
                 }
                 if d <= NEAR_KM && near.is_none_or(|(nd, _)| d < nd) {

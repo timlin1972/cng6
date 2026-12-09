@@ -103,7 +103,9 @@ pub fn gmail_query(q: &str) -> String {
         }
         // op:值 → 只展開值
         let (op, val) = match tok.split_once(':') {
-            Some((op, v)) if !op.is_empty() && op.chars().all(|c| c.is_ascii_alphabetic() || c == '_') => (format!("{op}:"), v.to_string()),
+            Some((op, v)) if !op.is_empty() && op.chars().all(|c| c.is_ascii_alphabetic() || c == '_') => {
+                (format!("{op}:"), v.to_string())
+            }
             _ => (String::new(), tok.clone()),
         };
         let quoted = val.len() >= 2 && val.starts_with('"') && val.ends_with('"');
@@ -113,7 +115,8 @@ pub fn gmail_query(q: &str) -> String {
             out.push(tok);
             continue;
         }
-        let alts: Vec<String> = vs.iter().map(|v| if quoted { format!("{op}\"{v}\"") } else { format!("{op}{v}") }).collect();
+        let alts: Vec<String> =
+            vs.iter().map(|v| if quoted { format!("{op}\"{v}\"") } else { format!("{op}{v}") }).collect();
         out.push(format!("{{{}}}", alts.join(" ")));
     }
     out.join(" ")

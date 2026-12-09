@@ -8,12 +8,6 @@
 "use strict";
 
 const OldplaceApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const COLORS = ["#e0571f", "#2f7de1", "#1f9e5a", "#9b4dca", "#d4a10a", "#d6336c", "#138496", "#6c6f7a"];
   const RIVER = "#1d6fe0";
   const KIND = { region: "區域", river: "河川", point: "地點" };

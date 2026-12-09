@@ -85,11 +85,7 @@ impl Session {
         let from = from.clamp(out.start, end);
         let skip = (from - out.start) as usize;
         let data: Vec<u8> = out.buf.iter().skip(skip).take(MAX_CHUNK).copied().collect();
-        Chunk {
-            next: from + data.len() as u64,
-            data,
-            ended: self.ended(),
-        }
+        Chunk { next: from + data.len() as u64, data, ended: self.ended() }
     }
 
     /// 等到有新的輸出(或結束、逾時)再回傳
@@ -203,10 +199,7 @@ impl Shared {
         if !s.is_empty() {
             return s;
         }
-        std::env::var("SHELL")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/bin/bash".into())
+        std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/bash".into())
     }
 
     fn log(&self, text: String) {
@@ -234,10 +227,7 @@ impl Shared {
             created: chrono::Utc::now().timestamp(),
             master: pty.master,
             pid,
-            out: Mutex::new(Out {
-                buf: VecDeque::new(),
-                start: 0,
-            }),
+            out: Mutex::new(Out { buf: VecDeque::new(), start: 0 }),
             notify: tokio::sync::Notify::new(),
             ended: AtomicBool::new(false),
             last_seen: Mutex::new(Instant::now()),
@@ -254,10 +244,8 @@ impl Shared {
                 s.ended.store(true, Ordering::Relaxed);
                 s.notify.notify_waiters();
                 let code = child.wait().ok().and_then(|st| st.code());
-                shared.log(format!(
-                    "terminal: #{id} 已結束{}",
-                    code.map_or(String::new(), |c| format!(" (結束碼 {c})"))
-                ));
+                shared
+                    .log(format!("terminal: #{id} 已結束{}", code.map_or(String::new(), |c| format!(" (結束碼 {c})"))));
             })
             .map_err(|e| e.to_string())?;
         self.log(format!("terminal: #{id} 已開啟 ({shell}, {who})"));
@@ -347,7 +335,8 @@ fn read_loop(mut reader: File, s: &Session) {
                 }
                 s.notify.notify_waiters();
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            // 被訊號打斷: 再讀一次
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             // shell 結束時 PTY 會回 EIO
             Err(_) => break,
         }
@@ -361,10 +350,7 @@ pub struct Terminal {
 
 impl Terminal {
     pub fn new(shared: Shared) -> Self {
-        Self {
-            shared,
-            last_cleanup: Instant::now(),
-        }
+        Self { shared, last_cleanup: Instant::now() }
     }
 }
 
@@ -389,22 +375,14 @@ impl Plugin for Terminal {
     }
 
     fn help(&self) -> Vec<(&str, &str)> {
-        vec![
-            ("list", "列出開著的終端機"),
-            ("kill <id>", "結束一個終端機"),
-            ("kill all", "結束全部"),
-        ]
+        vec![("list", "列出開著的終端機"), ("kill <id>", "結束一個終端機"), ("kill all", "結束全部")]
     }
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
             ["kill"] => {
-                let mut v: Vec<(String, String)> = self
-                    .shared
-                    .list()
-                    .into_iter()
-                    .map(|s| (s.id.to_string(), String::new()))
-                    .collect();
+                let mut v: Vec<(String, String)> =
+                    self.shared.list().into_iter().map(|s| (s.id.to_string(), String::new())).collect();
                 v.push(("all".into(), "結束全部".into()));
                 v
             }

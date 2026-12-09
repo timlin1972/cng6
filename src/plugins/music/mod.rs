@@ -172,7 +172,7 @@ impl Shared {
                 let (sub, _) = library::split_path(&name);
                 let tmp = dir.join(sub).join(format!(".{base}.lrc.tmp"));
                 std::fs::write(&tmp, text)
-                    .and_then(|_| std::fs::rename(&tmp, dir.join(&name)))
+                    .and_then(|()| std::fs::rename(&tmp, dir.join(&name)))
                     .map_err(|e| format!("無法儲存歌詞: {e}"))?;
                 edit_miss(&|m| {
                     m.remove(file);
@@ -261,34 +261,15 @@ impl Shared {
     }
 
     pub fn jobs(&self) -> Vec<JobView> {
-        self.0
-            .jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|j| j.view.clone())
-            .collect()
+        self.0.jobs.lock().unwrap().iter().map(|j| j.view.clone()).collect()
     }
 
     fn running_jobs(&self) -> usize {
-        self.0
-            .jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|j| matches!(j.view.state, JobState::Running { .. }))
-            .count()
+        self.0.jobs.lock().unwrap().iter().filter(|j| matches!(j.view.state, JobState::Running { .. })).count()
     }
 
     fn update_job(&self, id: u64, f: impl FnOnce(&mut Job)) {
-        if let Some(j) = self
-            .0
-            .jobs
-            .lock()
-            .unwrap()
-            .iter_mut()
-            .find(|j| j.view.id == id)
-        {
+        if let Some(j) = self.0.jobs.lock().unwrap().iter_mut().find(|j| j.view.id == id) {
             f(j);
         }
     }
@@ -296,8 +277,7 @@ impl Shared {
     /// 開始下載, 回傳工作編號
     fn download(&self, url: &str) -> Result<u64, String> {
         let dir = self.dir();
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("無法建立資料夾 {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾 {}: {e}", dir.display()))?;
         let langs = self.0.sub_langs.read().unwrap().clone();
         let mut cmd = Command::new("yt-dlp");
         cmd.current_dir(&dir)
@@ -334,9 +314,7 @@ impl Shared {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("無法執行 yt-dlp: {e} (請確認已安裝 yt-dlp)"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("無法執行 yt-dlp: {e} (請確認已安裝 yt-dlp)"))?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let child = Arc::new(Mutex::new(child));
@@ -347,11 +325,7 @@ impl Shared {
                 id,
                 url: url.to_string(),
                 title: url.to_string(),
-                state: JobState::Running {
-                    percent: 0.0,
-                    eta: String::new(),
-                    phase: "準備中".into(),
-                },
+                state: JobState::Running { percent: 0.0, eta: String::new(), phase: "準備中".into() },
             },
             child: Some(Arc::clone(&child)),
             notified: false,
@@ -381,31 +355,31 @@ impl Shared {
                 }
             }
             let status = child.lock().unwrap().wait();
-            let state =
-                match (status, file) {
-                    (Ok(s), Some(f)) if s.success() => JobState::Done { file: f },
-                    _ => {
-                        let canceled =
-                            shared.0.jobs.lock().unwrap().iter().any(|j| {
-                                j.view.id == id && matches!(j.view.state, JobState::Canceled)
-                            });
-                        if canceled {
-                            JobState::Canceled
-                        } else {
-                            let e = errors.lock().unwrap();
-                            let msg = e
-                                .iter()
-                                .rev()
-                                .find(|l| l.contains("ERROR"))
-                                .or_else(|| e.last())
-                                .cloned()
-                                .unwrap_or_else(|| "下載失敗".into());
-                            JobState::Failed {
-                                error: msg.trim_start_matches("ERROR: ").to_string(),
-                            }
-                        }
+            let state = match (status, file) {
+                (Ok(s), Some(f)) if s.success() => JobState::Done { file: f },
+                _ => {
+                    let canceled = shared
+                        .0
+                        .jobs
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|j| j.view.id == id && matches!(j.view.state, JobState::Canceled));
+                    if canceled {
+                        JobState::Canceled
+                    } else {
+                        let e = errors.lock().unwrap();
+                        let msg = e
+                            .iter()
+                            .rev()
+                            .find(|l| l.contains("ERROR"))
+                            .or_else(|| e.last())
+                            .cloned()
+                            .unwrap_or_else(|| "下載失敗".into());
+                        JobState::Failed { error: msg.trim_start_matches("ERROR: ").to_string() }
                     }
-                };
+                }
+            };
             shared.update_job(id, |j| {
                 j.view.state = state;
                 j.child = None;
@@ -421,25 +395,12 @@ impl Shared {
             let t = t.to_string();
             self.update_job(id, |j| j.view.title = t);
         } else if let Some(p) = line.strip_prefix("[file] ") {
-            *file = PathBuf::from(p)
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned());
+            *file = PathBuf::from(p).file_name().map(|f| f.to_string_lossy().into_owned());
         } else if let Some(rest) = line.strip_prefix("[cng6] ") {
             let (pct, eta) = rest.split_once('|').unwrap_or((rest, ""));
-            let percent = pct
-                .trim()
-                .trim_end_matches('%')
-                .trim()
-                .parse()
-                .unwrap_or(0.0);
+            let percent = pct.trim().trim_end_matches('%').trim().parse().unwrap_or(0.0);
             let eta = eta.trim().to_string();
-            self.update_job(id, |j| {
-                j.view.state = JobState::Running {
-                    percent,
-                    eta,
-                    phase: "下載中".into(),
-                }
-            });
+            self.update_job(id, |j| j.view.state = JobState::Running { percent, eta, phase: "下載中".into() });
         } else if line.starts_with("[ExtractAudio]")
             || line.starts_with("[ThumbnailsConvertor]")
             || line.starts_with("[SubtitlesConvertor]")
@@ -456,10 +417,7 @@ impl Shared {
     fn cancel(&self, id: u64) -> Result<(), String> {
         let child = {
             let mut jobs = self.0.jobs.lock().unwrap();
-            let job = jobs
-                .iter_mut()
-                .find(|j| j.view.id == id)
-                .ok_or_else(|| format!("沒有下載工作 #{id}"))?;
+            let job = jobs.iter_mut().find(|j| j.view.id == id).ok_or_else(|| format!("沒有下載工作 #{id}"))?;
             if !matches!(job.view.state, JobState::Running { .. }) {
                 return Err(format!("下載工作 #{id} 已經結束"));
             }
@@ -483,18 +441,11 @@ impl Music {
     }
 
     fn track_names(&self) -> Vec<(String, String)> {
-        self.shared
-            .tracks()
-            .into_iter()
-            .map(|t| (t.file, t.title))
-            .collect()
+        self.shared.tracks().into_iter().map(|t| (t.file, t.title)).collect()
     }
 
     fn playlist_names(&self) -> Vec<(String, String)> {
-        library::playlists(&self.shared.dir())
-            .into_iter()
-            .map(|(n, f)| (n, format!("{} 首", f.len())))
-            .collect()
+        library::playlists(&self.shared.dir()).into_iter().map(|(n, f)| (n, format!("{} 首", f.len()))).collect()
     }
 
     fn cmd_playlist(&mut self, args: &[&str], ctx: &mut Ctx) {
@@ -530,7 +481,7 @@ impl Music {
                     Err(format!("播放清單 '{name}' 已經存在"))
                 } else {
                     library::write_playlist(&dir, name, &[])
-                        .map(|_| format!("已建立播放清單 {name}"))
+                        .map(|()| format!("已建立播放清單 {name}"))
                         .map_err(|e| e.to_string())
                 }
             }
@@ -539,7 +490,7 @@ impl Music {
                     Err(format!("沒有播放清單 '{name}'"))
                 } else {
                     std::fs::remove_file(library::playlist_path(&dir, name))
-                        .map(|_| format!("已刪除播放清單 {name}(歌曲沒有被刪除)"))
+                        .map(|()| format!("已刪除播放清單 {name}(歌曲沒有被刪除)"))
                         .map_err(|e| e.to_string())
                 }
             }
@@ -549,59 +500,46 @@ impl Music {
                 } else if !library::is_playlist_name(new) || exists(new) {
                     Err(format!("'{new}' 不能使用(名稱不合法或已經存在)"))
                 } else {
-                    std::fs::rename(
-                        library::playlist_path(&dir, old),
-                        library::playlist_path(&dir, new),
-                    )
-                    .map(|_| format!("播放清單 {old} 已改名為 {new}"))
-                    .map_err(|e| e.to_string())
+                    std::fs::rename(library::playlist_path(&dir, old), library::playlist_path(&dir, new))
+                        .map(|()| format!("播放清單 {old} 已改名為 {new}"))
+                        .map_err(|e| e.to_string())
                 }
             }
             ["add", name, file] => match lists.get(*name) {
                 None => Err(format!("沒有播放清單 '{name}'")),
-                Some(_) if !dir.join(file).is_file() || !library::is_audio(file) => {
-                    Err(format!("沒有音樂檔 '{file}'"))
-                }
-                Some(files) if files.iter().any(|f| f == file) => {
-                    Err(format!("'{file}' 已經在 {name} 裡"))
-                }
+                Some(_) if !dir.join(file).is_file() || !library::is_audio(file) => Err(format!("沒有音樂檔 '{file}'")),
+                Some(files) if files.iter().any(|f| f == file) => Err(format!("'{file}' 已經在 {name} 裡")),
                 Some(files) => {
                     let mut files = files.clone();
                     files.push(file.to_string());
                     library::write_playlist(&dir, name, &files)
-                        .map(|_| format!("已加入 {name}: {file}"))
+                        .map(|()| format!("已加入 {name}: {file}"))
                         .map_err(|e| e.to_string())
                 }
             },
             ["remove", name, file] => match lists.get(*name) {
                 None => Err(format!("沒有播放清單 '{name}'")),
-                Some(files) if !files.iter().any(|f| f == file) => {
-                    Err(format!("'{file}' 不在 {name} 裡"))
-                }
+                Some(files) if !files.iter().any(|f| f == file) => Err(format!("'{file}' 不在 {name} 裡")),
                 Some(files) => {
                     let files: Vec<String> = files.iter().filter(|f| f != file).cloned().collect();
                     library::write_playlist(&dir, name, &files)
-                        .map(|_| format!("已從 {name} 移除: {file}"))
+                        .map(|()| format!("已從 {name} 移除: {file}"))
                         .map_err(|e| e.to_string())
                 }
             },
             // 調整順序: 把第 from 首移到第 to 首(從 1 開始)
-            ["move", name, from, to] => {
-                match (lists.get(*name), from.parse::<usize>(), to.parse::<usize>()) {
-                    (None, ..) => Err(format!("沒有播放清單 '{name}'")),
-                    (Some(files), Ok(a), Ok(b))
-                        if (1..=files.len()).contains(&a) && (1..=files.len()).contains(&b) =>
-                    {
-                        let mut files = files.clone();
-                        let f = files.remove(a - 1);
-                        files.insert(b - 1, f);
-                        library::write_playlist(&dir, name, &files)
-                            .map(|_| format!("{name}: 第 {a} 首移到第 {b} 首"))
-                            .map_err(|e| e.to_string())
-                    }
-                    _ => Err("用法: music playlist move <name> <from> <to> (從 1 開始)".into()),
+            ["move", name, from, to] => match (lists.get(*name), from.parse::<usize>(), to.parse::<usize>()) {
+                (None, ..) => Err(format!("沒有播放清單 '{name}'")),
+                (Some(files), Ok(a), Ok(b)) if (1..=files.len()).contains(&a) && (1..=files.len()).contains(&b) => {
+                    let mut files = files.clone();
+                    let f = files.remove(a - 1);
+                    files.insert(b - 1, f);
+                    library::write_playlist(&dir, name, &files)
+                        .map(|()| format!("{name}: 第 {a} 首移到第 {b} 首"))
+                        .map_err(|e| e.to_string())
                 }
-            }
+                _ => Err("用法: music playlist move <name> <from> <to> (從 1 開始)".into()),
+            },
             _ => Err("用法: 輸入 'help music' 查看".into()),
         };
         match result {
@@ -639,24 +577,12 @@ impl Plugin for Music {
     fn help(&self) -> Vec<(&str, &str)> {
         vec![
             ("list [keyword]", "列出歌曲(可以用關鍵字篩選)"),
-            (
-                "download <url>",
-                "從 YouTube 下載最高音質的音訊、封面與歌詞",
-            ),
+            ("download <url>", "從 YouTube 下載最高音質的音訊、封面與歌詞"),
             ("downloads", "下載工作與進度"),
             ("cancel <id>", "取消下載"),
-            (
-                "delete <file>",
-                "刪除歌曲(含封面與歌詞, 也會從播放清單移除)",
-            ),
-            (
-                "rename <file> <新檔名>",
-                "歌曲改檔名(封面、歌詞一起改, 播放清單跟著更新)",
-            ),
-            (
-                "tag <file> <title|artist|album> [value]",
-                "修改歌名/歌手/專輯(寫入音樂檔), 不寫內容表示清除",
-            ),
+            ("delete <file>", "刪除歌曲(含封面與歌詞, 也會從播放清單移除)"),
+            ("rename <file> <新檔名>", "歌曲改檔名(封面、歌詞一起改, 播放清單跟著更新)"),
+            ("tag <file> <title|artist|album> [value]", "修改歌名/歌手/專輯(寫入音樂檔), 不寫內容表示清除"),
             ("playlist list", "列出播放清單"),
             ("playlist show <name>", "播放清單的歌曲"),
             ("playlist create <name>", "建立播放清單"),
@@ -673,10 +599,7 @@ impl Plugin for Music {
         match args {
             ["delete" | "tag" | "rename"] => self.track_names(),
             ["rename", _] => vec![("<新檔名>".into(), "副檔名可以省略".into())],
-            ["tag", _] => library::TAG_FIELDS
-                .iter()
-                .map(|(f, d)| (f.to_string(), d.to_string()))
-                .collect(),
+            ["tag", _] => library::TAG_FIELDS.iter().map(|(f, d)| (f.to_string(), d.to_string())).collect(),
             ["tag", _, _] => vec![("[value]".into(), "新的內容, 不寫表示清除".into())],
             ["cancel"] => self
                 .shared
@@ -685,10 +608,7 @@ impl Plugin for Music {
                 .filter(|j| matches!(j.state, JobState::Running { .. }))
                 .map(|j| (j.id.to_string(), j.title))
                 .collect(),
-            [
-                "playlist",
-                "show" | "delete" | "rename" | "add" | "remove" | "move",
-            ] => self.playlist_names(),
+            ["playlist", "show" | "delete" | "rename" | "add" | "remove" | "move"] => self.playlist_names(),
             ["playlist", "add", _] => self.track_names(),
             ["playlist", "remove", name] => library::playlists(&self.shared.dir())
                 .remove(*name)
@@ -753,11 +673,7 @@ impl Plugin for Music {
                     })
                     .collect();
                 for t in &tracks {
-                    let artist = if t.artist.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" — {}", t.artist)
-                    };
+                    let artist = if t.artist.is_empty() { String::new() } else { format!(" — {}", t.artist) };
                     ctx.info(format!(
                         "  {}{artist}  [{}:{:02}]",
                         t.title,
@@ -768,9 +684,7 @@ impl Plugin for Music {
                 ctx.info(format!("  共 {} 首", tracks.len()));
             }
             ["download", url] => match self.shared.download(url) {
-                Ok(id) => ctx.info(format!(
-                    "開始下載 #{id}: {url} (用 'music downloads' 查看進度)"
-                )),
+                Ok(id) => ctx.info(format!("開始下載 #{id}: {url} (用 'music downloads' 查看進度)")),
                 Err(e) => ctx.error(e),
             },
             ["download", ..] => ctx.error("用法: music download <url>"),
@@ -781,18 +695,10 @@ impl Plugin for Music {
                 }
                 for j in jobs {
                     let state = match &j.state {
-                        JobState::Running {
-                            percent,
-                            eta,
-                            phase,
-                        } => {
+                        JobState::Running { percent, eta, phase } => {
                             format!(
                                 "{phase} {percent:.0}%{}",
-                                if eta.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" 剩 {eta}")
-                                }
+                                if eta.is_empty() { String::new() } else { format!(" 剩 {eta}") }
                             )
                         }
                         JobState::Done { file } => format!("完成 → {file}"),
@@ -811,10 +717,7 @@ impl Plugin for Music {
             },
             ["delete", file] => {
                 let dir = self.shared.dir();
-                if !library::is_safe_path(file)
-                    || !library::is_audio(file)
-                    || !dir.join(file).is_file()
-                {
+                if !library::is_safe_path(file) || !library::is_audio(file) || !dir.join(file).is_file() {
                     ctx.error(format!("沒有音樂檔 '{file}'"));
                     return;
                 }
@@ -823,8 +726,7 @@ impl Plugin for Music {
                         // 從所有播放清單移除
                         for (name, files) in library::playlists(&dir) {
                             if files.iter().any(|f| f == file) {
-                                let kept: Vec<String> =
-                                    files.into_iter().filter(|f| f != file).collect();
+                                let kept: Vec<String> = files.into_iter().filter(|f| f != file).collect();
                                 let _ = library::write_playlist(&dir, &name, &kept);
                             }
                         }
@@ -840,21 +742,16 @@ impl Plugin for Music {
                     Err(e) => ctx.error(format!("無法刪除 {file}: {e}")),
                 }
             }
-            ["rename", file, new @ ..] if !new.is_empty() => {
-                match self.shared.rename(file, &new.join(" ")) {
-                    Ok(to) if to == *file => ctx.info("檔名沒有改變"),
-                    Ok(to) => ctx.info(format!("已改名: {file} → {to}")),
-                    Err(e) => ctx.error(e),
-                }
-            }
+            ["rename", file, new @ ..] if !new.is_empty() => match self.shared.rename(file, &new.join(" ")) {
+                Ok(to) if to == *file => ctx.info("檔名沒有改變"),
+                Ok(to) => ctx.info(format!("已改名: {file} → {to}")),
+                Err(e) => ctx.error(e),
+            },
             ["tag", file, field, value @ ..] => {
                 let value = value.join(" ");
                 match self.shared.set_tag(file, field, &value) {
                     Ok(()) => {
-                        let name = library::TAG_FIELDS
-                            .iter()
-                            .find(|(f, _)| f == field)
-                            .map_or(*field, |(_, n)| *n);
+                        let name = library::TAG_FIELDS.iter().find(|(f, _)| f == field).map_or(*field, |(_, n)| *n);
                         if value.trim().is_empty() {
                             ctx.info(format!("{file}: 已清除{name}"));
                         } else {
@@ -870,10 +767,7 @@ impl Plugin for Music {
                 let size: u64 = tracks.iter().map(|t| t.size).sum();
                 ctx.info(format!("資料夾:   {}", self.shared.dir().display()));
                 ctx.info(format!("歌曲:     {} 首, {}", tracks.len(), fmt_size(size)));
-                ctx.info(format!(
-                    "播放清單: {} 個",
-                    library::playlists(&self.shared.dir()).len()
-                ));
+                ctx.info(format!("播放清單: {} 個", library::playlists(&self.shared.dir()).len()));
                 ctx.info(format!("下載中:   {}", self.shared.running_jobs()));
             }
             _ => ctx.error("用法: 輸入 'help music' 查看"),
@@ -888,17 +782,14 @@ impl Plugin for Music {
                 JobState::Running { .. } => continue,
                 JobState::Done { file } => ctx.info(format!("music: 下載完成 {file}")),
                 JobState::Failed { error } => {
-                    ctx.error(format!("music: 下載失敗 {}: {error}", j.view.title))
+                    ctx.error(format!("music: 下載失敗 {}: {error}", j.view.title));
                 }
                 JobState::Canceled => ctx.warn(format!("music: 已取消下載 {}", j.view.title)),
             }
             j.notified = true;
         }
         // 只保留最近 20 個已結束的工作
-        let finished = jobs
-            .iter()
-            .filter(|j| !matches!(j.view.state, JobState::Running { .. }))
-            .count();
+        let finished = jobs.iter().filter(|j| !matches!(j.view.state, JobState::Running { .. })).count();
         if finished > 20 {
             let mut drop = finished - 20;
             jobs.retain(|j| {
@@ -935,12 +826,7 @@ impl Plugin for Music {
         ]);
         for j in self.shared.jobs() {
             if let JobState::Running { percent, phase, .. } = j.state {
-                card = card.meter(
-                    j.title,
-                    percent / 100.0,
-                    format!("{phase} {percent:.0}%"),
-                    None,
-                );
+                card = card.meter(j.title, percent / 100.0, format!("{phase} {percent:.0}%"), None);
             }
         }
         if running > 0 {

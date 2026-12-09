@@ -17,10 +17,7 @@ struct Info {
 pub async fn info(State(shared): State<Shared>) -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(Info {
-            local: worldclock::local_tz().name().to_string(),
-            zones: shared.zones(),
-        }),
+        Json(Info { local: worldclock::local_tz().name().to_string(), zones: shared.zones() }),
     )
         .into_response()
 }

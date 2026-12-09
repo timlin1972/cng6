@@ -120,7 +120,7 @@ mod tests {
         assert!(in_quote(r#"echo "what"#));
         assert!(!in_quote(r#"echo "what""#));
         assert!(in_quote(r#"echo "it's"#));
-        assert!(!in_quote(r#"echo it\'s"#));
+        assert!(!in_quote(r"echo it\'s"));
         assert!(in_quote(r#"echo "a \" b"#));
     }
 }

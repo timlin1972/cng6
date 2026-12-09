@@ -35,13 +35,6 @@ const SettingsApp = (() => {
     return r.json();
   }
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   // 設定的控制項種類: 依預設值判斷
   function kindOf(row) {
     if (row.key.endsWith(".rect")) return "rect";

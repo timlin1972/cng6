@@ -22,11 +22,7 @@ pub struct WebMeta {
 
 impl WebMeta {
     pub fn new(title: impl Into<String>, icon: &'static str, color: &'static str) -> Self {
-        Self {
-            title: title.into(),
-            icon,
-            color,
-        }
+        Self { title: title.into(), icon, color }
     }
 }
 
@@ -90,11 +86,7 @@ pub enum Widget {
     /// 連結(例如網址)
     Link { label: String, url: String },
     /// 開關: 切換時執行 `settings set <setting> true|false`
-    Toggle {
-        label: String,
-        setting: String,
-        value: bool,
-    },
+    Toggle { label: String, setting: String, value: bool },
     /// 一排按鈕: 按下時執行指令
     Buttons { buttons: Vec<Button> },
 }
@@ -111,11 +103,7 @@ pub struct Button {
 
 impl Button {
     pub fn new(label: impl Into<String>, command: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            command: command.into(),
-            confirm: false,
-        }
+        Self { label: label.into(), command: command.into(), confirm: false }
     }
 
     pub fn confirm(mut self) -> Self {
@@ -194,46 +182,23 @@ impl Card {
         self
     }
 
-    pub fn table<K: Into<String>, V: Into<String>>(
-        mut self,
-        rows: impl IntoIterator<Item = (K, V)>,
-    ) -> Self {
-        self.widgets.push(Widget::Table {
-            rows: rows
-                .into_iter()
-                .map(|(k, v)| (k.into(), v.into()))
-                .collect(),
-        });
+    pub fn table<K: Into<String>, V: Into<String>>(mut self, rows: impl IntoIterator<Item = (K, V)>) -> Self {
+        self.widgets.push(Widget::Table { rows: rows.into_iter().map(|(k, v)| (k.into(), v.into())).collect() });
         self
     }
 
     pub fn text(mut self, text: impl Into<String>, status: Option<Status>) -> Self {
-        self.widgets.push(Widget::Text {
-            text: text.into(),
-            status,
-        });
+        self.widgets.push(Widget::Text { text: text.into(), status });
         self
     }
 
     pub fn link(mut self, label: impl Into<String>, url: impl Into<String>) -> Self {
-        self.widgets.push(Widget::Link {
-            label: label.into(),
-            url: url.into(),
-        });
+        self.widgets.push(Widget::Link { label: label.into(), url: url.into() });
         self
     }
 
-    pub fn toggle(
-        mut self,
-        label: impl Into<String>,
-        setting: impl Into<String>,
-        value: bool,
-    ) -> Self {
-        self.widgets.push(Widget::Toggle {
-            label: label.into(),
-            setting: setting.into(),
-            value,
-        });
+    pub fn toggle(mut self, label: impl Into<String>, setting: impl Into<String>, value: bool) -> Self {
+        self.widgets.push(Widget::Toggle { label: label.into(), setting: setting.into(), value });
         self
     }
 

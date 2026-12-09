@@ -7,12 +7,6 @@
 "use strict";
 
 const CalendarApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const pad = (n) => String(n).padStart(2, "0");
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const parseYmd = (s) => {
@@ -41,7 +35,11 @@ const CalendarApp = (() => {
     const [kind, v = ""] = rule.split(":");
     if (kind === "daily") return "每天";
     if (kind === "weekdays") return "平日";
-    if (kind === "weekly") return `每週${v.split(",").map((d) => WEEK[+d - 1] || "").join("")}`;
+    if (kind === "weekly")
+      return `每週${v
+        .split(",")
+        .map((d) => WEEK[+d - 1] || "")
+        .join("")}`;
     if (kind === "monthly") return v === "31" ? "每月最後一天" : `每月 ${v} 號`;
     if (kind === "yearly") {
       const [m, d] = v.split("-").map(Number);
@@ -97,14 +95,8 @@ const CalendarApp = (() => {
     let closed = false;
     let seq = 0;
 
-    let toastTimer = null;
     function toast(msg, ok = true) {
-      const t = $(".ev-toast");
-      t.textContent = msg;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+      flash($(".ev-toast"), msg, ok, 2600);
     }
 
     async function req(url, opts) {
@@ -155,7 +147,8 @@ const CalendarApp = (() => {
         const e = o.end ? parseYmd(o.end) : s;
         for (let d = s < from ? from : s; d <= e && d <= to; d = addDays(d, 1)) add(ymd(d), { ...o, kind: "event", first: ymd(d) === o.start.slice(0, 10) });
       }
-      for (const t of data.todos) add(t.due.slice(0, 10), { kind: "todo", id: t.id, title: t.title, start: t.due, all_day: t.due.length <= 10, source: "todo" });
+      for (const t of data.todos)
+        add(t.due.slice(0, 10), { kind: "todo", id: t.id, title: t.title, start: t.due, all_day: t.due.length <= 10, source: "todo" });
     }
 
     // ---- 月曆 ----
@@ -474,7 +467,11 @@ const CalendarApp = (() => {
           dot.style.background = s.name === "台灣國定假日" ? "var(--ev-holiday)" : subColor(s.name);
           const txt = h("div", "ev-sub-text");
           txt.append(h("b", null, s.name));
-          const info = s.error ? `錯誤: ${s.error}` : s.updated ? `${s.events} 個行程 · 更新於 ${new Date(s.updated * 1000).toLocaleString("zh-TW", { hour12: false })}` : "還沒下載";
+          const info = s.error
+            ? `錯誤: ${s.error}`
+            : s.updated
+              ? `${s.events} 個行程 · 更新於 ${new Date(s.updated * 1000).toLocaleString("zh-TW", { hour12: false })}`
+              : "還沒下載";
           txt.append(h("span", s.error ? "err" : "", info));
           const del = h("button", "ev-btn ghost small danger", "移除");
           del.onclick = async () => {
@@ -563,17 +560,25 @@ const CalendarApp = (() => {
     if (mobile) {
       let sx = null;
       let sy = 0;
-      grid.addEventListener("touchstart", (e) => {
-        sx = e.touches[0].clientX;
-        sy = e.touches[0].clientY;
-      }, { passive: true });
-      grid.addEventListener("touchend", (e) => {
-        if (sx == null) return;
-        const dx = e.changedTouches[0].clientX - sx;
-        const dy = e.changedTouches[0].clientY - sy;
-        sx = null;
-        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
-      }, { passive: true });
+      grid.addEventListener(
+        "touchstart",
+        (e) => {
+          sx = e.touches[0].clientX;
+          sy = e.touches[0].clientY;
+        },
+        { passive: true },
+      );
+      grid.addEventListener(
+        "touchend",
+        (e) => {
+          if (sx == null) return;
+          const dx = e.changedTouches[0].clientX - sx;
+          const dy = e.changedTouches[0].clientY - sy;
+          sx = null;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+        },
+        { passive: true },
+      );
     }
 
     const timer = setInterval(() => !document.hidden && modal.hidden && load(), 60000);

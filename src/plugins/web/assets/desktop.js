@@ -19,7 +19,26 @@ const CORE = {
   },
 };
 // 自訂畫面的預設大小
-const VIEW_SIZE = { system: [980, 720], music: [1040, 700], weather: [820, 720], worldclock: [820, 620], books: [1040, 760], files: [1000, 660], cluster: [900, 640], mail: [1080, 700], terminal: [900, 560], todo: [560, 680], calendar: [1040, 720], drop: [620, 720], notes: [960, 680], photos: [1000, 720], invoice: [860, 680], ai: [940, 720], oldplace: [1060, 720], assets: [1100, 740] };
+const VIEW_SIZE = {
+  system: [980, 720],
+  music: [1040, 700],
+  weather: [820, 720],
+  worldclock: [820, 620],
+  books: [1040, 760],
+  files: [1000, 660],
+  cluster: [900, 640],
+  mail: [1080, 700],
+  terminal: [900, 560],
+  todo: [560, 680],
+  calendar: [1040, 720],
+  drop: [620, 720],
+  notes: [960, 680],
+  photos: [1000, 720],
+  invoice: [860, 680],
+  ai: [940, 720],
+  oldplace: [1060, 720],
+  assets: [1100, 740],
+};
 
 let APPS = [];
 
@@ -524,7 +543,12 @@ function dockLayout() {
   const cap = Math.max(1, Math.floor(avail / slot(size)) - 1);
   if (want.length <= cap) return { size, shown: want };
   // 放不下: 執行中的優先, 其餘依原本順序補滿
-  const keep = new Set(want.filter((a) => wins.has(a.id)).slice(0, cap).map((a) => a.id));
+  const keep = new Set(
+    want
+      .filter((a) => wins.has(a.id))
+      .slice(0, cap)
+      .map((a) => a.id),
+  );
   for (const a of want) {
     if (keep.size >= cap) break;
     keep.add(a.id);
@@ -829,7 +853,12 @@ function ccWhen(ts) {
 }
 function ccRender() {
   const u = ccData;
-  const wins = u ? [["5h", "5 小時", u.five_hour], ["7d", "每週", u.seven_day]].filter((x) => x[2]) : [];
+  const wins = u
+    ? [
+        ["5h", "5 小時", u.five_hour],
+        ["7d", "每週", u.seven_day],
+      ].filter((x) => x[2])
+    : [];
   ccWrap.hidden = !wins.length;
   if (!wins.length) return;
   // 經過的時間用瀏覽器時鐘補上(資料是一分鐘讀一次)

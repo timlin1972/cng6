@@ -120,12 +120,5 @@ pub async fn xterm_file(Path(name): Path<String>) -> Response {
         "addon-fit.js" => ("text/javascript; charset=utf-8", include_bytes!("assets/xterm/addon-fit.js")),
         _ => return err(StatusCode::NOT_FOUND, "沒有這個檔案"),
     };
-    (
-        [
-            (header::CONTENT_TYPE, ctype),
-            (header::CACHE_CONTROL, "public, max-age=604800"),
-        ],
-        body,
-    )
-        .into_response()
+    ([(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "public, max-age=604800")], body).into_response()
 }

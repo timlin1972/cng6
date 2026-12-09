@@ -90,11 +90,7 @@ pub struct ListQuery {
 }
 
 pub async fn list(State(m): State<Shared>, Path(acct): Path<String>, Query(q): Query<ListQuery>) -> Response {
-    let job = Job::List {
-        mailbox: q.mailbox,
-        q: q.q,
-        offset: q.offset,
-    };
+    let job = Job::List { mailbox: q.mailbox, q: q.q, offset: q.offset };
     match m.request(&acct, job).await {
         Ok(Out::List(p)) => Json(p).into_response(),
         Ok(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "回應錯誤"),
@@ -253,7 +249,10 @@ pub async fn body(
     (
         [
             (header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
-            (header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("sandbox"))),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("sandbox")),
+            ),
             (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
             (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=300")),
             (header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")),
@@ -294,12 +293,14 @@ pub async fn part(
                 header::CONTENT_TYPE,
                 HeaderValue::from_str(&ctype).unwrap_or(HeaderValue::from_static("application/octet-stream")),
             ),
-            (
-                header::CONTENT_DISPOSITION,
-                disposition(if q.dl == 1 { "attachment" } else { "inline" }, &name),
-            ),
+            (header::CONTENT_DISPOSITION, disposition(if q.dl == 1 { "attachment" } else { "inline" }, &name)),
             // 附件可能是 HTML: 不能在這個網站執行程式
-            (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(
+                    "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+                ),
+            ),
             (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
             (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=3600")),
         ],
@@ -374,9 +375,29 @@ pub async fn op(State(m): State<Shared>, Path(acct): Path<String>, Json(b): Json
 
 /// 個人信箱的網域: 顯示這些網域的圖示沒有意義(每個人都一樣), 前端用名字的第一個字
 const PERSONAL: &[&str] = &[
-    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.com.tw", "ymail.com", "hotmail.com", "outlook.com",
-    "live.com", "msn.com", "icloud.com", "me.com", "mac.com", "aol.com", "protonmail.com", "proton.me",
-    "qq.com", "163.com", "126.com", "hinet.net", "msa.hinet.net", "gmx.com", "mail.com", "yandex.com",
+    "gmail.com",
+    "googlemail.com",
+    "yahoo.com",
+    "yahoo.com.tw",
+    "ymail.com",
+    "hotmail.com",
+    "outlook.com",
+    "live.com",
+    "msn.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "protonmail.com",
+    "proton.me",
+    "qq.com",
+    "163.com",
+    "126.com",
+    "hinet.net",
+    "msa.hinet.net",
+    "gmx.com",
+    "mail.com",
+    "yandex.com",
 ];
 
 /// 寄件者地址 → 公司的主網域(例如 email.apple.com → apple.com, mail.pchome.com.tw → pchome.com.tw)
@@ -392,7 +413,8 @@ pub fn org_domain(addr: &str) -> Option<String> {
     // 例如 com.tw、co.uk: 主網域要取三段
     let second = labels[labels.len() - 2];
     let tld = labels[labels.len() - 1];
-    let keep = if tld.len() == 2 && ["com", "co", "org", "net", "edu", "gov", "ac", "or", "ne", "idv"].contains(&second) {
+    let keep = if tld.len() == 2 && ["com", "co", "org", "net", "edu", "gov", "ac", "or", "ne", "idv"].contains(&second)
+    {
         3
     } else {
         2
@@ -434,10 +456,8 @@ fn fetch_avatar(domain: &str) -> Option<Vec<u8>> {
         return None;
     }
     let _ = std::fs::create_dir_all(&dir);
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(10)))
-        .build()
-        .new_agent();
+    let agent =
+        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(10))).build().new_agent();
     let got = agent
         .get(format!("https://www.google.com/s2/favicons?domain={domain}&sz=64"))
         .call()
@@ -472,10 +492,7 @@ pub async fn avatar(Path(domain): Path<String>) -> Response {
             b,
         )
             .into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            [(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"))],
-        )
+        None => (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"))])
             .into_response(),
     }
 }

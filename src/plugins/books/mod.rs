@@ -34,10 +34,7 @@ pub struct Shared(Arc<Inner>);
 
 impl Shared {
     pub fn new() -> Self {
-        Self(Arc::new(Inner {
-            dir: RwLock::new(DEFAULT_DIR.into()),
-            lib: Library::default(),
-        }))
+        Self(Arc::new(Inner { dir: RwLock::new(DEFAULT_DIR.into()), lib: Library::default() }))
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -77,18 +74,11 @@ impl Books {
                 std::thread::sleep(Duration::from_secs(30));
             }
         });
-        Self {
-            shared,
-            converted: rx,
-        }
+        Self { shared, converted: rx }
     }
 
     fn names(&self) -> Vec<(String, String)> {
-        self.shared
-            .books()
-            .into_iter()
-            .map(|b| (b.file, b.title))
-            .collect()
+        self.shared.books().into_iter().map(|b| (b.file, b.title)).collect()
     }
 }
 
@@ -150,21 +140,10 @@ impl Plugin for Books {
             ["list"] => {
                 let books = self.shared.books();
                 for b in &books {
-                    let author = if b.author.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" — {}", b.author)
-                    };
-                    let read = if b.percent > 0.0 {
-                        format!("  讀到 {:.0}%", b.percent * 100.0)
-                    } else {
-                        String::new()
-                    };
-                    ctx.info(format!(
-                        "  [{}] {}{author}{read}",
-                        kind_name(b.kind),
-                        b.title
-                    ));
+                    let author = if b.author.is_empty() { String::new() } else { format!(" — {}", b.author) };
+                    let read =
+                        if b.percent > 0.0 { format!("  讀到 {:.0}%", b.percent * 100.0) } else { String::new() };
+                    ctx.info(format!("  [{}] {}{author}{read}", kind_name(b.kind), b.title));
                 }
                 ctx.info(format!("  共 {} 本 ({})", books.len(), dir.display()));
             }
@@ -172,26 +151,14 @@ impl Plugin for Books {
                 Some((title, author, content)) => {
                     ctx.info(format!(
                         "{title}{}",
-                        if author.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" — {author}")
-                        }
+                        if author.is_empty() { String::new() } else { format!(" — {author}") }
                     ));
                     let detail = match content {
-                        library::Content::Epub {
-                            direction,
-                            chapters,
-                            toc,
-                        } => format!(
+                        library::Content::Epub { direction, chapters, toc } => format!(
                             "EPUB, {} 章, 目錄 {} 項{}",
                             chapters.len(),
                             toc.len(),
-                            if direction == "rtl" {
-                                ", 直排(由右往左)"
-                            } else {
-                                ""
-                            }
+                            if direction == "rtl" { ", 直排(由右往左)" } else { "" }
                         ),
                         library::Content::Txt { encoding, chapters } => {
                             format!("TXT ({encoding}), {} 章", chapters.len())
@@ -204,20 +171,13 @@ impl Plugin for Books {
                     ctx.info(format!("  {detail}"));
                     let p = self.shared.lib().progress(&dir, file);
                     if p.updated > 0 {
-                        ctx.info(format!(
-                            "  讀到 {:.0}%, 書籤 {} 個",
-                            p.percent * 100.0,
-                            p.bookmarks.len()
-                        ));
+                        ctx.info(format!("  讀到 {:.0}%, 書籤 {} 個", p.percent * 100.0, p.bookmarks.len()));
                     }
                 }
                 None => ctx.error(format!("沒有書 '{file}'")),
             },
             ["delete", file] => {
-                if !library::is_safe_name(file)
-                    || library::kind_of(file).is_none()
-                    || !dir.join(file).is_file()
-                {
+                if !library::is_safe_name(file) || library::kind_of(file).is_none() || !dir.join(file).is_file() {
                     ctx.error(format!("沒有書 '{file}'"));
                     return;
                 }
@@ -252,24 +212,14 @@ impl Plugin for Books {
 
     fn web_card(&self) -> Option<Card> {
         let books = self.shared.books();
-        let recent = books
-            .iter()
-            .filter(|b| b.last_read > 0)
-            .max_by_key(|b| b.last_read);
+        let recent = books.iter().filter(|b| b.last_read > 0).max_by_key(|b| b.last_read);
         let summary = match recent {
             Some(b) => format!("最近在讀: {} ({:.0}%)", b.title, b.percent * 100.0),
             None => format!("{} 本書", books.len()),
         };
-        let mut card = Card::new()
-            .summary(summary)
-            .table([("書", format!("{} 本", books.len()))]);
+        let mut card = Card::new().summary(summary).table([("書", format!("{} 本", books.len()))]);
         if let Some(b) = recent {
-            card = card.meter(
-                b.title.clone(),
-                b.percent,
-                format!("{:.0}%", b.percent * 100.0),
-                None,
-            );
+            card = card.meter(b.title.clone(), b.percent, format!("{:.0}%", b.percent * 100.0), None);
         }
         Some(card)
     }

@@ -167,21 +167,13 @@ impl Shared {
     }
 
     fn with_path(path: PathBuf) -> Self {
-        let items = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let items = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let me = sysinfo::System::host_name().unwrap_or_default();
         let reminded = std::fs::read(path.with_file_name(REMIND_FILE))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Self(Arc::new(Inner {
-            path,
-            items: Mutex::new(items),
-            me: Mutex::new(me),
-            reminded: Mutex::new(reminded),
-        }))
+        Self(Arc::new(Inner { path, items: Mutex::new(items), me: Mutex::new(me), reminded: Mutex::new(reminded) }))
     }
 
     /// 到了提醒時間、還沒提醒過的待辦(每一項只回傳一次; 改了到期日會再回傳)。
@@ -228,7 +220,14 @@ impl Shared {
     }
 
     /// 新增; repeat 是重複規則(英文或中文), 沒有到期日時從今天起的第一次
-    pub fn add_repeat(&self, title: &str, priority: u8, due: Option<String>, notes: &str, repeat: Option<&str>) -> Result<Item, String> {
+    pub fn add_repeat(
+        &self,
+        title: &str,
+        priority: u8,
+        due: Option<String>,
+        notes: &str,
+        repeat: Option<&str>,
+    ) -> Result<Item, String> {
         let repeat = match repeat {
             Some(r) => repeat::parse(r)?,
             None => None,
@@ -414,12 +413,7 @@ impl Todo {
 }
 
 fn line(n: usize, i: &Item) -> String {
-    let mut s = format!(
-        "  {n:>2}. [{}] {} {}",
-        if i.done { "x" } else { " " },
-        priority_name(i.priority),
-        i.title
-    );
+    let mut s = format!("  {n:>2}. [{}] {} {}", if i.done { "x" } else { " " }, priority_name(i.priority), i.title);
     if let Some(d) = &i.due {
         s.push_str(&format!("  (到期 {d})"));
     }
@@ -457,14 +451,12 @@ impl Plugin for Todo {
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["done" | "undo" | "pri" | "del" | "repeat"] => self
-                .shared
-                .list()
-                .iter()
-                .enumerate()
-                .map(|(n, i)| ((n + 1).to_string(), i.title.clone()))
-                .collect(),
-            ["repeat", _] => ["每天", "平日", "每週一", "每月1號", "不重複"].iter().map(|p| (p.to_string(), String::new())).collect(),
+            ["done" | "undo" | "pri" | "del" | "repeat"] => {
+                self.shared.list().iter().enumerate().map(|(n, i)| ((n + 1).to_string(), i.title.clone())).collect()
+            }
+            ["repeat", _] => {
+                ["每天", "平日", "每週一", "每月1號", "不重複"].iter().map(|p| (p.to_string(), String::new())).collect()
+            }
             ["pri", _] | ["add"] => ["高", "中", "低"].iter().map(|p| (p.to_string(), String::new())).collect(),
             _ => complete_from_help(&self.help(), args),
         }
@@ -494,9 +486,11 @@ impl Plugin for Todo {
             ["done" | "undo", key] => match self.find(key) {
                 Some(i) => {
                     let done = args[0] == "done";
-                    self.shared.update(&i.id, Patch { done: Some(done), ..Default::default() }).map(|i| match (&i.repeat, done) {
-                        (Some(_), true) => format!("完成: {}(下次 {})", i.title, i.due.unwrap_or_default()),
-                        _ => format!("{}: {}", if done { "完成" } else { "改回未完成" }, i.title),
+                    self.shared.update(&i.id, Patch { done: Some(done), ..Default::default() }).map(|i| {
+                        match (&i.repeat, done) {
+                            (Some(_), true) => format!("完成: {}(下次 {})", i.title, i.due.unwrap_or_default()),
+                            _ => format!("{}: {}", if done { "完成" } else { "改回未完成" }, i.title),
+                        }
                     })
                 }
                 None => Err(format!("沒有第 {key} 項")),
@@ -510,13 +504,16 @@ impl Plugin for Todo {
                 (_, None) => Err("優先順序請用 高 / 中 / 低".into()),
             },
             ["repeat", key, rule @ ..] if !rule.is_empty() => match self.find(key) {
-                Some(i) => self
-                    .shared
-                    .update(&i.id, Patch { repeat: Some(rule.join(" ")), ..Default::default() })
-                    .map(|i| match &i.repeat {
-                        Some(r) => format!("{} → {}(下次 {})", i.title, repeat::label(r), i.due.unwrap_or_default()),
-                        None => format!("{} → 不重複", i.title),
-                    }),
+                Some(i) => {
+                    self.shared.update(&i.id, Patch { repeat: Some(rule.join(" ")), ..Default::default() }).map(|i| {
+                        match &i.repeat {
+                            Some(r) => {
+                                format!("{} → {}(下次 {})", i.title, repeat::label(r), i.due.unwrap_or_default())
+                            }
+                            None => format!("{} → 不重複", i.title),
+                        }
+                    })
+                }
                 None => Err(format!("沒有第 {key} 項")),
             },
             ["del", key] => match self.find(key) {
@@ -560,11 +557,8 @@ impl Plugin for Todo {
         };
         let status = if overdue > 0 { Status::Warning } else { Status::Good };
         let mut card = Card::new().status(status).summary(summary);
-        let rows: Vec<(String, String)> = open
-            .iter()
-            .take(6)
-            .map(|i| (priority_name(i.priority).to_string(), i.title.clone()))
-            .collect();
+        let rows: Vec<(String, String)> =
+            open.iter().take(6).map(|i| (priority_name(i.priority).to_string(), i.title.clone())).collect();
         if !rows.is_empty() {
             card = card.table(rows);
         }
@@ -635,7 +629,10 @@ mod tests {
         let t = Shared::with_path(dir.join("t.json"));
         let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         // 完成後移到下一次(今天之後), 保留時間
-        assert_eq!(next_due("weekly:1", Some("2026-12-07 08:00"), d("2026-12-03")).as_deref(), Some("2026-12-14 08:00"));
+        assert_eq!(
+            next_due("weekly:1", Some("2026-12-07 08:00"), d("2026-12-03")).as_deref(),
+            Some("2026-12-14 08:00")
+        );
         // 過期很久: 跳到今天之後的那一次
         assert_eq!(next_due("weekly:1", Some("2026-11-02"), d("2026-12-03")).as_deref(), Some("2026-12-07"));
         assert_eq!(next_due("daily", Some("2026-12-03"), d("2026-12-03")).as_deref(), Some("2026-12-04"));

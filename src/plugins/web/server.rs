@@ -5,8 +5,8 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -25,33 +25,35 @@ use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::CryptoProvider;
-use tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert};
-use tokio_rustls::rustls::sign::CertifiedKey;
 use tokio_rustls::rustls::crypto::ring;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert};
+use tokio_rustls::rustls::sign::CertifiedKey;
 
 use super::books_api::{self, BooksState};
-use super::cli_api;
-use super::cluster_api;
-use super::files_api::{self, FilesState};
-use super::mail_api;
-use super::term_api;
-use super::todo_api;
 use super::calendar_api;
 use super::claude_api;
+use super::cli_api;
+use super::cluster_api;
 use super::drop_api;
+use super::files_api::{self, FilesState};
 use super::invoice_api;
+use super::mail_api;
 use super::music_api;
 use super::notes_api;
+use super::page::{detect_device, render_page};
 use super::photos_api;
 use super::search_api;
-use super::page::{detect_device, render_page};
 use super::sysmon::{self, SysMon};
+use super::term_api;
+use super::todo_api;
 use super::wallpaper_api::{self, WpState};
 use super::weather_api;
 use super::worldclock_api;
-use crate::plugins::{books, cluster, files, invoice, mail, music, notes, photos, terminal, todo, update, wallpaper, weather, worldclock};
+use crate::plugins::{
+    books, cluster, files, invoice, mail, music, notes, photos, terminal, todo, update, wallpaper, weather, worldclock,
+};
 use crate::remote;
 
 /// 啟動伺服器需要的設定
@@ -168,11 +170,9 @@ pub fn start(
         None
     };
 
-    let listener = std::net::TcpListener::bind(("0.0.0.0", cfg.port))
-        .map_err(|e| format!("無法使用 port {}: {e}", cfg.port))?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("無法設定 socket: {e}"))?;
+    let listener =
+        std::net::TcpListener::bind(("0.0.0.0", cfg.port)).map_err(|e| format!("無法使用 port {}: {e}", cfg.port))?;
+    listener.set_nonblocking(true).map_err(|e| format!("無法設定 socket: {e}"))?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -181,12 +181,7 @@ pub fn start(
         .build()
         .map_err(|e| format!("無法建立 runtime: {e}"))?;
 
-    let state = AppState {
-        log,
-        port: cfg.port,
-        remote,
-        services,
-    };
+    let state = AppState { log, port: cfg.port, remote, services };
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let thread = std::thread::spawn(move || {
         rt.block_on(async move {
@@ -194,7 +189,7 @@ pub fn start(
                 return;
             };
             tokio::select! {
-                _ = accept_loop(listener, tls, state) => {}
+                () = accept_loop(listener, tls, state) => {}
                 _ = shutdown_rx => {}
             }
         });
@@ -202,37 +197,20 @@ pub fn start(
         rt.shutdown_timeout(Duration::from_secs(1));
     });
 
-    Ok((
-        Handle {
-            shutdown: Some(shutdown_tx),
-            thread: Some(thread),
-        },
-        notes,
-    ))
+    Ok((Handle { shutdown: Some(shutdown_tx), thread: Some(thread) }, notes))
 }
 
 /// 各 plugin 的網頁 API(不含首頁與系統監控)。
 ///
 /// 也給 cluster 用: 其他機器透過 MQTT 轉過來的請求, 直接在本機交給這個 Router 處理。
 pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services) -> Router {
-    let state = AppState {
-        log,
-        port: 0,
-        remote,
-        services,
-    };
+    let state = AppState { log, port: 0, remote, services };
     let wp = Router::new()
         .route("/api/wallpaper", get(wallpaper_api::info))
-        .route(
-            "/api/wallpaper/{name}",
-            put(wallpaper_api::upload).delete(wallpaper_api::delete),
-        )
+        .route("/api/wallpaper/{name}", put(wallpaper_api::upload).delete(wallpaper_api::delete))
         .route("/wallpapers/{name}", get(wallpaper_api::image))
         .layer(DefaultBodyLimit::max(wallpaper_api::MAX_UPLOAD))
-        .with_state(WpState {
-            shared: state.services.wallpaper.clone(),
-            log: state.log.clone(),
-        });
+        .with_state(WpState { shared: state.services.wallpaper.clone(), log: state.log.clone() });
     let books = Router::new()
         .route("/api/books", get(books_api::list))
         .route("/api/books/{file}", get(books_api::detail))
@@ -250,32 +228,20 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/books/fonts/{name}", get(books_api::font_css))
         .route("/pdfjs/{*path}", get(super::pdfjs::file))
         .layer(DefaultBodyLimit::max(books_api::MAX_UPLOAD))
-        .with_state(BooksState {
-            shared: state.services.books.clone(),
-            log: state.log.clone(),
-        });
+        .with_state(BooksState { shared: state.services.books.clone(), log: state.log.clone() });
     let files = Router::new()
         .route("/api/files/roots", get(files_api::roots))
         .route("/api/files/list", get(files_api::list))
         .route("/api/files/usage", get(files_api::usage))
-        .route(
-            "/api/files/text",
-            get(files_api::read_text).put(files_api::save_text),
-        )
+        .route("/api/files/text", get(files_api::read_text).put(files_api::save_text))
         .route("/api/files/op", post(files_api::op))
         .route("/api/files/trash", get(files_api::trash_list))
         .route("/files/raw", get(files_api::raw))
         .route("/files/zip", get(files_api::zip))
         // 上傳串流寫入檔案, 不限大小
-        .route(
-            "/api/files/upload",
-            put(files_api::upload).layer(DefaultBodyLimit::disable()),
-        )
+        .route("/api/files/upload", put(files_api::upload).layer(DefaultBodyLimit::disable()))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
-        .with_state(FilesState {
-            shared: state.services.files.clone(),
-            log: state.log.clone(),
-        });
+        .with_state(FilesState { shared: state.services.files.clone(), log: state.log.clone() });
     let mail = Router::new()
         .route("/api/mail", get(mail_api::overview))
         .route("/api/mail/notices", get(mail_api::notices))
@@ -313,26 +279,22 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/drop/{id}", axum::routing::delete(drop_api::remove))
         .route("/drop/file/{id}", get(drop_api::file))
         .layer(DefaultBodyLimit::max(drop_api_text_limit()))
-        .with_state(drop_api::DropState {
-            drop: state.services.drop.clone(),
-            push: state.services.push.clone(),
-        });
+        .with_state(drop_api::DropState { drop: state.services.drop.clone(), push: state.services.push.clone() });
     let calendar = Router::new()
         .route("/api/calendar", get(calendar_api::list).post(calendar_api::add))
         .route("/api/calendar/subs", post(calendar_api::add_sub))
         .route("/api/calendar/subs/{name}", axum::routing::delete(calendar_api::remove_sub))
         .route("/api/calendar/refresh", post(calendar_api::refresh))
         .route("/api/calendar/{id}", put(calendar_api::update).delete(calendar_api::remove))
-        .with_state(calendar_api::CalState {
-            cal: state.services.calendar.clone(),
-            todo: state.services.todo.clone(),
-        });
+        .with_state(calendar_api::CalState { cal: state.services.calendar.clone(), todo: state.services.todo.clone() });
     let notes = Router::new()
         .route("/api/notes", get(notes_api::list))
         // 白板最大 8 MB, 包在 JSON 字串裡會變大(跳脫引號)
         .route(
             "/api/notes/file",
-            get(notes_api::read).put(notes_api::write).layer(DefaultBodyLimit::max(crate::plugins::notes::MAX_BOARD * 2 + 65536)),
+            get(notes_api::read)
+                .put(notes_api::write)
+                .layer(DefaultBodyLimit::max(crate::plugins::notes::MAX_BOARD * 2 + 65536)),
         )
         .route("/api/notes/new", post(notes_api::create))
         .route("/api/notes/rename", post(notes_api::rename))
@@ -377,12 +339,9 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/push/unsubscribe", post(super::push::unsubscribe))
         .route("/api/push/test", post(super::push::test))
         .with_state(state.services.push.clone());
-    let update = Router::new()
-        .route("/api/update", get(update_info))
-        .with_state(state.services.update.clone());
-    let worldclock = Router::new()
-        .route("/api/worldclock", get(worldclock_api::info))
-        .with_state(state.services.worldclock.clone());
+    let update = Router::new().route("/api/update", get(update_info)).with_state(state.services.update.clone());
+    let worldclock =
+        Router::new().route("/api/worldclock", get(worldclock_api::info)).with_state(state.services.worldclock.clone());
     let claude = Router::new()
         .route("/api/claude/usage", get(claude_api::usage))
         .route("/api/claude/statusline", post(claude_api::statusline))
@@ -399,13 +358,10 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/music/cover/{name}", get(music_api::cover))
         .route("/music/lyrics/{name}", get(music_api::lyrics))
         .with_state(state.services.music.clone());
-    let cli = Router::new()
-        .route("/api/cli", post(cli_api::cli))
-        .with_state(state.remote.clone());
+    let cli = Router::new().route("/api/cli", post(cli_api::cli)).with_state(state.remote.clone());
     // 把本機的檔案傳到另一台; 放在這裡, 別台看這台的檔案時也能叫這台傳送
-    let cluster_send = Router::new()
-        .route("/api/cluster/send", post(cluster_api::send))
-        .with_state(cluster_api::ClusterState {
+    let cluster_send =
+        Router::new().route("/api/cluster/send", post(cluster_api::send)).with_state(cluster_api::ClusterState {
             shared: state.services.cluster.clone(),
             files: state.services.files.clone(),
         });
@@ -444,10 +400,7 @@ async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: App
         .route("/api/cluster", get(cluster_api::info))
         .route("/api/cluster/clip", post(cluster_api::clip))
         // 透過 MQTT 轉給另一台機器(檔案上傳不限大小, 由 cluster 限制)
-        .route(
-            "/api/cluster/node/{name}/{*rest}",
-            any(cluster_api::proxy).layer(DefaultBodyLimit::disable()),
-        )
+        .route("/api/cluster/node/{name}/{*rest}", any(cluster_api::proxy).layer(DefaultBodyLimit::disable()))
         .with_state(cluster_api::ClusterState {
             shared: state.services.cluster.clone(),
             files: state.services.files.clone(),
@@ -463,11 +416,7 @@ async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: App
         .fallback(not_found)
         .with_state(state.clone())
         .merge(api)
-        .merge(local_api(
-            state.log.clone(),
-            state.remote.clone(),
-            state.services.clone(),
-        ))
+        .merge(local_api(state.log.clone(), state.remote.clone(), state.services.clone()))
         .merge(cluster);
     let redirect = Router::new().fallback(redirect).with_state(state);
     loop {
@@ -497,10 +446,7 @@ async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: App
 /// 偷看第一個 byte 判斷是不是 TLS 握手(不會消耗資料)
 async fn is_tls(stream: &TcpStream) -> bool {
     let mut b = [0u8; 1];
-    matches!(
-        tokio::time::timeout(Duration::from_secs(10), stream.peek(&mut b)).await,
-        Ok(Ok(1))
-    ) && b[0] == 0x16
+    matches!(tokio::time::timeout(Duration::from_secs(10), stream.peek(&mut b)).await, Ok(Ok(1))) && b[0] == 0x16
 }
 
 async fn serve<S>(stream: S, app: Router)
@@ -530,17 +476,12 @@ async fn index(
     );
     // HTTP/2 的 uri 含有 scheme 與 host, 只記錄路徑讓紀錄一致
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
-    let _ = st
-        .log
-        .send(format!("web: {} {method} {path} → {device}", peer.ip()));
+    let _ = st.log.send(format!("web: {} {method} {path} → {device}", peer.ip()));
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             // 請瀏覽器之後的請求附上 Sec-CH-UA-Mobile, 並告訴快取頁面會依裝置不同
-            (
-                header::HeaderName::from_static("accept-ch"),
-                "Sec-CH-UA-Mobile",
-            ),
+            (header::HeaderName::from_static("accept-ch"), "Sec-CH-UA-Mobile"),
             (header::VARY, "User-Agent, Sec-CH-UA-Mobile"),
         ],
         render_page(device, &st.services.cluster.name()),
@@ -558,10 +499,7 @@ async fn update_info(State(u): State<update::Shared>) -> Response {
 /// 網站圖示: CNG6 (Controller Next Generation Six) 的「6」
 async fn favicon() -> Response {
     (
-        [
-            (header::CONTENT_TYPE, "image/svg+xml"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
+        [(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "public, max-age=86400")],
         include_str!("assets/icon.svg"),
     )
         .into_response()
@@ -570,10 +508,7 @@ async fn favicon() -> Response {
 /// iPhone / iPad 加到主畫面時的圖示(要 PNG)
 async fn touch_icon() -> Response {
     (
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
+        [(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")],
         &include_bytes!("assets/apple-touch-icon.png")[..],
     )
         .into_response()
@@ -583,9 +518,7 @@ async fn touch_icon() -> Response {
 /// 名稱用設備名稱, 這樣不同機器裝起來的圖示分得出來
 async fn manifest(State(st): State<AppState>) -> Response {
     let name = st.services.cluster.name();
-    let icon = |src: &str, size: &str, purpose: &str| {
-        serde_json::json!({ "src": src, "sizes": size, "type": "image/png", "purpose": purpose })
-    };
+    let icon = |src: &str, size: &str, purpose: &str| serde_json::json!({ "src": src, "sizes": size, "type": "image/png", "purpose": purpose });
     let m = serde_json::json!({
         "id": "/",
         "name": format!("{name} · CNG6"),
@@ -617,13 +550,7 @@ async fn manifest(State(st): State<AppState>) -> Response {
             icon("/icons/icon-maskable-512.png", "512x512", "maskable"),
         ],
     });
-    (
-        [
-            (header::CONTENT_TYPE, "application/manifest+json"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        m.to_string(),
-    )
+    ([(header::CONTENT_TYPE, "application/manifest+json"), (header::CACHE_CONTROL, "no-cache")], m.to_string())
         .into_response()
 }
 
@@ -636,14 +563,7 @@ async fn app_icon(axum::extract::Path(file): axum::extract::Path<String>) -> Res
         "icon-maskable-512.png" => include_bytes!("assets/icon-maskable-512.png"),
         _ => return not_found().await,
     };
-    (
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
-        data,
-    )
-        .into_response()
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], data).into_response()
 }
 
 async fn not_found() -> Response {
@@ -658,15 +578,10 @@ async fn redirect(
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
-    let host = header_str(&headers, "host")
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("localhost:{}", st.port));
+    let host = header_str(&headers, "host").map(str::to_string).unwrap_or_else(|| format!("localhost:{}", st.port));
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     let target = format!("https://{host}{path}");
-    let _ = st.log.send(format!(
-        "web: {} {method} {path} (http) → {target}",
-        peer.ip()
-    ));
+    let _ = st.log.send(format!("web: {} {method} {path} (http) → {target}", peer.ip()));
     // 用暫時轉址: 之後關掉 https 時, 瀏覽器不會記住舊的轉址
     Redirect::temporary(&target).into_response()
 }
@@ -683,19 +598,12 @@ fn load_tls(cert: &Path, key: &Path, log: Sender<String>) -> Result<Arc<ServerCo
     Ok(Arc::new(config))
 }
 
-fn load_certified_key(
-    cert: &Path,
-    key: &Path,
-    provider: &CryptoProvider,
-) -> Result<Arc<CertifiedKey>, String> {
+fn load_certified_key(cert: &Path, key: &Path, provider: &CryptoProvider) -> Result<Arc<CertifiedKey>, String> {
     let certs = CertificateDer::pem_file_iter(cert)
-        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+        .and_then(std::iter::Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|e| format!("無法讀取憑證 {}: {e}", cert.display()))?;
-    let key = PrivateKeyDer::from_pem_file(key)
-        .map_err(|e| format!("無法讀取私鑰 {}: {e}", key.display()))?;
-    CertifiedKey::from_der(certs, key, provider)
-        .map(Arc::new)
-        .map_err(|e| format!("憑證與私鑰不符或格式錯誤: {e}"))
+    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("無法讀取私鑰 {}: {e}", key.display()))?;
+    CertifiedKey::from_der(certs, key, provider).map(Arc::new).map_err(|e| format!("憑證與私鑰不符或格式錯誤: {e}"))
 }
 
 /// 憑證檔案換了就自動改用新的, 不用重新啟動 web (例如 utils/tls-renew.sh 每月續約 Tailscale 憑證)。
@@ -719,12 +627,7 @@ struct CertState {
 impl ReloadingCert {
     const CHECK_EVERY: Duration = Duration::from_secs(60);
 
-    fn new(
-        cert: &Path,
-        key: &Path,
-        provider: Arc<CryptoProvider>,
-        log: Sender<String>,
-    ) -> Result<Self, String> {
+    fn new(cert: &Path, key: &Path, provider: Arc<CryptoProvider>, log: Sender<String>) -> Result<Self, String> {
         let stamp = Self::stamp(cert, key);
         let current = load_certified_key(cert, key, &provider)?;
         Ok(Self {
@@ -744,7 +647,7 @@ impl ReloadingCert {
 
 impl ResolvesServerCert for ReloadingCert {
     fn resolve(&self, _hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if st.checked.elapsed() >= Self::CHECK_EVERY {
             st.checked = Instant::now();
             let stamp = Self::stamp(&self.cert, &self.key);
@@ -777,8 +680,7 @@ fn generate_cert(cert: &Path, key: &Path) -> Result<(), String> {
     names.dedup();
     let ck = rcgen::generate_simple_self_signed(names).map_err(|e| format!("無法產生憑證: {e}"))?;
     std::fs::write(cert, ck.cert.pem()).map_err(|e| format!("無法寫入 {}: {e}", cert.display()))?;
-    std::fs::write(key, ck.signing_key.serialize_pem())
-        .map_err(|e| format!("無法寫入 {}: {e}", key.display()))?;
+    std::fs::write(key, ck.signing_key.serialize_pem()).map_err(|e| format!("無法寫入 {}: {e}", key.display()))?;
     // 私鑰只給自己讀
     #[cfg(unix)]
     {

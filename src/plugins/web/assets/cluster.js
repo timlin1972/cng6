@@ -3,12 +3,6 @@
 "use strict";
 
 const ClusterApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   function bytes(b) {
     const u = ["KB", "MB", "GB", "TB"];
     let v = b / 1024;
@@ -70,7 +64,7 @@ const ClusterApp = (() => {
     meters.append(
       meter("CPU", i.cpu_usage, `${Math.round(i.cpu_usage)}%`),
       meter("記憶體", pct(i.mem_used, i.mem_total), `${bytes(i.mem_used)} / ${bytes(i.mem_total)}`),
-      meter("磁碟", pct(i.disk_used, i.disk_total), `${bytes(i.disk_used)} / ${bytes(i.disk_total)}`)
+      meter("磁碟", pct(i.disk_used, i.disk_total), `${bytes(i.disk_used)} / ${bytes(i.disk_total)}`),
     );
     c.append(meters);
     if (!full) {
@@ -201,11 +195,7 @@ const ClusterApp = (() => {
         t = h("div", "cl-toast");
         el.append(t);
       }
-      t.textContent = text;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.remove("show"), 2400);
+      flash(t, text, ok, 2400);
     }
 
     el.querySelector(".cl-clip-form").addEventListener("submit", async (e) => {
@@ -324,7 +314,15 @@ const ClusterApp = (() => {
         }
       };
       // 這台、離線的機器只有狀態
-      const list = reachable(n) && s.connected ? [["status", "狀態"], ["cli", "指令"], ["term", "終端機"], ["files", "檔案"]] : [["status", "狀態"]];
+      const list =
+        reachable(n) && s.connected
+          ? [
+              ["status", "狀態"],
+              ["cli", "指令"],
+              ["term", "終端機"],
+              ["files", "檔案"],
+            ]
+          : [["status", "狀態"]];
       tabs.hidden = list.length < 2;
       for (const [k, label] of list) {
         const b = h("button", "cl-tab", label);

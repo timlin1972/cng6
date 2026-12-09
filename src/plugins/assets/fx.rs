@@ -77,7 +77,11 @@ pub fn parse(v: &serde_json::Value) -> Result<Rates, String> {
 }
 
 fn fetch() -> Result<Rates, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("cng6/1.0").build().new_agent();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("cng6/1.0")
+        .build()
+        .new_agent();
     let mut res = agent.get(URL).call().map_err(|e| format!("連不到匯率服務: {e}"))?;
     let text = res.body_mut().read_to_string().map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -118,7 +122,8 @@ impl Fx {
 
     pub fn set_file(&self, path: PathBuf) {
         let r: Rates = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let mut h: History = std::fs::read(history_path(&path)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut h: History =
+            std::fs::read(history_path(&path)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         if !r.date.is_empty() && !r.rates.is_empty() {
             h.entry(r.date.clone()).or_insert_with(|| r.rates.clone());
         }

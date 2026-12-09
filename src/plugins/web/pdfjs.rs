@@ -213,12 +213,5 @@ pub async fn file(Path(path): Path<String>) -> Response {
         Some("ttf") => "font/ttf",
         _ => "application/octet-stream",
     };
-    (
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "public, max-age=604800"),
-        ],
-        *data,
-    )
-        .into_response()
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "public, max-age=604800")], *data).into_response()
 }

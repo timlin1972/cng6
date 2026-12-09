@@ -39,12 +39,6 @@ const WorldClockApp = (() => {
   }
   const pad = (n) => String(n).padStart(2, "0");
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const quoteArg = (a) => (a !== "" && !/[\s"'\\]/.test(a) ? a : `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
 
   // 指針式時鐘
@@ -107,11 +101,7 @@ const WorldClockApp = (() => {
     let lastKey = "";
 
     function toast(text, ok = true) {
-      toastEl.textContent = text;
-      toastEl.dataset.ok = ok;
-      toastEl.classList.add("show");
-      clearTimeout(toast.t);
-      toast.t = setTimeout(() => toastEl.classList.remove("show"), 2800);
+      flash(toastEl, text, ok, 2800);
     }
     async function run(cmd) {
       const r = await Apps.exec(cmd);

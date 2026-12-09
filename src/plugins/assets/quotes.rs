@@ -68,7 +68,11 @@ impl Default for Quotes {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).user_agent("Mozilla/5.0 (cng6)").build().new_agent()
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .user_agent("Mozilla/5.0 (cng6)")
+        .build()
+        .new_agent()
 }
 
 fn get_json(url: &str) -> Result<serde_json::Value, String> {
@@ -138,10 +142,14 @@ pub fn parse_month_rows(rows: &serde_json::Value) -> BTreeMap<String, f64> {
 fn fetch_month(code: &str, market: &str, ym: &str) -> Result<BTreeMap<String, f64>, String> {
     let (y, m) = ym.split_once('-').ok_or("月份不對")?;
     if market == "otc" {
-        let v = get_json(&format!("https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock?code={code}&date={y}/{m}/01&response=json"))?;
+        let v = get_json(&format!(
+            "https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock?code={code}&date={y}/{m}/01&response=json"
+        ))?;
         Ok(parse_month_rows(&v["tables"][0]["data"]))
     } else {
-        let v = get_json(&format!("https://www.twse.com.tw/exchangeReport/STOCK_DAY?response=json&date={y}{m}01&stockNo={code}"))?;
+        let v = get_json(&format!(
+            "https://www.twse.com.tw/exchangeReport/STOCK_DAY?response=json&date={y}{m}01&stockNo={code}"
+        ))?;
         if v["stat"].as_str().is_some_and(|s| s != "OK") {
             // 這個月沒有資料(還沒上市等)
             return Ok(BTreeMap::new());
@@ -165,7 +173,9 @@ pub fn market_open() -> bool {
 /// 最近一次收盤(13:35)的時間
 fn last_close_ts() -> i64 {
     let mut d = tw_now();
-    let close = |x: chrono::DateTime<chrono::FixedOffset>| x.with_hour(13).and_then(|x| x.with_minute(35)).and_then(|x| x.with_second(0)).unwrap_or(x);
+    let close = |x: chrono::DateTime<chrono::FixedOffset>| {
+        x.with_hour(13).and_then(|x| x.with_minute(35)).and_then(|x| x.with_second(0)).unwrap_or(x)
+    };
     if d < close(d) {
         d -= chrono::Duration::days(1);
     }
@@ -209,7 +219,8 @@ impl Quotes {
         let c: Cache = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         *self.0.cache.lock().unwrap() = c;
         *self.0.file.lock().unwrap() = path;
-        let h: Hist = std::fs::read(self.hist_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let h: Hist =
+            std::fs::read(self.hist_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         *self.0.hist.lock().unwrap() = h;
     }
 
@@ -232,7 +243,11 @@ impl Quotes {
         let stale = if market_open() { now - c.fetched > OPEN_STALE } else { c.fetched < last_close_ts() };
         let tried = *self.0.last_try.lock().unwrap();
         let mut pending = false;
-        if !codes.is_empty() && (missing || stale) && now - tried > if missing { 5 } else { RETRY } && !self.0.busy.swap(true, Ordering::AcqRel) {
+        if !codes.is_empty()
+            && (missing || stale)
+            && now - tried > if missing { 5 } else { RETRY }
+            && !self.0.busy.swap(true, Ordering::AcqRel)
+        {
             *self.0.last_try.lock().unwrap() = now;
             pending = true;
             let me = self.clone();
@@ -249,7 +264,10 @@ impl Quotes {
                             for q in list {
                                 // 收盤後的價格也記進歷史
                                 if !market_open() && q.price > 0.0 && q.time.len() >= 10 {
-                                    h.close.entry(q.code.clone()).or_default().insert(q.time[..10].to_string(), q.price);
+                                    h.close
+                                        .entry(q.code.clone())
+                                        .or_default()
+                                        .insert(q.time[..10].to_string(), q.price);
                                 }
                                 c.quotes.insert(q.code.clone(), q);
                             }
@@ -296,7 +314,11 @@ impl Quotes {
         {
             let h = self.0.hist.lock().unwrap();
             for (code, d) in first {
-                let Some(mut m) = chrono::NaiveDate::parse_from_str(&format!("{}-01", &d[..7.min(d.len())]), "%Y-%m-%d").ok() else { continue };
+                let Some(mut m) =
+                    chrono::NaiveDate::parse_from_str(&format!("{}-01", &d[..7.min(d.len())]), "%Y-%m-%d").ok()
+                else {
+                    continue;
+                };
                 loop {
                     let ym = m.format("%Y-%m").to_string();
                     if ym > today {
@@ -327,7 +349,8 @@ impl Quotes {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let mut market: BTreeMap<String, String> = me.0.cache.lock().unwrap().quotes.iter().map(|(k, q)| (k.clone(), q.market.clone())).collect();
+            let mut market: BTreeMap<String, String> =
+                me.0.cache.lock().unwrap().quotes.iter().map(|(k, q)| (k.clone(), q.market.clone())).collect();
             for (code, ym) in todo {
                 if !market.contains_key(&code)
                     && let Ok(q) = me.lookup(&code)
@@ -365,9 +388,33 @@ mod tests {
             {"c": "6488", "n": "環球晶", "z": "-", "y": "600.0000", "b": "598.0000_597.0000_", "d": "20261203", "t": "10:01:05", "ex": "otc"}
         ]});
         let q = parse_mis(&v);
-        assert_eq!(q[0], Quote { code: "2330".into(), name: "台積電".into(), price: 2315.0, prev: 2310.0, time: "2026-12-03 13:30".into(), market: "tse".into() });
+        assert_eq!(
+            q[0],
+            Quote {
+                code: "2330".into(),
+                name: "台積電".into(),
+                price: 2315.0,
+                prev: 2310.0,
+                time: "2026-12-03 13:30".into(),
+                market: "tse".into()
+            }
+        );
         assert_eq!((q[1].price, q[1].market.as_str()), (598.0, "otc"));
-        let rows = serde_json::json!([["115/11/02", "41,165,068", "95,950,896,264", "2,310.00", "2,345.00", "2,310.00", "2,330.00", "-40.00", "298,087", ""], ["115/11/03", "1", "1", "--", "--", "--", "--", "", "", ""]]);
+        let rows = serde_json::json!([
+            [
+                "115/11/02",
+                "41,165,068",
+                "95,950,896,264",
+                "2,310.00",
+                "2,345.00",
+                "2,310.00",
+                "2,330.00",
+                "-40.00",
+                "298,087",
+                ""
+            ],
+            ["115/11/03", "1", "1", "--", "--", "--", "--", "", "", ""]
+        ]);
         let m = parse_month_rows(&rows);
         assert_eq!(m.len(), 1);
         assert_eq!(m["2026-11-02"], 2330.0);

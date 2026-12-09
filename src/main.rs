@@ -58,9 +58,7 @@ fn restart() -> ! {
             std::path::PathBuf::from(s.strip_suffix(" (deleted)").unwrap_or(&s))
         })
         .unwrap_or_else(|_| "cng6".into());
-    let err = std::process::Command::new(&exe)
-        .args(std::env::args_os().skip(1))
-        .exec();
+    let err = std::process::Command::new(&exe).args(std::env::args_os().skip(1)).exec();
     eprintln!("無法重新啟動 {}: {err}", exe.display());
     std::process::exit(1);
 }
@@ -76,9 +74,7 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<bool> {
     // 先讀設定檔, 再執行啟動 script
     app.load_settings();
 
-    let script = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| STARTUP_SCRIPT.to_string());
+    let script = std::env::args().nth(1).unwrap_or_else(|| STARTUP_SCRIPT.to_string());
     if Path::new(&script).exists() {
         app.execute(&format!("source {script}"));
     }

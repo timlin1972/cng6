@@ -9,12 +9,6 @@
 const BooksApp = (() => {
   const enc = encodeURIComponent;
   const encPath = (p) => p.split("/").map(enc).join("/");
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const quoteArg = (a) => (a !== "" && !/[\s"'\\]/.test(a) ? a : `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
   const ICON = {
     back: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>`,
@@ -59,7 +53,8 @@ const BooksApp = (() => {
   const isDark = () =>
     document.documentElement.dataset.theme === "dark" ||
     (document.documentElement.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  const themeOf = (p) => THEMES[p.theme === "auto" ? (isDark() ? "dark" : "white") : p.theme];
+  /** 偏好的主題名稱(auto 依系統深淺色) */
+  const themeName = (p) => (p.theme === "auto" ? (isDark() ? "dark" : "white") : p.theme);
 
   // 自動產生的封面(書裡沒有圖片時)
   function coverEl(b, cls = "bk-cover") {
@@ -102,11 +97,7 @@ const BooksApp = (() => {
         t = h("div", "bk-toast");
         el.appendChild(t);
       }
-      t.textContent = text;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.remove("show"), 2600);
+      flash(t, text, ok, 2600);
     }
 
     // ================================================================ 書庫
@@ -161,7 +152,10 @@ const BooksApp = (() => {
         }
         cover.appendChild(h("span", "bk-kind", KIND_NAME[b.kind] || b.kind));
         const info = h("div", "bk-book-info");
-        info.append(h("div", "bk-book-title", b.title), h("div", "bk-book-sub", [b.author, b.percent > 0 ? `${Math.round(b.percent * 100)}%` : ""].filter(Boolean).join(" · ")));
+        info.append(
+          h("div", "bk-book-title", b.title),
+          h("div", "bk-book-sub", [b.author, b.percent > 0 ? `${Math.round(b.percent * 100)}%` : ""].filter(Boolean).join(" · ")),
+        );
         const more = h("button", "bk-more");
         more.innerHTML = ICON.more;
         more.title = "更多";
@@ -185,7 +179,10 @@ const BooksApp = (() => {
         const match = ZhFold.matcher(q);
         const shown = books.filter((b) => !match || match(b.title, b.author, b.file));
         body.replaceChildren();
-        const recent = shown.filter((b) => b.last_read > 0).sort((a, b) => b.last_read - a.last_read).slice(0, mobile ? 3 : 6);
+        const recent = shown
+          .filter((b) => b.last_read > 0)
+          .sort((a, b) => b.last_read - a.last_read)
+          .slice(0, mobile ? 3 : 6);
         if (recent.length && !q) {
           body.append(h("h3", null, "繼續閱讀"));
           const g = h("div", "bk-grid");
@@ -494,7 +491,13 @@ const BooksApp = (() => {
         const add = h("button", "bk-btn primary", "加入書籤(目前位置)");
         add.addEventListener("click", () => {
           const p = view.position();
-          progress.bookmarks.push({ chapter: p.chapter, pos: p.pos, percent: p.percent, label: p.label || `${Math.round(p.percent * 100)}%`, created: Math.floor(Date.now() / 1000) });
+          progress.bookmarks.push({
+            chapter: p.chapter,
+            pos: p.pos,
+            percent: p.percent,
+            label: p.label || `${Math.round(p.percent * 100)}%`,
+            created: Math.floor(Date.now() / 1000),
+          });
           saveProgress();
           toast("已加入書籤");
           panel.replaceChildren();
@@ -567,19 +570,62 @@ const BooksApp = (() => {
             val.textContent = prefs.size;
           });
           row("字體大小", minus, val, plus);
-          row("行距", seg([[1.5, "緊"], [1.8, "中"], [2.1, "鬆"]], prefs.line, (v) => (prefs.line = v)));
-          row("字型", seg([["serif", "明體"], ["sans", "黑體"], ["kai", "楷體"], ["book", "原書"]], prefs.font, (v) => (prefs.font = v)));
+          row(
+            "行距",
+            seg(
+              [
+                [1.5, "緊"],
+                [1.8, "中"],
+                [2.1, "鬆"],
+              ],
+              prefs.line,
+              (v) => (prefs.line = v),
+            ),
+          );
+          row(
+            "字型",
+            seg(
+              [
+                ["serif", "明體"],
+                ["sans", "黑體"],
+                ["kai", "楷體"],
+                ["book", "原書"],
+              ],
+              prefs.font,
+              (v) => (prefs.font = v),
+            ),
+          );
           // 排版是每本書各自記住
           row(
             "排版",
-            seg([["auto", "自動"], ["h", "橫排"], ["v", "直排"]], prefs.flows?.[d.file] || "auto", (v) => {
-              prefs.flows = { ...(prefs.flows || {}) };
-              if (v === "auto") delete prefs.flows[d.file];
-              else prefs.flows[d.file] = v;
-            })
+            seg(
+              [
+                ["auto", "自動"],
+                ["h", "橫排"],
+                ["v", "直排"],
+              ],
+              prefs.flows?.[d.file] || "auto",
+              (v) => {
+                prefs.flows = { ...(prefs.flows || {}) };
+                if (v === "auto") delete prefs.flows[d.file];
+                else prefs.flows[d.file] = v;
+              },
+            ),
           );
         }
-        row("主題", seg([["auto", "跟系統"], ["white", "白"], ["sepia", "米黃"], ["dark", "深色"]], prefs.theme, (v) => (prefs.theme = v)));
+        row(
+          "主題",
+          seg(
+            [
+              ["auto", "跟系統"],
+              ["white", "白"],
+              ["sepia", "米黃"],
+              ["dark", "深色"],
+            ],
+            prefs.theme,
+            (v) => (prefs.theme = v),
+          ),
+        );
       }
 
       reader.querySelector('[data-act="back"]').addEventListener("click", () => {
@@ -614,10 +660,10 @@ const BooksApp = (() => {
       if (d.kind === "epub" || d.kind === "txt") view = TextView(ctx);
       else if (d.kind === "comic") view = ComicView(ctx);
       else view = PdfView(ctx);
-      reader.dataset.theme = (prefs.theme === "auto" ? (isDark() ? "dark" : "white") : prefs.theme);
+      reader.dataset.theme = themeName(prefs);
       const applyTheme = view.apply;
       view.apply = (p) => {
-        reader.dataset.theme = p.theme === "auto" ? (isDark() ? "dark" : "white") : p.theme;
+        reader.dataset.theme = themeName(p);
         applyTheme(p);
       };
       view.go(progress.chapter || 0, progress.pos || 0);
@@ -728,7 +774,7 @@ const BooksApp = (() => {
     function inject() {
       const doc = docOf();
       if (!doc) return;
-      const th = THEMES[prefs.theme === "auto" ? (isDark() ? "dark" : "white") : prefs.theme];
+      const th = THEMES[themeName(prefs)];
       const W = stage.clientWidth;
       const H = stage.clientHeight;
       const padX = mobile ? 20 : Math.max(40, Math.round(W * 0.07));
@@ -1191,7 +1237,7 @@ const BooksApp = (() => {
         e.preventDefault();
         show(page + (e.deltaY > 0 ? 1 : -1));
       },
-      { passive: false }
+      { passive: false },
     );
 
     let resizeTimer = null;
@@ -1204,15 +1250,16 @@ const BooksApp = (() => {
     ro.observe(stage);
 
     loadPdfjs()
-      .then((lib) =>
-        lib.getDocument({
-          url: `/books/file/${encodeURIComponent(d.file)}`,
-          cMapUrl: "/pdfjs/cmaps/",
-          cMapPacked: true,
-          standardFontDataUrl: "/pdfjs/standard_fonts/",
-          wasmUrl: "/pdfjs/wasm/",
-          isEvalSupported: false,
-        }).promise
+      .then(
+        (lib) =>
+          lib.getDocument({
+            url: `/books/file/${encodeURIComponent(d.file)}`,
+            cMapUrl: "/pdfjs/cmaps/",
+            cMapPacked: true,
+            standardFontDataUrl: "/pdfjs/standard_fonts/",
+            wasmUrl: "/pdfjs/wasm/",
+            isEvalSupported: false,
+          }).promise,
       )
       .then((doc) => {
         if (stopped) return doc.destroy();

@@ -81,13 +81,20 @@ pub fn cycle(info: &CardInfo, today: chrono::NaiveDate) -> (chrono::NaiveDate, c
         day_in(y, m, info.statement_day)
     };
     // 截止日在結帳日之後: 同一個月(截止日比結帳日大)或下個月
-    let (y, m) = if info.due_day > info.statement_day { (st.year(), st.month()) } else { add_month(st.year(), st.month(), 1) };
+    let (y, m) =
+        if info.due_day > info.statement_day { (st.year(), st.month()) } else { add_month(st.year(), st.month(), 1) };
     (st, day_in(y, m, info.due_day))
 }
 
 /// 某天結束時的餘額(起始日之前往回推)
 pub(super) fn balance_on(st: &Store, acc: &Account, w: &Wallet, d: &str) -> f64 {
-    let sum = |upto: &str| st.txns.iter().filter(|t| t.account == acc.id && t.cur == w.cur && t.date.as_str() <= upto).map(|t| t.amount).sum::<f64>();
+    let sum = |upto: &str| {
+        st.txns
+            .iter()
+            .filter(|t| t.account == acc.id && t.cur == w.cur && t.date.as_str() <= upto)
+            .map(|t| t.amount)
+            .sum::<f64>()
+    };
     w.start_balance + sum(d) - sum(&w.start_date)
 }
 
@@ -104,7 +111,11 @@ pub(super) fn view(st: &Store, acc: &Account, today: &str) -> Option<CardView> {
     let r2 = |x: f64| (x * 100.0).round() / 100.0;
     let owed = -balance_on(st, acc, w, today);
     let statement_owed = (-balance_on(st, acc, w, &sds)).max(0.0);
-    let after: Vec<&Txn> = st.txns.iter().filter(|x| x.account == acc.id && x.cur == w.cur && x.date > sds && x.date.as_str() <= today).collect();
+    let after: Vec<&Txn> = st
+        .txns
+        .iter()
+        .filter(|x| x.account == acc.id && x.cur == w.cur && x.date > sds && x.date.as_str() <= today)
+        .collect();
     let paid: f64 = after.iter().filter(|x| is_payment(x)).map(|x| x.amount).sum();
     let cycle_spend: f64 = -after.iter().filter(|x| !is_payment(x)).map(|x| x.amount).sum::<f64>();
     Some(CardView {
@@ -159,7 +170,14 @@ mod tests {
             card: Some(CardInfo { statement_day: 25, due_day: 10, limit: 50000.0 }),
         };
         let mut st = Store { accounts: vec![acc.clone()], categories: default_categories(), ..Default::default() };
-        let t = |date: &str, amount: f64, cat: &str| make_txn("c", TxnInput { date: date.into(), cur: "TWD".into(), amount, category: cat.into(), ..Default::default() }, 0, "manual");
+        let t = |date: &str, amount: f64, cat: &str| {
+            make_txn(
+                "c",
+                TxnInput { date: date.into(), cur: "TWD".into(), amount, category: cat.into(), ..Default::default() },
+                0,
+                "manual",
+            )
+        };
         st.txns = vec![
             t("2026-11-03", -2000.0, "餐飲"),
             t("2026-11-20", -500.0, "購物"),

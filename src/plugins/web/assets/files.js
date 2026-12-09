@@ -7,12 +7,6 @@
 "use strict";
 
 const FilesApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const qs = (o) => new URLSearchParams(o).toString();
   const join = (dir, name) => (dir ? `${dir}/${name}` : name);
   const parentOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -44,7 +38,10 @@ const FilesApp = (() => {
     pdf: { color: "#e5484d", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 16h7M8.5 12.5h7"/>` },
     text: { color: "#8e8e93", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>` },
     code: { color: "#0a84ff", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 12l-2 2 2 2M14 12l2 2-2 2"/>` },
-    archive: { color: "#ff9f0a", d: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v2M12 7v2M12 11v2"/><rect x="10.5" y="14" width="3" height="4" rx="1"/>` },
+    archive: {
+      color: "#ff9f0a",
+      d: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v2M12 7v2M12 11v2"/><rect x="10.5" y="14" width="3" height="4" rx="1"/>`,
+    },
     book: { color: "#e07800", d: `<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>` },
     file: { color: "#a1a1a6", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>` },
   };
@@ -71,7 +68,18 @@ const FilesApp = (() => {
     const t = TYPE_ICON[kind] || TYPE_ICON.file;
     return `<span class="fm-ti" style="color:${t.color}">${svg(t.d)}</span>`;
   };
-  const KIND_LABEL = { dir: "資料夾", image: "圖片", video: "影片", audio: "音訊", pdf: "PDF", code: "程式碼", text: "文字", archive: "壓縮檔", book: "電子書", file: "檔案" };
+  const KIND_LABEL = {
+    dir: "資料夾",
+    image: "圖片",
+    video: "影片",
+    audio: "音訊",
+    pdf: "PDF",
+    code: "程式碼",
+    text: "文字",
+    archive: "壓縮檔",
+    book: "電子書",
+    file: "檔案",
+  };
 
   function size(n) {
     if (n < 1024) return `${n} B`;
@@ -106,8 +114,7 @@ const FilesApp = (() => {
     }
     return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
   }
-  const post = (url, body, method = "POST") =>
-    req(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (url, body, method = "POST") => req(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
   const PREF_KEY = "cng6.files";
   function loadPref(key = PREF_KEY) {
@@ -197,11 +204,7 @@ const FilesApp = (() => {
         t = h("div", "fm-toast");
         el.appendChild(t);
       }
-      t.textContent = text;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.remove("show"), ok ? 2400 : 4200);
+      flash(t, text, ok, ok ? 2400 : 4200);
     }
     function report(res) {
       if (res.errors?.length) toast(`${res.message}; 失敗: ${res.errors.join("; ")}`, false);
@@ -342,7 +345,10 @@ const FilesApp = (() => {
         const d = dragData(e);
         if (!d) return;
         e.preventDefault();
-        trashPaths(d.root, d.names.map((n) => join(d.dir, n)));
+        trashPaths(
+          d.root,
+          d.names.map((n) => join(d.dir, n)),
+        );
       });
       side.append(t);
     }
@@ -444,7 +450,12 @@ const FilesApp = (() => {
       list.classList.toggle("selecting", selecting || selected.size > 0);
       if (!mobile) {
         const head = h("div", "fm-row fm-head");
-        for (const [key, label] of [["name", "名稱"], ["mtime", "修改日期"], ["size", "大小"], ["kind", "類型"]]) {
+        for (const [key, label] of [
+          ["name", "名稱"],
+          ["mtime", "修改日期"],
+          ["size", "大小"],
+          ["kind", "類型"],
+        ]) {
           const c = h("button", `fm-col fm-c-${key}`, label);
           if (sort.key === key) c.append(h("span", "fm-sort", sort.asc ? "▲" : "▼"));
           c.addEventListener("click", () => {
@@ -463,7 +474,10 @@ const FilesApp = (() => {
       const hidden = entries.length - entries.filter((e) => showHidden || !e.name.startsWith(".")).length;
       const total = items.filter((e) => !e.dir).reduce((s, e) => s + e.size, 0);
       status.textContent =
-        `${items.length} 個項目` + (total ? ` · ${size(total)}` : "") + (hidden ? ` · ${hidden} 個隱藏` : "") + (clipboard ? ` · 剪貼簿 ${clipboard.names.length} 項(${clipboard.mode === "cut" ? "剪下" : "複製"})` : "");
+        `${items.length} 個項目` +
+        (total ? ` · ${size(total)}` : "") +
+        (hidden ? ` · ${hidden} 個隱藏` : "") +
+        (clipboard ? ` · 剪貼簿 ${clipboard.names.length} 項(${clipboard.mode === "cut" ? "剪下" : "複製"})` : "");
       renderSelbar();
     }
 
@@ -495,7 +509,12 @@ const FilesApp = (() => {
         });
         r.append(name, more);
       } else {
-        r.append(name, h("div", "fm-col fm-c-mtime", when(e.mtime)), h("div", "fm-col fm-c-size", e.dir ? "—" : size(e.size)), h("div", "fm-col fm-c-kind", KIND_LABEL[kind]));
+        r.append(
+          name,
+          h("div", "fm-col fm-c-mtime", when(e.mtime)),
+          h("div", "fm-col fm-c-size", e.dir ? "—" : size(e.size)),
+          h("div", "fm-col fm-c-kind", KIND_LABEL[kind]),
+        );
       }
 
       // 點選
@@ -539,21 +558,29 @@ const FilesApp = (() => {
       if (mobile) {
         let timer = null;
         let moved = false;
-        r.addEventListener("touchstart", () => {
-          moved = false;
-          timer = setTimeout(() => {
-            if (moved) return;
-            selecting = true;
-            selected.add(e.name);
-            navigator.vibrate?.(15);
-            render();
-            r.dataset.longpress = "1";
-          }, 500);
-        }, { passive: true });
-        r.addEventListener("touchmove", () => {
-          moved = true;
-          clearTimeout(timer);
-        }, { passive: true });
+        r.addEventListener(
+          "touchstart",
+          () => {
+            moved = false;
+            timer = setTimeout(() => {
+              if (moved) return;
+              selecting = true;
+              selected.add(e.name);
+              navigator.vibrate?.(15);
+              render();
+              r.dataset.longpress = "1";
+            }, 500);
+          },
+          { passive: true },
+        );
+        r.addEventListener(
+          "touchmove",
+          () => {
+            moved = true;
+            clearTimeout(timer);
+          },
+          { passive: true },
+        );
         r.addEventListener("touchend", (ev) => {
           clearTimeout(timer);
           if (r.dataset.longpress) {
@@ -760,7 +787,11 @@ const FilesApp = (() => {
         refresh(true);
       }
     }
-    const trashSelected = () => trashPaths(root, selectedEntries().map((e) => join(path, e.name)));
+    const trashSelected = () =>
+      trashPaths(
+        root,
+        selectedEntries().map((e) => join(path, e.name)),
+      );
 
     function setClipboard(m) {
       const names = selectedEntries().map((e) => e.name);
@@ -835,7 +866,9 @@ const FilesApp = (() => {
           let dirs = [];
           try {
             const res = await req(`${base}/api/files/list?${qs({ root: pr, path: pp })}`);
-            dirs = res.entries.filter((e) => e.dir && (showHidden || !e.name.startsWith("."))).sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
+            dirs = res.entries
+              .filter((e) => e.dir && (showHidden || !e.name.startsWith(".")))
+              .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
           } catch (e) {
             if (my === seq) listEl.replaceChildren(h("div", "fm-pick-empty", e.message));
             return;
@@ -1008,7 +1041,15 @@ const FilesApp = (() => {
           { label: "複製到…", run: () => moveTo("copy") },
           { label: "複製", run: () => setClipboard("copy"), hint: "Ctrl+C" },
           { label: "剪下", run: () => setClipboard("cut"), hint: "Ctrl+X" },
-          myClip() && e.dir && !many && { label: `貼上到「${e.name}」`, run: () => transfer(clipboard.mode === "cut" ? "move" : "copy", clipboard, { root, path: join(path, e.name) }).then((r) => r && clipboard?.mode === "cut" && (clipboard = null)) },
+          myClip() &&
+            e.dir &&
+            !many && {
+              label: `貼上到「${e.name}」`,
+              run: () =>
+                transfer(clipboard.mode === "cut" ? "move" : "copy", clipboard, { root, path: join(path, e.name) }).then(
+                  (r) => r && clipboard?.mode === "cut" && (clipboard = null),
+                ),
+            },
           !many && { label: "重新命名", run: () => rename(e), hint: "F2" },
           !many && { label: "內容", run: () => info(e) },
           !(sel.length ? sel : [e]).some((x) => x.dir) && { label: "傳送到其他機器…", run: () => sendTo(sel.length ? sel : [e]) },
@@ -1016,7 +1057,7 @@ const FilesApp = (() => {
           { label: many ? `刪除 ${sel.length} 項` : "刪除", run: trashSelected, danger: true, hint: "Del" },
         ],
         x,
-        y
+        y,
       );
     }
 
@@ -1034,7 +1075,7 @@ const FilesApp = (() => {
           path && { label: "壓縮下載這個資料夾", run: () => downloadFolder() },
         ],
         x,
-        y
+        y,
       );
     }
 
@@ -1063,7 +1104,7 @@ const FilesApp = (() => {
           },
         })),
         innerWidth / 2,
-        innerHeight / 3
+        innerHeight / 3,
       );
     }
 
@@ -1134,7 +1175,15 @@ const FilesApp = (() => {
       }
       if (kind === "text" || kind === "code") return editText(e);
       if (kind === "archive" && extOf(e.name) === "zip") {
-        return menu([{ label: "解壓縮到這裡", run: () => unzip(e) }, { label: "下載", run: () => download([e]) }, { label: "內容", run: () => info(e) }], innerWidth / 2, innerHeight / 3);
+        return menu(
+          [
+            { label: "解壓縮到這裡", run: () => unzip(e) },
+            { label: "下載", run: () => download([e]) },
+            { label: "內容", run: () => info(e) },
+          ],
+          innerWidth / 2,
+          innerHeight / 3,
+        );
       }
       // 不知道的類型: 小檔案試著當文字開, 否則顯示資訊
       if (e.size < 512 * 1024) return editText(e, true);
@@ -1168,7 +1217,10 @@ const FilesApp = (() => {
     function viewMedia(e, kind) {
       // 圖片可以在同一個資料夾裡左右切換
       const siblings = kind === "image" ? visible().filter((x) => kindOf(x) === "image") : [e];
-      let idx = Math.max(0, siblings.findIndex((x) => x.name === e.name));
+      let idx = Math.max(
+        0,
+        siblings.findIndex((x) => x.name === e.name),
+      );
       const s = sheet(e.name);
       s.wrap.classList.add(`fm-v-${kind}`);
       const dl = h("button", "fm-btn small", "下載");
@@ -1329,9 +1381,7 @@ const FilesApp = (() => {
     const tkey = (t) => `${t.trash}:${t.id}`;
     /** 原本的位置: 用根目錄名稱表示, 例如「家目錄:/文件」 */
     function where(abs) {
-      const r = roots
-        .filter((x) => abs === x.path || abs.startsWith(`${x.path}/`))
-        .sort((a, b) => b.path.length - a.path.length)[0];
+      const r = roots.filter((x) => abs === x.path || abs.startsWith(`${x.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
       return r ? `${r.name}:/${abs.slice(r.path.length + 1)}` : abs;
     }
 
@@ -1343,7 +1393,12 @@ const FilesApp = (() => {
       const empty = h("button", "fm-btn small danger", "清空回收桶");
       empty.disabled = !trashItems.length;
       empty.addEventListener("click", async () => {
-        const ok = await dialog({ title: "清空資源回收桶", text: `要永久刪除回收桶裡的 ${trashItems.length} 個項目嗎? 這個動作無法復原。`, okText: "清空", danger: true });
+        const ok = await dialog({
+          title: "清空資源回收桶",
+          text: `要永久刪除回收桶裡的 ${trashItems.length} 個項目嗎? 這個動作無法復原。`,
+          okText: "清空",
+          danger: true,
+        });
         if (ok && (await op({ op: "empty" }))) loadTrash();
       });
       head.append(empty);
@@ -1358,7 +1413,14 @@ const FilesApp = (() => {
         name.innerHTML = typeIcon(kindOf({ name: t.name, dir: t.dir }));
         name.prepend(check);
         const txt = h("span", "fm-name", t.name);
-        name.append(txt, h("span", "fm-sub", `${where(t.path.slice(0, t.path.length - t.name.length - 1))} · 刪除於 ${t.deleted.replace("T", " ").slice(0, 16)}${t.dir ? "" : ` · ${size(t.size)}`}`));
+        name.append(
+          txt,
+          h(
+            "span",
+            "fm-sub",
+            `${where(t.path.slice(0, t.path.length - t.name.length - 1))} · 刪除於 ${t.deleted.replace("T", " ").slice(0, 16)}${t.dir ? "" : ` · ${size(t.size)}`}`,
+          ),
+        );
         name.title = t.path;
         r.append(name);
         r.addEventListener("click", () => {

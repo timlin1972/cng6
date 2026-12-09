@@ -491,7 +491,9 @@
   text-align: left;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
   animation: mail-note-in 0.25s ease-out;
-  transition: opacity 0.3s, transform 0.3s;
+  transition:
+    opacity 0.3s,
+    transform 0.3s;
 }
 
 .mail-note.out {

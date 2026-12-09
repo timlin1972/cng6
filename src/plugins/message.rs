@@ -25,13 +25,7 @@ pub struct Message {
 
 impl Message {
     pub fn new() -> Self {
-        Self {
-            lines: Vec::new(),
-            max_lines: 5000,
-            timestamp: false,
-            scroll_back: 0,
-            page: 10,
-        }
+        Self { lines: Vec::new(), max_lines: 5000, timestamp: false, scroll_back: 0, page: 10 }
     }
 
     fn push(&mut self, level: Level, text: &str) {
@@ -84,16 +78,8 @@ impl Plugin for Message {
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
-            (
-                "max_lines",
-                "Message 最多保留幾行, 100~1000000",
-                "5000".into(),
-            ),
-            (
-                "timestamp",
-                "每行訊息前顯示時間 (true/false)",
-                "false".into(),
-            ),
+            ("max_lines", "Message 最多保留幾行, 100~1000000", "5000".into()),
+            ("timestamp", "每行訊息前顯示時間 (true/false)", "false".into()),
         ]
     }
 
@@ -110,12 +96,7 @@ impl Plugin for Message {
     }
 
     fn default_rect(&self) -> PanelRect {
-        PanelRect {
-            x1: 0,
-            y1: 50,
-            x2: 100,
-            y2: 100,
-        }
+        PanelRect { x1: 0, y1: 50, x2: 100, y2: 100 }
     }
 
     fn handle_command(&mut self, args: &[&str], ctx: &mut Ctx) {
@@ -161,11 +142,8 @@ impl Plugin for Message {
     }
 
     fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
-        let title = if self.scroll_back > 0 {
-            format!("Message (↑{})", self.scroll_back)
-        } else {
-            "Message".to_string()
-        };
+        let title =
+            if self.scroll_back > 0 { format!("Message (↑{})", self.scroll_back) } else { "Message".to_string() };
         let block = panel_block(title, focused);
         let inner = block.inner(area);
         self.page = inner.height as usize;
@@ -184,10 +162,7 @@ impl Plugin for Message {
                 };
                 let mut spans = Vec::new();
                 if self.timestamp {
-                    spans.push(Span::styled(
-                        format!("{time} "),
-                        Style::default().fg(Color::DarkGray),
-                    ));
+                    spans.push(Span::styled(format!("{time} "), Style::default().fg(Color::DarkGray)));
                 }
                 spans.push(Span::styled(text.clone(), style));
                 Line::from(spans)

@@ -73,9 +73,7 @@ impl Config {
         match self.role {
             Role::Off => Some("角色是 off(cluster.role 設成 server 或 client 才會連線)"),
             _ if self.key.trim().is_empty() => Some("還沒有設定金鑰 cluster.key(每台要相同)"),
-            Role::Client if self.server.trim().is_empty() => {
-                Some("client 要設定 server 的名稱 cluster.server")
-            }
+            Role::Client if self.server.trim().is_empty() => Some("client 要設定 server 的名稱 cluster.server"),
             _ => None,
         }
     }
@@ -83,10 +81,7 @@ impl Config {
     fn host_port(&self) -> Result<(String, u16), String> {
         let b = self.broker.trim();
         match b.rsplit_once(':') {
-            Some((h, p)) => Ok((
-                h.to_string(),
-                p.parse().map_err(|_| format!("broker 的 port 不對: '{b}'"))?,
-            )),
+            Some((h, p)) => Ok((h.to_string(), p.parse().map_err(|_| format!("broker 的 port 不對: '{b}'"))?)),
             None => Ok((b.to_string(), 8883)),
         }
     }
@@ -144,7 +139,10 @@ pub enum Cmd {
     /// 清除一台機器留在 broker 上的狀態
     Forget(String),
     /// 在別台執行 CLI 指令(to = 名稱或 all)
-    Run { to: String, line: String },
+    Run {
+        to: String,
+        line: String,
+    },
     /// 送到共用剪貼簿
     Clip(String),
 }
@@ -162,9 +160,7 @@ use crate::util::now;
 /// 用 ring 的 TLS 設定(不需要 aws-lc-rs), 信任內建的根憑證
 fn tls_config() -> Arc<tokio_rustls::rustls::ClientConfig> {
     use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring};
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
+    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     Arc::new(
         ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
             .with_safe_default_protocol_versions()
@@ -178,10 +174,7 @@ pub fn spawn(state: SharedState, rx: UnboundedReceiver<Cmd>, log: Sender<(bool, 
     std::thread::Builder::new()
         .name("cluster".into())
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("tokio runtime");
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
             rt.block_on(run(state, rx, log, extra));
         })
         .expect("cluster thread");
@@ -216,8 +209,7 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
             st.idle = c.missing().map(String::from);
             // 本機一定列在裡面
             if c.role != Role::Off {
-                st.nodes
-                    .insert(c.name.clone(), self_node(&c, "", w.collector.collect(), false));
+                st.nodes.insert(c.name.clone(), self_node(&c, "", w.collector.collect(), false));
             }
         }
         if c.missing().is_some() {
@@ -237,11 +229,7 @@ async fn run(state: SharedState, mut rx: UnboundedReceiver<Cmd>, log: Sender<(bo
 async fn settle(first: Option<Config>, rx: &mut UnboundedReceiver<Cmd>) -> Option<Config> {
     let mut cur = first;
     loop {
-        let wait = if cur.is_some() {
-            Duration::from_millis(800)
-        } else {
-            Duration::from_secs(3600)
-        };
+        let wait = if cur.is_some() { Duration::from_millis(800) } else { Duration::from_secs(3600) };
         match tokio::time::timeout(wait, rx.recv()).await {
             Ok(Some(Cmd::Config(c))) => cur = Some(c),
             Ok(Some(_)) => {}
@@ -290,12 +278,7 @@ impl Worker {
         let limit = c.interval as i64 * 3 + 5;
         let limits = *self.limits.read().unwrap();
         let nodes = self.state.read().unwrap().nodes.clone();
-        let out = self.alerts.check(
-            &nodes,
-            |n| n.online && !n.me && now - n.last_seen > limit,
-            &limits,
-            now,
-        );
+        let out = self.alerts.check(&nodes, |n| n.online && !n.me && now - n.last_seen > limit, &limits, now);
         for (bad, text) in out {
             if bad {
                 self.warn(format!("cluster: ⚠ {text}"));
@@ -416,7 +399,7 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                     tokio::pin!(sleep);
                     let changed = loop {
                         tokio::select! {
-                            _ = &mut sleep => break None,
+                            () = &mut sleep => break None,
                             cmd = rx.recv() => match cmd {
                                 Some(Cmd::Config(n)) if n != *c => break Some(Some(n)),
                                 Some(_) => {}
@@ -500,10 +483,7 @@ fn add_clip(state: &SharedState, clip: Clip) -> bool {
 }
 
 fn on_clip(cipher: &Cipher, topic: &str, payload: &[u8], retained: bool, c: &Config, w: &Worker) {
-    let Some(clip) = cipher
-        .open(topic, payload)
-        .and_then(|b| serde_json::from_slice::<Clip>(&b).ok())
-    else {
+    let Some(clip) = cipher.open(topic, payload).and_then(|b| serde_json::from_slice::<Clip>(&b).ok()) else {
         return;
     };
     if clip.text.len() > CLIP_MAX {
@@ -519,14 +499,7 @@ fn on_clip(cipher: &Cipher, topic: &str, payload: &[u8], retained: bool, c: &Con
 /// 在別台執行 CLI 指令, 結果輸出到 Message
 fn run_remote(c: &Config, w: &Worker, to: &str, line: &str) {
     let targets: Vec<String> = if to == "all" {
-        w.state
-            .read()
-            .unwrap()
-            .nodes
-            .values()
-            .filter(|n| !n.me && n.online)
-            .map(|n| n.name.clone())
-            .collect()
+        w.state.read().unwrap().nodes.values().filter(|n| !n.me && n.online).map(|n| n.name.clone()).collect()
     } else {
         vec![to.to_string()]
     };

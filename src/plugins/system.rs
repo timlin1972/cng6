@@ -76,34 +76,19 @@ impl SystemInfo {
         let label = |s: &str| Span::styled(format!("{s:<7}"), Style::default().fg(Color::Cyan));
         let mut out = Vec::new();
 
-        out.push(Line::from(vec![
-            label("Host"),
-            Span::raw(self.host.clone()),
-        ]));
+        out.push(Line::from(vec![label("Host"), Span::raw(self.host.clone())]));
         out.push(Line::from(vec![label("OS"), Span::raw(self.os.clone())]));
-        out.push(Line::from(vec![
-            label("Kernel"),
-            Span::raw(format!("{} ({})", self.kernel, self.arch)),
-        ]));
-        out.push(Line::from(vec![
-            label("Uptime"),
-            Span::raw(fmt_uptime(System::uptime())),
-        ]));
+        out.push(Line::from(vec![label("Kernel"), Span::raw(format!("{} ({})", self.kernel, self.arch))]));
+        out.push(Line::from(vec![label("Uptime"), Span::raw(fmt_uptime(System::uptime()))]));
         let load = System::load_average();
         out.push(Line::from(vec![
             label("Load"),
-            Span::raw(format!(
-                "{:.2} {:.2} {:.2}",
-                load.one, load.five, load.fifteen
-            )),
+            Span::raw(format!("{:.2} {:.2} {:.2}", load.one, load.five, load.fifteen)),
         ]));
 
         // CPU
         let cpus = self.sys.cpus();
-        out.push(Line::from(vec![
-            label("CPU"),
-            Span::raw(format!("{} x{}", self.cpu_brand, cpus.len())),
-        ]));
+        out.push(Line::from(vec![label("CPU"), Span::raw(format!("{} x{}", self.cpu_brand, cpus.len()))]));
         let usage = self.sys.global_cpu_usage() as f64;
         out.push(bar_line(label(""), usage, format!("{usage:5.1}%")));
         let per_core: Vec<Span> = cpus
@@ -111,10 +96,7 @@ impl SystemInfo {
             .enumerate()
             .flat_map(|(i, c)| {
                 let u = c.cpu_usage() as f64;
-                [
-                    Span::raw(format!("{i}:")),
-                    Span::styled(format!("{u:>3.0}% "), Style::default().fg(level_color(u))),
-                ]
+                [Span::raw(format!("{i}:")), Span::styled(format!("{u:>3.0}% "), Style::default().fg(level_color(u)))]
             })
             .collect();
         out.push(Line::from([vec![label("")], per_core].concat()));
@@ -136,7 +118,7 @@ impl SystemInfo {
         }
 
         // 溫度
-        for c in self.components.iter() {
+        for c in &self.components {
             if let Some(t) = c.temperature() {
                 let color = if t >= 80.0 {
                     Color::Red
@@ -148,10 +130,7 @@ impl SystemInfo {
                 out.push(Line::from(vec![
                     label("Temp"),
                     Span::styled(format!("{t:.1}°C"), Style::default().fg(color)),
-                    Span::styled(
-                        format!("  {}", c.label()),
-                        Style::default().fg(Color::DarkGray),
-                    ),
+                    Span::styled(format!("  {}", c.label()), Style::default().fg(Color::DarkGray)),
                 ]));
             }
         }
@@ -163,12 +142,7 @@ impl SystemInfo {
             out.push(bar_line(
                 label("Disk"),
                 pct(used, total),
-                format!(
-                    "{:.1}/{:.1} GiB  {}",
-                    used as f64 / GIB,
-                    total as f64 / GIB,
-                    d.mount_point().display()
-                ),
+                format!("{:.1}/{:.1} GiB  {}", used as f64 / GIB, total as f64 / GIB, d.mount_point().display()),
             ));
         }
         out
@@ -193,12 +167,7 @@ impl Plugin for SystemInfo {
     }
 
     fn default_rect(&self) -> PanelRect {
-        PanelRect {
-            x1: 0,
-            y1: 0,
-            x2: 50,
-            y2: 50,
-        }
+        PanelRect { x1: 0, y1: 0, x2: 50, y2: 50 }
     }
 
     fn handle_command(&mut self, args: &[&str], ctx: &mut Ctx) {
@@ -253,7 +222,7 @@ impl Plugin for SystemInfo {
         let temp = self
             .components
             .iter()
-            .filter_map(|c| c.temperature())
+            .filter_map(sysinfo::Component::temperature)
             .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))));
         let root = self
             .disks
@@ -261,24 +230,10 @@ impl Plugin for SystemInfo {
             .find(|d| d.mount_point() == std::path::Path::new("/"))
             .or_else(|| self.disks.iter().find(|d| d.total_space() > 0));
 
-        let mut card = Card::new().stat(
-            "CPU",
-            format!("{cpu:.0}"),
-            Some("%"),
-            Some(Status::by(cpu, 75.0, 90.0)),
-        );
+        let mut card = Card::new().stat("CPU", format!("{cpu:.0}"), Some("%"), Some(Status::by(cpu, 75.0, 90.0)));
         card = card.hint(format!("{} 核心", self.sys.cpus().len()));
-        card = card.stat(
-            "記憶體",
-            format!("{mem:.0}"),
-            Some("%"),
-            Some(Status::by(mem, 80.0, 90.0)),
-        );
-        card = card.hint(format!(
-            "{:.1} / {:.1} GiB",
-            mu as f64 / GIB,
-            mt as f64 / GIB
-        ));
+        card = card.stat("記憶體", format!("{mem:.0}"), Some("%"), Some(Status::by(mem, 80.0, 90.0)));
+        card = card.hint(format!("{:.1} / {:.1} GiB", mu as f64 / GIB, mt as f64 / GIB));
         let mut worst = Status::by(cpu, 75.0, 90.0).max(Status::by(mem, 80.0, 90.0));
         if let Some(t) = temp {
             let st = Status::by(t as f64, 65.0, 80.0);
@@ -293,11 +248,7 @@ impl Plugin for SystemInfo {
             card = card.meter(
                 format!("磁碟 {}", d.mount_point().display()),
                 p / 100.0,
-                format!(
-                    "{:.0} / {:.0} GiB · {p:.0}%",
-                    used as f64 / GIB,
-                    d.total_space() as f64 / GIB
-                ),
+                format!("{:.0} / {:.0} GiB · {p:.0}%", used as f64 / GIB, d.total_space() as f64 / GIB),
                 Some(st),
             );
         }
@@ -318,11 +269,7 @@ impl Plugin for SystemInfo {
 }
 
 fn pct(used: u64, total: u64) -> f64 {
-    if total == 0 {
-        0.0
-    } else {
-        used as f64 * 100.0 / total as f64
-    }
+    if total == 0 { 0.0 } else { used as f64 * 100.0 / total as f64 }
 }
 
 fn level_color(p: f64) -> Color {
@@ -340,25 +287,13 @@ fn bar_line(label: Span<'static>, p: f64, text: String) -> Line<'static> {
     let filled = ((p / 100.0 * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
     Line::from(vec![
         label,
-        Span::styled(
-            "█".repeat(filled),
-            Style::default()
-                .fg(level_color(p))
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "░".repeat(BAR_WIDTH - filled),
-            Style::default().fg(Color::DarkGray),
-        ),
+        Span::styled("█".repeat(filled), Style::default().fg(level_color(p)).add_modifier(Modifier::BOLD)),
+        Span::styled("░".repeat(BAR_WIDTH - filled), Style::default().fg(Color::DarkGray)),
         Span::raw(format!(" {text}")),
     ])
 }
 
 fn fmt_uptime(secs: u64) -> String {
     let (d, h, m, s) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60, secs % 60);
-    if d > 0 {
-        format!("{d}d {h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h:02}:{m:02}:{s:02}")
-    }
+    if d > 0 { format!("{d}d {h:02}:{m:02}:{s:02}") } else { format!("{h:02}:{m:02}:{s:02}") }
 }

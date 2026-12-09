@@ -27,20 +27,14 @@ use crate::plugins::books;
 use crate::plugins::books::library::Progress;
 use crate::plugins::music;
 use crate::plugins::music::library as mlib;
-use crate::plugins::{calendar, todo};
 use crate::plugins::shared_dir::{self, Plan, SharedDir};
 use crate::plugins::wallpaper;
+use crate::plugins::{calendar, todo};
 use crate::remote;
 
 /// 同步的設定
-pub const SETTING_KEYS: &[&str] = &[
-    "weather.locations",
-    "worldclock.zones",
-    "wallpaper.current",
-    "wallpaper.rotate",
-    "ai.node",
-    "ai.model",
-];
+pub const SETTING_KEYS: &[&str] =
+    &["weather.locations", "worldclock.zones", "wallpaper.current", "wallpaper.rotate", "ai.node", "ai.model"];
 const STATE_FILE: &str = crate::data_path!("cluster-sync.json");
 /// 連線後先等保留訊息到齊, 才開始送本機的資料
 const WARMUP: Duration = Duration::from_secs(8);
@@ -77,7 +71,7 @@ fn file_value(e: &shared_dir::Entry) -> Value {
 /// 本機這個共用檔案目前的狀態(和 Known.hash 一樣的算法), 沒有就是 None
 fn local_hash(dir: &SharedDir, rel: &str) -> Option<String> {
     let p = dir.abs(rel)?;
-    let size = std::fs::metadata(&p).ok().filter(|m| m.is_file())?.len();
+    let size = std::fs::metadata(&p).ok().filter(std::fs::Metadata::is_file)?.len();
     let h = dir.hash_of(rel)?;
     Some(hash(&json!({ "h": h, "n": size })))
 }
@@ -122,12 +116,7 @@ fn hash(v: &Value) -> String {
         return DELETED.into();
     }
     let s = serde_json::to_string(v).unwrap_or_default();
-    digest(&SHA256, s.as_bytes())
-        .as_ref()
-        .iter()
-        .take(10)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    digest(&SHA256, s.as_bytes()).as_ref().iter().take(10).map(|b| format!("{b:02x}")).collect()
 }
 
 fn mtime(p: &Path) -> i64 {
@@ -158,10 +147,7 @@ pub struct Sync {
 impl Sync {
     pub fn new(deps: Deps) -> Self {
         let path = PathBuf::from(STATE_FILE);
-        let known = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let known = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         Self {
             deps,
             known,
@@ -185,10 +171,7 @@ impl Sync {
             if key.starts_with(SHARED_KEY) {
                 continue;
             }
-            self.known.entry(key).or_insert_with(|| Known {
-                hash: hash(&value),
-                ts: natural,
-            });
+            self.known.entry(key).or_insert_with(|| Known { hash: hash(&value), ts: natural });
         }
     }
 
@@ -220,7 +203,7 @@ impl Sync {
             if let Some((v, is_default)) = settings.get(*k) {
                 // 設定沒有時間: 預設值用 0, 有設定過的用 1,
                 // 第一次加入群組時採用群組的設定, 但不會被別台的預設值蓋掉
-                out.insert(format!("setting:{k}"), (Value::from(v.clone()), if *is_default { 0 } else { 1 }));
+                out.insert(format!("setting:{k}"), (Value::from(v.clone()), i64::from(!*is_default)));
             }
         }
         drop(settings);
@@ -238,7 +221,8 @@ impl Sync {
         }
         // 正在從別台拿的檔案: 寫到一半不要當成本機修改.
         // 先看哪些在拿, 再收拿完的: 反過來的話, 剛好在中間拿完的檔案會兩邊都沒算到, 被當成本機改的送出去
-        let running: HashSet<String> = self.pending.lock().unwrap().iter().filter(|(_, p)| p.running).map(|(k, _)| k.clone()).collect();
+        let running: HashSet<String> =
+            self.pending.lock().unwrap().iter().filter(|(_, p)| p.running).map(|(k, _)| k.clone()).collect();
         self.take_applied();
         let items = self.local_items();
         let mut send: Vec<(String, Value, Known)> = Vec::new();
@@ -254,7 +238,9 @@ impl Sync {
                 Some(k) if k.hash != h => Known {
                     hash: h.clone(),
                     // 閱讀進度、待辦有自己的修改時間, 比較準
-                    ts: if (key.starts_with("book:") || key.starts_with("todo:") || key.starts_with("event:")) && *natural > k.ts {
+                    ts: if (key.starts_with("book:") || key.starts_with("todo:") || key.starts_with("event:"))
+                        && *natural > k.ts
+                    {
                         *natural
                     } else {
                         now.max(k.ts + 1)
@@ -278,7 +264,10 @@ impl Sync {
             .known
             .iter()
             .filter(|(k, v)| {
-                (k.starts_with("playlist:") || k.starts_with("todo:") || k.starts_with("event:") || k.starts_with(SHARED_KEY))
+                (k.starts_with("playlist:")
+                    || k.starts_with("todo:")
+                    || k.starts_with("event:")
+                    || k.starts_with(SHARED_KEY))
                     && v.hash != DELETED
                     && !items.contains_key(*k)
                     && !running.contains(*k)
@@ -286,10 +275,7 @@ impl Sync {
             .map(|(k, _)| k.clone())
             .collect();
         for key in deleted {
-            let k = Known {
-                hash: DELETED.into(),
-                ts: now,
-            };
+            let k = Known { hash: DELETED.into(), ts: now };
             self.known.insert(key.clone(), k.clone());
             self.dirty = true;
             send.push((key, Value::Null, k));
@@ -297,18 +283,10 @@ impl Sync {
         for (key, value, k) in send {
             // 群組現在有這一份了, 下次檢查不用再送
             self.remote.insert(key.clone(), k.clone());
-            let msg = SyncMsg {
-                key: key.clone(),
-                ts: k.ts,
-                origin: conn.me.clone(),
-                hash: k.hash,
-                value,
-            };
+            let msg = SyncMsg { key: key.clone(), ts: k.ts, origin: conn.me.clone(), hash: k.hash, value };
             let topic = conn.cipher.sync_topic(&conn.group, &key);
             let payload = conn.cipher.seal(&topic, &serde_json::to_vec(&msg).unwrap_or_default());
-            let _ = conn
-                .client
-                .try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload);
+            let _ = conn.client.try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload);
         }
         self.save();
         self.run_pending();
@@ -333,16 +311,7 @@ impl Sync {
         let base = known.filter(|k| k.hash != DELETED).map(|k| k.hash.clone());
         let mut pending = self.pending.lock().unwrap();
         let (running, tries) = pending.get(&m.key).map_or((false, 0), |p| (p.running, p.tries));
-        pending.insert(
-            m.key.clone(),
-            Pending {
-                msg: m.clone(),
-                base,
-                next: Instant::now(),
-                running,
-                tries,
-            },
-        );
+        pending.insert(m.key.clone(), Pending { msg: m.clone(), base, next: Instant::now(), running, tries });
     }
 
     /// 開始拿到時間的共用檔案(每個檔案同時只有一個在拿)
@@ -390,7 +359,10 @@ impl Sync {
                         p.tries += 1;
                         if p.tries >= FETCH_TRIES {
                             pend.remove(&key);
-                            let _ = deps.log.send((true, format!("cluster: 拿不到共用檔案 {}, 放棄: {e}", &key[SHARED_KEY.len()..])));
+                            let _ = deps.log.send((
+                                true,
+                                format!("cluster: 拿不到共用檔案 {}, 放棄: {e}", &key[SHARED_KEY.len()..]),
+                            ));
                         } else {
                             p.next = Instant::now() + FETCH_RETRY * p.tries.min(10);
                         }
@@ -417,10 +389,7 @@ impl Sync {
         // 剛從別台拿到的共用檔案要先記下, 不然下一個版本(一直在改的白板很快就來)會拿舊的當基準,
         // 本機的檔案看起來像自己改過 → 誤判成兩邊都改了
         self.take_applied();
-        let incoming = Known {
-            hash: m.hash.clone(),
-            ts: m.ts,
-        };
+        let incoming = Known { hash: m.hash.clone(), ts: m.ts };
         self.remote.insert(m.key.clone(), incoming.clone());
         let known = self.known.get(&m.key).cloned();
         match &known {
@@ -488,14 +457,8 @@ impl Sync {
                     Some(format!("同步播放清單: {name}(來自 {})", m.origin))
                 }
             }
-            "todo" => self
-                .deps
-                .todo
-                .apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
-            "event" => self
-                .deps
-                .calendar
-                .apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
+            "todo" => self.deps.todo.apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
+            "event" => self.deps.calendar.apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
             "setting" => {
                 if !SETTING_KEYS.contains(&name) {
                     return None;
@@ -505,11 +468,10 @@ impl Sync {
                 let remote = self.deps.remote.clone();
                 let origin = m.origin.clone();
                 // 桌布: 本機沒有這張圖就先從對方抓過來
-                let fetch = (key == "wallpaper.current"
-                    && value != wallpaper::DEFAULT
-                    && wallpaper::is_safe_name(&value))
-                .then(|| self.deps.wallpaper.get().dir.join(&value))
-                .filter(|p| !p.exists());
+                let fetch =
+                    (key == "wallpaper.current" && value != wallpaper::DEFAULT && wallpaper::is_safe_name(&value))
+                        .then(|| self.deps.wallpaper.get().dir.join(&value))
+                        .filter(|p| !p.exists());
                 let bus = bus.clone();
                 tokio::spawn(async move {
                     if let Some(path) = fetch {
@@ -555,14 +517,13 @@ async fn fetch_shared(deps: &Deps, key: &str, msg: &SyncMsg, base: Option<String
         tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
     };
     let (d, r, b, i, o) = (dir.clone(), rel.clone(), base.clone(), incoming.clone(), origin.clone());
-    let first = blocking(Box::new(move || {
-        match shared_dir::plan(local_hash(&d, &r).as_deref(), b.as_deref(), i.as_deref()) {
+    let first =
+        blocking(Box::new(move || match shared_dir::plan(local_hash(&d, &r).as_deref(), b.as_deref(), i.as_deref()) {
             Plan::Nothing => Ok(Some((false, String::new()))),
             Plan::Trash => d.trash(&r).map(|()| Some((false, format!("同步刪除 共用/{r}(來自 {o})")))),
             Plan::Write | Plan::Conflict => Ok(None),
-        }
-    }))
-    .await?;
+        }))
+        .await?;
     if let Some((warn, text)) = first {
         return Ok((!text.is_empty()).then_some((warn, text)));
     }
@@ -593,14 +554,16 @@ async fn fetch_shared(deps: &Deps, key: &str, msg: &SyncMsg, base: Option<String
     }
     let data = data.ok_or(err)?;
     // 拿的時候本機可能又改了: 重新判斷
-    blocking(Box::new(move || match shared_dir::plan(local_hash(&dir, &rel).as_deref(), base.as_deref(), incoming.as_deref()) {
-        Plan::Write => dir.write(&rel, &data).map(|()| Some((false, format!("同步 共用/{rel}(來自 {origin})")))),
-        Plan::Conflict => {
-            let name = dir.conflict_name(&rel, &origin);
-            dir.write(&name, &data)?;
-            Ok(Some((true, format!("共用/{rel} 兩邊都改了: 這台的版本留著, {origin} 的版本存成 共用/{name}"))))
+    blocking(Box::new(move || {
+        match shared_dir::plan(local_hash(&dir, &rel).as_deref(), base.as_deref(), incoming.as_deref()) {
+            Plan::Write => dir.write(&rel, &data).map(|()| Some((false, format!("同步 共用/{rel}(來自 {origin})")))),
+            Plan::Conflict => {
+                let name = dir.conflict_name(&rel, &origin);
+                dir.write(&name, &data)?;
+                Ok(Some((true, format!("共用/{rel} 兩邊都改了: 這台的版本留著, {origin} 的版本存成 共用/{name}"))))
+            }
+            Plan::Nothing | Plan::Trash => Ok(None),
         }
-        Plan::Nothing | Plan::Trash => Ok(None),
     }))
     .await
 }

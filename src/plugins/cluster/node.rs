@@ -1,9 +1,7 @@
 //! 機器之間交換的資料: 每台定時送出自己的基本狀態。
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{
-    Components, CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System,
-};
+use sysinfo::{Components, CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System};
 
 /// 一台機器的基本狀態
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -89,12 +87,7 @@ impl Collector {
         self.sys.refresh_memory();
         self.components.refresh(false);
         // 只更新根目錄的容量, 其他磁碟不碰(見 new())
-        if let Some(d) = self
-            .disks
-            .list_mut()
-            .iter_mut()
-            .find(|d| d.mount_point() == std::path::Path::new("/"))
-        {
+        if let Some(d) = self.disks.list_mut().iter_mut().find(|d| d.mount_point() == std::path::Path::new("/")) {
             d.refresh_specifics(DiskRefreshKind::nothing().with_storage());
         }
         self.networks.refresh(true);
@@ -108,7 +101,7 @@ impl Collector {
         let temp = self
             .components
             .iter()
-            .filter_map(|c| c.temperature())
+            .filter_map(sysinfo::Component::temperature)
             .filter(|t| t.is_finite())
             .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))));
         // 區域網路 IP: 不含 loopback、docker 與 IPv6 link-local
@@ -116,17 +109,12 @@ impl Collector {
             .networks
             .iter()
             .filter(|(name, _)| {
-                *name != "lo"
-                    && !name.starts_with("docker")
-                    && !name.starts_with("br-")
-                    && !name.starts_with("veth")
+                *name != "lo" && !name.starts_with("docker") && !name.starts_with("br-") && !name.starts_with("veth")
             })
             .flat_map(|(_, d)| d.ip_networks().iter().map(|n| n.addr))
             .filter(|a| match a {
                 std::net::IpAddr::V4(v4) => !v4.is_loopback(),
-                std::net::IpAddr::V6(v6) => {
-                    !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80
-                }
+                std::net::IpAddr::V6(v6) => !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80,
             })
             .map(|a| a.to_string())
             .collect();
@@ -135,12 +123,7 @@ impl Collector {
             os: System::long_os_version().unwrap_or_default(),
             kernel: System::kernel_version().unwrap_or_default(),
             arch: System::cpu_arch(),
-            cpu: self
-                .sys
-                .cpus()
-                .first()
-                .map(|c| c.brand().trim().to_string())
-                .unwrap_or_default(),
+            cpu: self.sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
             cores: self.sys.cpus().len(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             cpu_usage: self.sys.global_cpu_usage(),
@@ -155,16 +138,14 @@ impl Collector {
             uptime: System::uptime(),
             started: self.started,
             ips,
-            claude: self.claude.as_ref().map(|c| c.get()).filter(|u| u.updated_at > 0),
+            claude: self.claude.as_ref().map(super::super::claude::Shared::get).filter(|u| u.updated_at > 0),
         }
     }
 }
 
 /// 本機的名稱(hostname)
 pub fn hostname() -> String {
-    System::host_name()
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| "cng6".into())
+    System::host_name().filter(|h| !h.is_empty()).unwrap_or_else(|| "cng6".into())
 }
 
 #[cfg(test)]
@@ -180,19 +161,12 @@ mod tests {
             session: "ab".into(),
             ts: 1,
             online: true,
-            info: Some(Info {
-                cores: 4,
-                ..Default::default()
-            }),
+            info: Some(Info { cores: 4, ..Default::default() }),
         };
         let s = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Message>(&s).unwrap(), m);
         // 離線訊息沒有 info
-        let off = Message {
-            online: false,
-            info: None,
-            ..m
-        };
+        let off = Message { online: false, info: None, ..m };
         assert!(!serde_json::to_string(&off).unwrap().contains("info"));
     }
 

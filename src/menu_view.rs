@@ -43,7 +43,7 @@ pub enum MenuEvent {
 }
 
 pub struct MenuView {
-    /// 目前已選的字, 例如 ["panel", "show"]
+    /// 目前已選的字, 例如 `["panel", "show"]`
     pub path: Vec<String>,
     items: Vec<MenuItem>,
     selected: usize,
@@ -56,14 +56,7 @@ pub struct MenuView {
 
 impl MenuView {
     pub fn new() -> Self {
-        Self {
-            path: Vec::new(),
-            items: Vec::new(),
-            selected: 0,
-            input: None,
-            offset: 0,
-            page: 10,
-        }
+        Self { path: Vec::new(), items: Vec::new(), selected: 0, input: None, offset: 0, page: 10 }
     }
 
     pub fn set_items(&mut self, items: Vec<MenuItem>) {
@@ -111,7 +104,7 @@ impl MenuView {
             KeyCode::Esc | KeyCode::Char('q') => return MenuEvent::Close,
             KeyCode::Char('?') => return MenuEvent::Help,
             KeyCode::Up | KeyCode::Char('k') if n > 0 => {
-                self.selected = (self.selected + n - 1) % n
+                self.selected = (self.selected + n - 1) % n;
             }
             KeyCode::Down | KeyCode::Char('j') if n > 0 => self.selected = (self.selected + 1) % n,
             KeyCode::Home | KeyCode::Char('g') => self.selected = 0,
@@ -144,11 +137,8 @@ impl MenuView {
     }
 
     pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let title = if self.path.is_empty() {
-            " Menu ".to_string()
-        } else {
-            format!(" Menu: {} ", self.path.join(" › "))
-        };
+        let title =
+            if self.path.is_empty() { " Menu ".to_string() } else { format!(" Menu: {} ", self.path.join(" › ")) };
         let hint = if self.input.is_some() {
             " Enter 確認  Esc 取消 "
         } else {
@@ -156,36 +146,19 @@ impl MenuView {
         };
 
         // 每一行: "n. label ›   desc"
-        let label_w = self
-            .items
-            .iter()
-            .map(|it| it.label.width() + if it.more { 2 } else { 0 })
-            .max()
-            .unwrap_or(0);
+        let label_w = self.items.iter().map(|it| it.label.width() + if it.more { 2 } else { 0 }).max().unwrap_or(0);
         let rows: Vec<(String, String, &MenuItem)> = self
             .items
             .iter()
             .enumerate()
             .map(|(i, it)| {
-                let num = if i < 9 {
-                    format!("{}.", i + 1)
-                } else {
-                    "  ".into()
-                };
-                let label = if it.more {
-                    format!("{} ›", it.label)
-                } else {
-                    it.label.clone()
-                };
+                let num = if i < 9 { format!("{}.", i + 1) } else { "  ".into() };
+                let label = if it.more { format!("{} ›", it.label) } else { it.label.clone() };
                 let pad = " ".repeat(label_w - label.width());
                 (format!("{num} {label}{pad}"), it.desc.clone(), it)
             })
             .collect();
-        let content_w = rows
-            .iter()
-            .map(|(l, d, _)| l.width() + 3 + d.width())
-            .max()
-            .unwrap_or(0);
+        let content_w = rows.iter().map(|(l, d, _)| l.width() + 3 + d.width()).max().unwrap_or(0);
         let input_rows = if self.input.is_some() { 2 } else { 0 };
 
         // 依內容大小置中
@@ -193,12 +166,7 @@ impl MenuView {
         let want_h = (rows.len().max(1) + input_rows + 2) as u16;
         let w = want_w.min(area.width);
         let h = want_h.min(area.height);
-        let rect = Rect::new(
-            area.x + (area.width - w) / 2,
-            area.y + (area.height - h) / 2,
-            w,
-            h,
-        );
+        let rect = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
 
         let block = Block::default()
             .borders(Borders::ALL)
@@ -225,9 +193,7 @@ impl MenuView {
             .take(self.page)
             .map(|(i, (label, desc, it))| {
                 let label_style = match it.kind {
-                    ItemKind::Exec => Style::default()
-                        .fg(Color::Green)
-                        .add_modifier(Modifier::BOLD),
+                    ItemKind::Exec => Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
                     ItemKind::Param => Style::default().fg(Color::Yellow),
                     ItemKind::Child => Style::default(),
                 };
@@ -243,10 +209,7 @@ impl MenuView {
             })
             .collect();
         if rows.is_empty() {
-            lines.push(Line::styled(
-                "(沒有項目)",
-                Style::default().fg(Color::DarkGray),
-            ));
+            lines.push(Line::styled("(沒有項目)", Style::default().fg(Color::DarkGray)));
         }
 
         // 參數輸入列

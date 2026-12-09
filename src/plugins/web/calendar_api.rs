@@ -54,7 +54,9 @@ pub struct RangeQ {
 }
 
 pub async fn list(State(s): State<CalState>, Query(q): Query<RangeQ>) -> Response {
-    let (Ok(from), Ok(to)) = (NaiveDate::parse_from_str(&q.from, "%Y-%m-%d"), NaiveDate::parse_from_str(&q.to, "%Y-%m-%d")) else {
+    let (Ok(from), Ok(to)) =
+        (NaiveDate::parse_from_str(&q.from, "%Y-%m-%d"), NaiveDate::parse_from_str(&q.to, "%Y-%m-%d"))
+    else {
         return err(StatusCode::BAD_REQUEST, "from / to 的格式是 YYYY-MM-DD".into());
     };
     if to < from || (to - from).num_days() > 400 {
@@ -67,7 +69,10 @@ pub async fn list(State(s): State<CalState>, Query(q): Query<RangeQ>) -> Respons
             .todo
             .list()
             .into_iter()
-            .filter(|i| !i.done && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str())))
+            .filter(|i| {
+                !i.done
+                    && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str()))
+            })
             .map(|i| json!({ "id": i.id, "title": i.title, "due": i.due, "priority": i.priority, "repeat": i.repeat }))
             .collect();
         Ok(json!({ "items": items, "todos": todos, "subs": s.cal.sub_views(), "holidays_url": TW_HOLIDAYS }))

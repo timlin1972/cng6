@@ -21,11 +21,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self {
-            temp: 75.0,
-            disk: 90.0,
-            mem: 90.0,
-        }
+        Self { temp: 75.0, disk: 90.0, mem: 90.0 }
     }
 }
 
@@ -70,12 +66,7 @@ fn conditions(n: &Node, stale: bool, l: &Limits) -> Vec<(&'static str, String, b
     let live = n.me || (n.online && !stale);
     if let (Some(i), true) = (&n.info, live) {
         if let Some(t) = i.temp {
-            out.push((
-                "temp",
-                format!("溫度 {t:.0}°C"),
-                t >= l.temp,
-                (t as f64) < l.temp as f64 - HYSTERESIS,
-            ));
+            out.push(("temp", format!("溫度 {t:.0}°C"), t >= l.temp, (t as f64) < l.temp as f64 - HYSTERESIS));
         }
         let d = pct(i.disk_used, i.disk_total);
         out.push(("disk", format!("磁碟 {d:.0}%"), d >= l.disk, d < l.disk - HYSTERESIS));
@@ -106,13 +97,7 @@ impl Alerts {
                 let key = (n.name.clone(), kind);
                 let was = self.active.contains_key(&key);
                 if bad && !was {
-                    let a = Alert {
-                        ts: now,
-                        node: n.name.clone(),
-                        kind,
-                        text: text.clone(),
-                        active: true,
-                    };
+                    let a = Alert { ts: now, node: n.name.clone(), kind, text: text.clone(), active: true };
                     self.active.insert(key, a.clone());
                     // 啟動時已經離線的機器不通知, 其他問題照樣通知
                     if !(first && kind == "offline") {

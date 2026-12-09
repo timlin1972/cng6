@@ -48,10 +48,7 @@ pub async fn info(State(shared): State<Shared>) -> Response {
             version: shared.version(),
             dir: dir.display().to_string(),
             tracks: shared.tracks(),
-            playlists: library::playlists(&dir)
-                .into_iter()
-                .map(|(name, files)| Playlist { name, files })
-                .collect(),
+            playlists: library::playlists(&dir).into_iter().map(|(name, files)| Playlist { name, files }).collect(),
             downloads: shared.jobs(),
             plays: shared.plays(),
             lyrics_auto: shared.lyrics_auto(),
@@ -79,11 +76,7 @@ pub async fn played(State(shared): State<Shared>, Json(r): Json<PlayedReq>) -> R
 }
 
 /// 用 tower-http 送出檔案(處理 Range、Last-Modified、Content-Type)
-async fn serve(
-    path: std::path::PathBuf,
-    req: Request,
-    content_type: Option<&'static str>,
-) -> Response {
+async fn serve(path: std::path::PathBuf, req: Request, content_type: Option<&'static str>) -> Response {
     let svc = match content_type {
         Some(ct) => ServeFile::new_with_mime(path, &ct.parse().unwrap()),
         None => ServeFile::new(path),
@@ -96,12 +89,7 @@ async fn serve(
 
 fn audio_mime(name: &str) -> Option<&'static str> {
     // 有些格式 mime_guess 判斷不出來或不是瀏覽器認得的
-    match name
-        .rsplit('.')
-        .next()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("opus") => Some("audio/ogg"),
         Some("oga" | "ogg") => Some("audio/ogg"),
         Some("m4a") => Some("audio/mp4"),
@@ -111,22 +99,14 @@ fn audio_mime(name: &str) -> Option<&'static str> {
     }
 }
 
-pub async fn file(
-    State(shared): State<Shared>,
-    Path(name): Path<String>,
-    req: Request,
-) -> Response {
+pub async fn file(State(shared): State<Shared>, Path(name): Path<String>, req: Request) -> Response {
     if !library::is_safe_path(&name) || !library::is_audio(&name) {
         return StatusCode::NOT_FOUND.into_response();
     }
     serve(shared.dir().join(&name), req, audio_mime(&name)).await
 }
 
-pub async fn cover(
-    State(shared): State<Shared>,
-    Path(name): Path<String>,
-    req: Request,
-) -> Response {
+pub async fn cover(State(shared): State<Shared>, Path(name): Path<String>, req: Request) -> Response {
     if !library::is_safe_path(&name) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -146,14 +126,10 @@ pub async fn cover(
         Some("embedded") => {
             let path = dir.join(&name);
             match tokio::task::spawn_blocking(move || library::embedded_cover(&path)).await {
-                Ok(Some((data, mime))) => (
-                    [
-                        (header::CONTENT_TYPE, mime),
-                        (header::CACHE_CONTROL, "max-age=86400".to_string()),
-                    ],
-                    data,
-                )
-                    .into_response(),
+                Ok(Some((data, mime))) => {
+                    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".to_string())], data)
+                        .into_response()
+                }
                 _ => StatusCode::NOT_FOUND.into_response(),
             }
         }
@@ -162,28 +138,13 @@ pub async fn cover(
     }
 }
 
-pub async fn lyrics(
-    State(shared): State<Shared>,
-    Path(name): Path<String>,
-    req: Request,
-) -> Response {
+pub async fn lyrics(State(shared): State<Shared>, Path(name): Path<String>, req: Request) -> Response {
     let ok = library::is_safe_path(&name)
-        && matches!(
-            name.rsplit('.')
-                .next()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("srt" | "lrc" | "vtt")
-        );
+        && matches!(name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref(), Some("srt" | "lrc" | "vtt"));
     if !ok {
         return StatusCode::NOT_FOUND.into_response();
     }
-    serve(
-        shared.dir().join(&name),
-        req,
-        Some("text/plain; charset=utf-8"),
-    )
-    .await
+    serve(shared.dir().join(&name), req, Some("text/plain; charset=utf-8")).await
 }
 
 #[derive(serde::Deserialize)]

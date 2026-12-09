@@ -1054,7 +1054,9 @@
   font-size: 14px;
   opacity: 0;
   transform: translate(-50%, 10px);
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
   pointer-events: none;
 }
 
@@ -1113,7 +1115,9 @@
   font-size: 13px;
   opacity: 0;
   transform: translate(-50%, 8px);
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
   pointer-events: none;
 }
 

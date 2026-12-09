@@ -155,7 +155,6 @@ fn short(s: &str, n: usize) -> String {
     if one.chars().count() > n { one.chars().take(n).collect::<String>() + "…" } else { one }
 }
 
-
 fn is_tool_result(c: &Value) -> bool {
     c["parts"].as_array().is_some_and(|p| p.iter().any(|x| x.get("functionResponse").is_some()))
 }
@@ -198,13 +197,11 @@ impl Shared {
     fn with_dir(dir: PathBuf, deps: tools::Deps) -> Self {
         let chats_file = dir.join(CHATS_FILE);
         let key_file = dir.join(KEY_FILE);
-        let chats = std::fs::read(&chats_file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let chats = std::fs::read(&chats_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let key = std::fs::read_to_string(&key_file).unwrap_or_default().trim().to_string();
         let tasks_file = dir.join(tasks::FILE);
-        let task_list = std::fs::read(&tasks_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let task_list =
+            std::fs::read(&tasks_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self(Arc::new(Inner {
             tasks_file,
             tasks: Mutex::new(task_list),
@@ -443,9 +440,10 @@ impl Shared {
                     _ => msgs.push(MsgView { role: "model", text, images: Vec::new(), tools }),
                 }
             } else {
-                let text = c.display.get(&i).cloned().unwrap_or_else(|| {
-                    parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")
-                });
+                let text =
+                    c.display.get(&i).cloned().unwrap_or_else(|| {
+                        parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")
+                    });
                 let images = parts
                     .iter()
                     .enumerate()
@@ -486,10 +484,8 @@ impl Shared {
         if self.0.runs.lock().unwrap().get(id).is_some_and(|r| r.running) {
             return Err("還在回答上一則".into());
         }
-        let mut parts: Vec<Value> = images
-            .iter()
-            .map(|i| json!({ "inlineData": { "mimeType": i.mime, "data": i.data } }))
-            .collect();
+        let mut parts: Vec<Value> =
+            images.iter().map(|i| json!({ "inlineData": { "mimeType": i.mime, "data": i.data } })).collect();
         if !text.is_empty() {
             parts.push(json!({ "text": text }));
         }
@@ -594,7 +590,8 @@ impl Shared {
 
     fn system_prompt(&self) -> String {
         let t = chrono::Local::now();
-        let wd = ["一", "二", "三", "四", "五", "六", "日"][chrono::Datelike::weekday(&t).num_days_from_monday() as usize];
+        let wd =
+            ["一", "二", "三", "四", "五", "六", "日"][chrono::Datelike::weekday(&t).num_days_from_monday() as usize];
         let accounts: Vec<String> = self.0.deps.mail.accounts().into_iter().map(|a| a.name).collect();
         format!(
             "你是 cng6 裡的 AI 助理。cng6(Controller Next Generation Six)是使用者自己架設的系統, \
@@ -615,10 +612,7 @@ impl Shared {
 
     /// 產生回答(在背景 thread 執行): 串流接收, 需要時呼叫工具再繼續
     fn run(&self, id: &str, stop: &AtomicBool) -> Result<(), String> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
         let key = self.0.key.read().unwrap().clone();
         let model = self.model();
         let system = self.system_prompt();
@@ -632,7 +626,7 @@ impl Shared {
                 self.with_run(id, |r| {
                     r.partial.push_str(t);
                     r.status.clear();
-                })
+                });
             });
             let reply = match res {
                 Ok(r) => r,
@@ -878,7 +872,16 @@ impl Shared {
                 chats
                     .iter()
                     .find(|c| c.id == cid)
-                    .map(|c| c.contents.iter().skip(before).filter(|x| x["role"] == "model").map(model_text).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"))
+                    .map(|c| {
+                        c.contents
+                            .iter()
+                            .skip(before)
+                            .filter(|x| x["role"] == "model")
+                            .map(model_text)
+                            .filter(|x| !x.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
                     .unwrap_or_default()
             };
             me.set_task_state(&tid, |x| x.last_error = err.clone());
@@ -890,7 +893,11 @@ impl Shared {
                 Some(e) => format!("執行失敗: {e}"),
                 None => {
                     // 第一行是摘要(去掉 Markdown 符號)
-                    let first = answer.lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', '>', ' '])).find(|l| !l.is_empty()).unwrap_or("");
+                    let first = answer
+                        .lines()
+                        .map(|l| l.trim().trim_start_matches(['#', '*', '-', '>', ' ']))
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("");
                     short(&first.replace("**", ""), 160)
                 }
             };
@@ -913,7 +920,8 @@ impl Shared {
         std::thread::Builder::new()
             .name("ai-tasks".into())
             .spawn(move || {
-                let mut last_photo_check = std::time::Instant::now() - Duration::from_secs(3600);
+                // None: 還沒檢查過(不能用 now() - 1 小時: Instant 從開機算起, 剛開機時會 panic)
+                let mut last_photo_check: Option<std::time::Instant> = None;
                 loop {
                     std::thread::sleep(Duration::from_secs(30));
                     if !me.configured() || me.remote().is_some() {
@@ -932,9 +940,12 @@ impl Shared {
                         }
                     }
                     // 新照片: 10 分鐘看一次
-                    if last_photo_check.elapsed() >= Duration::from_secs(600) {
-                        last_photo_check = std::time::Instant::now();
-                        if me.0.deps.photos.ai_auto() && !me.photo_job().running && !me.0.deps.photos.ai_missing().is_empty() {
+                    if last_photo_check.is_none_or(|t| t.elapsed() >= Duration::from_secs(600)) {
+                        last_photo_check = Some(std::time::Instant::now());
+                        if me.0.deps.photos.ai_auto()
+                            && !me.photo_job().running
+                            && !me.0.deps.photos.ai_missing().is_empty()
+                        {
                             let _ = me.start_photo_job();
                         }
                     }
@@ -1039,15 +1050,28 @@ impl Shared {
                 "last_run": t.last_run.map(local_time), "last_error": t.last_error,
             })).collect::<Vec<_>>() })),
             "add_scheduled_task" => self
-                .add_task(tasks::Input { name: s("name"), prompt: s("prompt"), time: s("time"), days: args.get("days").cloned(), enabled: Some(true), push: Some(true) })
+                .add_task(tasks::Input {
+                    name: s("name"),
+                    prompt: s("prompt"),
+                    time: s("time"),
+                    days: args.get("days").cloned(),
+                    enabled: Some(true),
+                    push: Some(true),
+                })
                 .map(|t| json!({ "added": { "id": t.id, "name": t.name, "schedule": tasks::schedule_text(&t) } })),
-            "delete_scheduled_task" => self.delete_task(&s("id").unwrap_or_default()).map(|t| json!({ "deleted": t.name })),
+            "delete_scheduled_task" => {
+                self.delete_task(&s("id").unwrap_or_default()).map(|t| json!({ "deleted": t.name }))
+            }
             "photo_index_status" => {
                 let total = self.0.deps.photos.list().len();
                 let missing = self.0.deps.photos.ai_missing().len();
-                Ok(json!({ "photos": total, "described": total - missing, "not_described": missing, "job": self.photo_job() }))
+                Ok(
+                    json!({ "photos": total, "described": total - missing, "not_described": missing, "job": self.photo_job() }),
+                )
             }
-            "start_photo_index" => self.start_photo_job().map(|()| json!({ "started": true, "not_described": self.0.deps.photos.ai_missing().len() })),
+            "start_photo_index" => self
+                .start_photo_job()
+                .map(|()| json!({ "started": true, "not_described": self.0.deps.photos.ai_missing().len() })),
             _ => return None,
         };
         Some(r.unwrap_or_else(|e| json!({ "error": e })))
@@ -1074,7 +1098,12 @@ fn local_time(ts: i64) -> String {
 }
 
 /// 請 Gemini 看一張照片(縮圖), 寫描述與關鍵字
-fn describe_photo(photos: &crate::plugins::photos::Shared, key: &str, model: &str, p: &crate::plugins::photos::Photo) -> Result<(), String> {
+fn describe_photo(
+    photos: &crate::plugins::photos::Shared,
+    key: &str,
+    model: &str,
+    p: &crate::plugins::photos::Photo,
+) -> Result<(), String> {
     let thumb = photos.thumb(&p.path, crate::plugins::photos::Size::Small)?;
     let data = std::fs::read(&thumb).map_err(|e| e.to_string())?;
     let when = {
@@ -1089,10 +1118,8 @@ fn describe_photo(photos: &crate::plugins::photos::Shared, key: &str, model: &st
         if p.video { "影片(這是第一個畫面)" } else { "照片" },
         p.place.map(|x| format!(", 地點在{x}附近")).unwrap_or_default(),
     );
-    let parts = vec![
-        json!({ "inlineData": { "mimeType": "image/jpeg", "data": b64(&data) } }),
-        json!({ "text": hint }),
-    ];
+    let parts =
+        vec![json!({ "inlineData": { "mimeType": "image/jpeg", "data": b64(&data) } }), json!({ "text": hint })];
     let mut tries = 0;
     let v = loop {
         match gemini::generate_json(key, model, parts.clone()) {
@@ -1109,7 +1136,15 @@ fn describe_photo(photos: &crate::plugins::photos::Shared, key: &str, model: &st
     if caption.is_empty() {
         return Err("AI 沒有給描述".into());
     }
-    let tags: Vec<String> = v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).take(15).collect();
+    let tags: Vec<String> = v["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .take(15)
+        .collect();
     photos.set_ai_desc(&p.path, p.mtime, &caption, tags);
     Ok(())
 }
@@ -1159,7 +1194,10 @@ impl Ai {
     }
 
     /// 背景執行(要連網路), 結果寫到訊息區
-    fn background(&self, f: impl FnOnce(&Shared, &tokio::runtime::Runtime) -> Result<Vec<String>, String> + Send + 'static) {
+    fn background(
+        &self,
+        f: impl FnOnce(&Shared, &tokio::runtime::Runtime) -> Result<Vec<String>, String> + Send + 'static,
+    ) {
         let s = self.shared.clone();
         std::thread::spawn(move || {
             let res = tokio::runtime::Builder::new_current_thread()
@@ -1243,10 +1281,7 @@ impl Plugin for Ai {
                                 "/api/ai/ask",
                                 Some(json!({ "chat": chat, "text": q })),
                             ))?;
-                            (
-                                v["chat"].as_str().unwrap_or("").to_string(),
-                                v["text"].as_str().unwrap_or("").to_string(),
-                            )
+                            (v["chat"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string())
                         }
                         None => rt.block_on(s.ask(chat, &q))?,
                     };
@@ -1271,7 +1306,12 @@ impl Plugin for Ai {
                 let list: Vec<String> = match s.remote() {
                     Some(node) => {
                         let v = rt.block_on(remote_call(s.cluster(), &node, "GET", "/api/ai/models", None))?;
-                        v["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect()
+                        v["models"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|m| m.as_str().map(str::to_string))
+                            .collect()
                     }
                     None => s.models()?,
                 };
@@ -1284,7 +1324,9 @@ impl Plugin for Ai {
             ["key", k] => {
                 let k = k.to_string();
                 ctx.info("ai: 確認 API key 中…");
-                self.background(move |s, _| s.set_key(&k).map(|_| vec!["ai: API key 可以用, 已儲存(cluster 的其他機器會改用這台)".into()]));
+                self.background(move |s, _| {
+                    s.set_key(&k).map(|()| vec!["ai: API key 可以用, 已儲存(cluster 的其他機器會改用這台)".into()])
+                });
             }
             _ => ctx.error("用法: 輸入 'help ai' 查看"),
         }
@@ -1324,9 +1366,14 @@ impl Plugin for Ai {
                 .list()
                 .into_iter()
                 .take(4)
-                .map(|c| (chrono::DateTime::from_timestamp(c.updated, 0)
-                    .map(|t| t.with_timezone(&chrono::Local).format("%m/%d").to_string())
-                    .unwrap_or_default(), c.title))
+                .map(|c| {
+                    (
+                        chrono::DateTime::from_timestamp(c.updated, 0)
+                            .map(|t| t.with_timezone(&chrono::Local).format("%m/%d").to_string())
+                            .unwrap_or_default(),
+                        c.title,
+                    )
+                })
                 .collect();
             if !rows.is_empty() {
                 card = card.table(rows);

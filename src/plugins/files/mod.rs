@@ -23,9 +23,7 @@ pub struct Shared(Arc<RwLock<Vec<Root>>>);
 
 impl Shared {
     pub fn new() -> Self {
-        Self(Arc::new(RwLock::new(
-            fsops::parse_roots(DEFAULT_ROOTS).unwrap_or_default(),
-        )))
+        Self(Arc::new(RwLock::new(fsops::parse_roots(DEFAULT_ROOTS).unwrap_or_default())))
     }
 
     pub fn roots(&self) -> Vec<Root> {
@@ -55,11 +53,7 @@ fn human(bytes: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{v:.1} {}", U[i])
-    }
+    if i == 0 { format!("{bytes} B") } else { format!("{v:.1} {}", U[i]) }
 }
 
 /// 根目錄所在磁碟的 (可用, 總共)
@@ -87,11 +81,7 @@ impl Plugin for Files {
     }
 
     fn help(&self) -> Vec<(&str, &str)> {
-        vec![
-            ("roots", "列出可以管理的根目錄"),
-            ("trash", "列出資源回收桶"),
-            ("trash empty", "清空資源回收桶"),
-        ]
+        vec![("roots", "列出可以管理的根目錄"), ("trash", "列出資源回收桶"), ("trash empty", "清空資源回收桶")]
     }
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
@@ -99,11 +89,7 @@ impl Plugin for Files {
     }
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
-        vec![(
-            "roots",
-            "可以管理的根目錄, 格式: 名稱=路徑; 名稱=路徑",
-            DEFAULT_ROOTS.into(),
-        )]
+        vec![("roots", "可以管理的根目錄, 格式: 名稱=路徑; 名稱=路徑", DEFAULT_ROOTS.into())]
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -147,10 +133,7 @@ impl Plugin for Files {
                         ctx.error(format!("{}: {e}", it.name));
                     }
                 }
-                ctx.info(format!(
-                    "已清空回收桶({} 個項目)",
-                    items.len() - failed
-                ));
+                ctx.info(format!("已清空回收桶({} 個項目)", items.len() - failed));
             }
             _ => ctx.error("用法: 輸入 'help files' 查看"),
         }
@@ -172,12 +155,7 @@ impl Plugin for Files {
             match disk_space(&disks, &r.path) {
                 Some((avail, total)) if total > 0 => {
                     let used = (total - avail) as f64 / total as f64;
-                    card = card.meter(
-                        r.name.clone(),
-                        used,
-                        format!("可用 {} / {}", human(avail), human(total)),
-                        None,
-                    );
+                    card = card.meter(r.name.clone(), used, format!("可用 {} / {}", human(avail), human(total)), None);
                 }
                 _ => card = card.text(format!("{}: 無法讀取", r.name), None),
             }

@@ -7,12 +7,6 @@
 
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   // 和 src/parse.rs 的 quote_arg 相同
   function quoteArg(a) {
     if (a !== "" && !/[\s"'\\]/.test(a)) return a;
@@ -26,13 +20,8 @@
 
   // ---------------------------------------------------------- 提示訊息
   const toastEl = $(".m-toast");
-  let toastTimer = null;
   function toast(text, ok = true) {
-    toastEl.textContent = text;
-    toastEl.dataset.ok = ok;
-    toastEl.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+    flash(toastEl, text, ok, 2600);
   }
 
   // ---------------------------------------------------------- 連線狀態
@@ -198,7 +187,14 @@
   const CORE = { overview: "總覽", cli: "指令", settings: "設定" };
   const ALIAS = { 總覽: "overview", 指令: "cli", 設定: "settings" };
   // Apps 還沒載入時用的名稱與圖示
-  const FALLBACK = { music: ["音樂", "music"], weather: ["天氣", "weather"], books: ["書", "book"], assets: ["資產", "assets"], mail: ["郵件", "mail"], files: ["檔案", "folder"] };
+  const FALLBACK = {
+    music: ["音樂", "music"],
+    weather: ["天氣", "weather"],
+    books: ["書", "book"],
+    assets: ["資產", "assets"],
+    mail: ["郵件", "mail"],
+    files: ["檔案", "folder"],
+  };
   const DEFAULT_TABS = "overview,music,weather,assets,mail";
   const tabsEl = $(".m-tabs");
   let tabIds = [];
@@ -226,7 +222,14 @@
 
   function setTabs(value, force = false) {
     tabValue = value || DEFAULT_TABS;
-    let ids = [...new Set(String(tabValue).split(/[,，、]/).map(resolveTab).filter(Boolean))];
+    let ids = [
+      ...new Set(
+        String(tabValue)
+          .split(/[,，、]/)
+          .map(resolveTab)
+          .filter(Boolean),
+      ),
+    ];
     if (!ids.includes("overview")) ids.unshift("overview");
     ids = ids.slice(0, 5);
     if (!force && JSON.stringify(ids) === JSON.stringify(tabIds)) return;
@@ -723,7 +726,7 @@
       const sys = h("div", "m-list");
       const order = Apps.list.map((a) => a.name);
       const groups = [...new Set(rows.map((r) => groupOf(r.key)))].sort(
-        (a, b) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)) || a.localeCompare(b),
+        (a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) || a.localeCompare(b),
       );
       for (const g of groups) {
         const m = metaOf(g);

@@ -14,13 +14,6 @@
 "use strict";
 
 const NotesApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   async function req(url, opts) {
     const r = await fetch(url, { cache: "no-store", ...opts });
     let d = null;
@@ -119,7 +112,7 @@ const NotesApp = (() => {
     hunks.sort((x, y) => x.s - y.s || x.e - y.e);
     const out = [];
     let pos = 0;
-    for (let k = 0; k < hunks.length; ) {
+    for (let k = 0; k < hunks.length;) {
       const g = [hunks[k++]];
       let s = g[0].s;
       let e = g[0].e;
@@ -257,14 +250,8 @@ const NotesApp = (() => {
     let saving = null;
     let closed = false;
 
-    let toastTimer = null;
     function toast(msg, ok = true) {
-      const t = $(".nt-toast");
-      t.textContent = msg;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+      flash($(".nt-toast"), msg, ok, 2400);
     }
 
     // ---- 清單 ----
@@ -302,7 +289,8 @@ const NotesApp = (() => {
         listEl.append(b);
       }
       if (!shown.length) {
-        const none = scope === "shared" ? "還沒有共用的筆記, 按 ＋ 新增(會同步到 cluster 的其他機器)" : `${root.dataset.dir || "notebook"} 裡還沒有筆記, 按 ＋ 新增`;
+        const none =
+          scope === "shared" ? "還沒有共用的筆記, 按 ＋ 新增(會同步到 cluster 的其他機器)" : `${root.dataset.dir || "notebook"} 裡還沒有筆記, 按 ＋ 新增`;
         listEl.append(h("div", "nt-list-empty", q ? `找不到「${q}」` : none));
       }
     }
@@ -386,7 +374,9 @@ const NotesApp = (() => {
               const [target, label] = inner.split("|");
               const name = target.split("#")[0].trim();
               const found = findNote(name);
-              return mark(`<a href="#" class="nt-wiki ${found ? "" : "missing"}" data-note="${esc(name)}" title="${found ? esc(stemOf(found.path)) : "還沒有這個筆記, 點一下新增"}">${esc((label || target).trim())}</a>`);
+              return mark(
+                `<a href="#" class="nt-wiki ${found ? "" : "missing"}" data-note="${esc(name)}" title="${found ? esc(stemOf(found.path)) : "還沒有這個筆記, 點一下新增"}">${esc((label || target).trim())}</a>`,
+              );
             });
         })
         .join("\n");

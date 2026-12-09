@@ -29,7 +29,8 @@ pub fn parse(s: &str) -> Result<Option<String>, String> {
     }
     // 英文寫法
     if let Some(v) = lower.strip_prefix("weekly:") {
-        let days: Vec<u32> = v.split(',').map(|d| d.trim().parse::<u32>().map_err(|_| bad())).collect::<Result<_, _>>()?;
+        let days: Vec<u32> =
+            v.split(',').map(|d| d.trim().parse::<u32>().map_err(|_| bad())).collect::<Result<_, _>>()?;
         return weekly(days).ok_or_else(bad).map(Some);
     }
     if let Some(v) = lower.strip_prefix("monthly:") {
@@ -70,7 +71,7 @@ pub fn parse(s: &str) -> Result<Option<String>, String> {
 }
 
 fn weekly(mut days: Vec<u32>) -> Option<String> {
-    days.sort();
+    days.sort_unstable();
     days.dedup();
     if days.is_empty() || days.iter().any(|d| !(1..=7).contains(d)) {
         return None;
@@ -93,7 +94,12 @@ pub fn label(rule: &str) -> String {
         "daily" => "每天".into(),
         "weekdays" => "平日".into(),
         "weekly" => {
-            let days: String = v.split(',').filter_map(|d| d.parse::<usize>().ok()).filter_map(|d| WEEK.get(d.wrapping_sub(1))).copied().collect();
+            let days: String = v
+                .split(',')
+                .filter_map(|d| d.parse::<usize>().ok())
+                .filter_map(|d| WEEK.get(d.wrapping_sub(1)))
+                .copied()
+                .collect();
             format!("每週{days}")
         }
         "monthly" if v == "31" => "每月最後一天".into(),
@@ -122,7 +128,11 @@ pub fn next_after(rule: &str, date: NaiveDate) -> Option<NaiveDate> {
     match kind {
         "daily" => date.succ_opt(),
         "weekdays" | "weekly" => {
-            let days: Vec<u32> = if kind == "weekdays" { vec![1, 2, 3, 4, 5] } else { v.split(',').filter_map(|d| d.parse().ok()).collect() };
+            let days: Vec<u32> = if kind == "weekdays" {
+                vec![1, 2, 3, 4, 5]
+            } else {
+                v.split(',').filter_map(|d| d.parse().ok()).collect()
+            };
             (1..=7).map(|k| date + Duration::days(k)).find(|d| days.contains(&d.weekday().number_from_monday()))
         }
         "monthly" => {

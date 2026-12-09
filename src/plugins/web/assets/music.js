@@ -7,533 +7,6 @@
 // - 下載、刪除、播放清單都執行 music 指令(和 CLI 相同, TUI 的 Message 會留紀錄)
 "use strict";
 
-const MusicPlayer = (() => {
-  const audio = new Audio();
-  audio.preload = "metadata";
-  const STORE = "cng6.music";
-  const listeners = new Set();
-  const emit = () => listeners.forEach((f) => f());
-
-  let lib = { tracks: [], playlists: [], downloads: [], plays: {}, version: 0 };
-  const byFile = new Map();
-  let queue = []; // 檔名
-  let index = -1;
-  let shuffle = false;
-  let repeat = "all"; // off | all | one
-  let source = "所有歌曲"; // 目前播放的來源(顯示用)
-
-  try {
-    const s = JSON.parse(localStorage.getItem(STORE)) || {};
-    audio.volume = s.volume ?? 1;
-    shuffle = !!s.shuffle;
-    repeat = s.repeat || "all";
-  } catch {
-    /* 預設值 */
-  }
-  const save = () => {
-    try {
-      localStorage.setItem(STORE, JSON.stringify({ volume: audio.volume, shuffle, repeat }));
-    } catch {
-      /* 略過 */
-    }
-  };
-
-  const enc = encodeURIComponent;
-  const fileUrl = (f) => `/music/file/${enc(f)}`;
-  const coverUrl = (t) => (t && t.cover ? `/music/cover/${enc(t.file)}` : null);
-
-  function current() {
-    return byFile.get(queue[index]) || null;
-  }
-
-  function setLibrary(data) {
-    lib = data;
-    byFile.clear();
-    for (const t of data.tracks) byFile.set(t.file, t);
-    // 刪掉的歌從佇列移除
-    const cur = queue[index];
-    queue = queue.filter((f) => byFile.has(f));
-    index = cur && byFile.has(cur) ? queue.indexOf(cur) : Math.min(index, queue.length - 1);
-    emit();
-  }
-
-  async function load() {
-    const r = await fetch("/api/music", { cache: "no-store" });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    setLibrary(await r.json());
-    return lib;
-  }
-
-  function playAt(i) {
-    if (i < 0 || i >= queue.length) return;
-    index = i;
-    counted = false;
-    const t = current();
-    audio.src = fileUrl(t.file);
-    audio.play().catch(() => {});
-    updateSession();
-    emit();
-    if (lib.lyrics_auto && !t.lyrics.length) fetchLyrics(t.file, true);
-  }
-
-  // ---- 從網路找歌詞 ----
-  const lyricsState = new Map(); // 檔名 → searching | none | error
-  async function fetchLyrics(file, auto = false) {
-    if (lyricsState.get(file) === "searching") return;
-    lyricsState.set(file, "searching");
-    emit();
-    try {
-      const r = await fetch("/api/music/lyrics/fetch", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ file, auto }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-      if (d.state === "found") {
-        lyricsState.delete(file);
-        await load().catch(() => {});
-      } else lyricsState.set(file, d.state === "none" ? "none" : auto ? "skip" : "none");
-    } catch (e) {
-      lyricsState.set(file, "error");
-      lyricsError = e.message;
-    }
-    emit();
-  }
-  let lyricsError = "";
-
-  /** 播放一個清單, 從 file 開始 */
-  function playList(files, file, name) {
-    // 點的是正在播放的那首: 不重新播放, 只把佇列換成這個清單(之後的上一首/下一首依這個清單)
-    if (file && queue[index] === file && audio.src) {
-      queue = files.slice();
-      source = name || "所有歌曲";
-      index = queue.indexOf(file);
-      if (audio.paused) audio.play().catch(() => {});
-      emit();
-      return;
-    }
-    queue = files.slice();
-    source = name || "所有歌曲";
-    let i = file ? queue.indexOf(file) : 0;
-    if (shuffle && !file) i = Math.floor(Math.random() * queue.length);
-    playAt(Math.max(0, i));
-  }
-
-  function next(auto = false) {
-    if (!queue.length) return;
-    if (auto && repeat === "one") return playAt(index);
-    if (shuffle && queue.length > 1) {
-      let i;
-      do i = Math.floor(Math.random() * queue.length);
-      while (i === index);
-      return playAt(i);
-    }
-    if (index + 1 < queue.length) return playAt(index + 1);
-    if (repeat === "all" || !auto) return playAt(0);
-    audio.pause();
-    emit();
-  }
-
-  function prev() {
-    if (!queue.length) return;
-    // 播超過 3 秒: 回到開頭
-    if (audio.currentTime > 3) {
-      audio.currentTime = 0;
-      return;
-    }
-    playAt(index > 0 ? index - 1 : queue.length - 1);
-  }
-
-  function toggle() {
-    if (!current()) {
-      if (lib.tracks.length) playList(lib.tracks.map((t) => t.file), null, "所有歌曲");
-      return;
-    }
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
-  }
-
-  // ---- 播放紀錄: 聽超過 30 秒(或短歌的一半)才算一次 ----
-  let counted = false;
-  audio.addEventListener("timeupdate", () => {
-    const t = current();
-    if (counted || !t || !audio.duration) return;
-    if (audio.currentTime < Math.min(30, audio.duration / 2)) return;
-    counted = true;
-    const p = (lib.plays[t.file] ||= { count: 0, last: 0 });
-    p.count += 1;
-    p.last = Math.floor(Date.now() / 1000);
-    emit();
-    fetch("/api/music/played", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ file: t.file }),
-    }).catch(() => {});
-  });
-
-  // ---- 睡眠定時: 時間到(或這首播完)時慢慢調小聲再暫停 ----
-  let sleep = null; // null | { until: ms } | { track: true }
-  let sleepTimer = null;
-  let fading = false;
-  function setSleep(v) {
-    clearTimeout(sleepTimer);
-    sleep = null;
-    if (typeof v === "number") {
-      sleep = { until: Date.now() + v * 60000 };
-      sleepTimer = setTimeout(sleepNow, v * 60000);
-    } else if (v === "track") sleep = { track: true };
-    emit();
-  }
-  function sleepNow() {
-    sleep = null;
-    if (audio.paused || fading) return emit();
-    fading = true;
-    const vol = audio.volume;
-    let n = 0;
-    const step = setInterval(() => {
-      n += 1;
-      audio.volume = Math.max(0, vol * (1 - n / 20));
-      if (n >= 20) {
-        clearInterval(step);
-        audio.pause();
-        audio.volume = vol;
-        fading = false;
-        emit();
-      }
-    }, 400);
-    emit();
-  }
-
-  audio.addEventListener("ended", () => {
-    if (sleep && sleep.track) {
-      sleep = null;
-      emit();
-      return;
-    }
-    next(true);
-  });
-  ["play", "pause", "loadedmetadata", "volumechange"].forEach((e) => audio.addEventListener(e, emit));
-  // 鎖定畫面: 播放狀態與進度
-  ["play", "pause"].forEach((e) =>
-    audio.addEventListener(e, () => {
-      if ("mediaSession" in navigator) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
-    }),
-  );
-  audio.addEventListener("loadedmetadata", () => {
-    try {
-      if (isFinite(audio.duration)) {
-        navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: 1, position: audio.currentTime });
-      }
-    } catch {
-      /* 不支援 */
-    }
-  });
-  audio.addEventListener("error", () => {
-    // 檔案被刪除或格式不支援: 跳下一首
-    if (current()) setTimeout(() => next(true), 800);
-  });
-
-  // ---- 鎖定畫面 / 耳機按鍵 ----
-  function updateSession() {
-    if (!("mediaSession" in navigator)) return;
-    const t = current();
-    if (!t) return;
-    const art = coverUrl(t);
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.title,
-      artist: t.artist || "",
-      album: t.album || source,
-      artwork: art ? [{ src: art, sizes: "512x512" }] : [],
-    });
-    setHandlers();
-  }
-  // 鎖定畫面的按鈕: 上一首 / 下一首
-  // iOS 預設會顯示 -10 秒 / +10 秒並擋掉上一首/下一首; 把快退/快轉設成 null 才會換成上一首/下一首。
-  // iOS 換歌後有時會忘記, 所以每次換歌都重新設定一次。
-  function setHandlers() {
-    if (!("mediaSession" in navigator)) return;
-    const ms = navigator.mediaSession;
-    const set = (action, fn) => {
-      try {
-        ms.setActionHandler(action, fn);
-      } catch {
-        /* 這個瀏覽器不支援這個動作 */
-      }
-    };
-    set("play", () => audio.play());
-    set("pause", () => audio.pause());
-    set("previoustrack", prev);
-    set("nexttrack", () => next());
-    set("seekbackward", null);
-    set("seekforward", null);
-    set("seekto", (d) => (audio.currentTime = d.seekTime));
-  }
-  setHandlers();
-
-  // ---- 指令 ----
-  function quoteArg(a) {
-    if (a !== "" && !/[\s"'\\]/.test(a)) return a;
-    return `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  }
-  async function command(line) {
-    const r = await Apps.exec(line);
-    await load().catch(() => {});
-    return r;
-  }
-
-  /** 刪除歌曲; 正在播放的那首會先跳到下一首 */
-  async function deleteTrack(file) {
-    if (queue[index] === file) {
-      if (queue.length > 1) next();
-      else {
-        audio.pause();
-        audio.removeAttribute("src");
-      }
-    }
-    return command(`/music delete ${quoteArg(file)}`);
-  }
-
-  /** 改了檔名: 佇列裡的也換掉, 正在播的那首從原本的位置繼續 */
-  function renamed(from, to) {
-    queue = queue.map((f) => (f === from ? to : f));
-    if (queue[index] === to && audio.src) {
-      const pos = audio.currentTime;
-      const playing = !audio.paused;
-      audio.src = fileUrl(to);
-      audio.addEventListener("loadedmetadata", () => (audio.currentTime = pos), { once: true });
-      if (playing) audio.play().catch(() => {});
-    }
-    if (lib.plays[from]) {
-      lib.plays[to] = lib.plays[from];
-      delete lib.plays[from];
-    }
-  }
-
-  return {
-    audio,
-    renamed,
-    fetchLyrics,
-    lyricsState: (f) => lyricsState.get(f) || "",
-    get lyricsError() {
-      return lyricsError;
-    },
-    setSleep,
-    get sleep() {
-      return sleep;
-    },
-    on: (f) => (listeners.add(f), () => listeners.delete(f)),
-    get lib() {
-      return lib;
-    },
-    track: (f) => byFile.get(f),
-    current,
-    get queue() {
-      return queue;
-    },
-    get source() {
-      return source;
-    },
-    get shuffle() {
-      return shuffle;
-    },
-    get repeat() {
-      return repeat;
-    },
-    setShuffle(v) {
-      shuffle = v;
-      save();
-      emit();
-    },
-    cycleRepeat() {
-      repeat = { off: "all", all: "one", one: "off" }[repeat];
-      save();
-      emit();
-    },
-    setVolume(v) {
-      audio.volume = v;
-      save();
-    },
-    load,
-    playList,
-    playAt,
-    next,
-    prev,
-    toggle,
-    command,
-    deleteTrack,
-    quoteArg,
-    coverUrl,
-  };
-})();
-
-// ==========================================================================
-// 歌詞: srt / vtt / lrc → [{ t, text }]
-// ==========================================================================
-const Lyrics = (() => {
-  const LANG_ORDER = ["zh-TW", "zh-Hant", "zh-HK", "zh", "zh-Hans", "zh-CN", "ja", "en", ""];
-
-  function pickLang(list) {
-    const pref = (() => {
-      try {
-        return localStorage.getItem("cng6.music.lang");
-      } catch {
-        return null;
-      }
-    })();
-    const langs = list.map((l) => l.lang);
-    if (pref && langs.includes(pref)) return pref;
-    for (const l of LANG_ORDER) if (langs.includes(l)) return l;
-    return langs[0];
-  }
-
-  const toSec = (h, m, s, ms) => +h * 3600 + +m * 60 + +s + +(ms || 0) / 10 ** String(ms || "").length;
-
-  function parse(text) {
-    const out = [];
-    text = text.replace(/\r/g, "");
-    if (/^\s*\[\d+:\d+/m.test(text) && !/-->/.test(text)) {
-      // LRC: [mm:ss.xx] 文字
-      for (const line of text.split("\n")) {
-        const tags = [...line.matchAll(/\[(\d+):(\d+)(?:[.:](\d+))?\]/g)];
-        const body = line.replace(/\[[^\]]*\]/g, "").trim();
-        for (const m of tags) out.push({ t: toSec(0, m[1], m[2], m[3]), text: body });
-      }
-    } else {
-      // SRT / VTT: 時間 --> 時間 + 文字
-      for (const block of text.split(/\n\s*\n/)) {
-        const m = block.match(/(?:(\d+):)?(\d+):(\d+)[,.](\d+)\s*-->/);
-        if (!m) continue;
-        const lines = block.split("\n");
-        const i = lines.findIndex((l) => l.includes("-->"));
-        const body = lines
-          .slice(i + 1)
-          .join("\n")
-          .replace(/<[^>]+>/g, "")
-          .replace(/\{[^}]+\}/g, "")
-          .trim();
-        if (body) out.push({ t: toSec(m[1] || 0, m[2], m[3], m[4]), text: body });
-      }
-    }
-    // 相同文字連續出現(自動字幕常見)只留一次
-    out.sort((a, b) => a.t - b.t);
-    return out.filter((l, i) => l.text && (i === 0 || l.text !== out[i - 1].text));
-  }
-
-  const cache = new Map();
-  async function load(file) {
-    if (cache.has(file)) return cache.get(file);
-    const r = await fetch(`/music/lyrics/${encodeURIComponent(file)}`);
-    const lines = r.ok ? parse(await r.text()) : [];
-    cache.set(file, lines);
-    return lines;
-  }
-
-  /** 把歌詞畫進 el, 跟著播放進度捲動; 回傳停止函式 */
-  function mount(el, { onLang } = {}) {
-    let lines = [];
-    let rows = [];
-    let active = -1;
-    let file = null;
-    let userScroll = 0;
-    el.classList.add("mu-lyrics");
-    el.addEventListener("wheel", () => (userScroll = Date.now()), { passive: true });
-    el.addEventListener("touchmove", () => (userScroll = Date.now()), { passive: true });
-
-    async function setTrack() {
-      const t = MusicPlayer.current();
-      const key = t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}|${MusicPlayer.lyricsState(t.file)}` : null;
-      if (key === file) return;
-      file = key;
-      el.replaceChildren();
-      rows = [];
-      active = -1;
-      if (!t || !t.lyrics.length) {
-        const e = document.createElement("div");
-        e.className = "mu-lyrics-empty";
-        const st = t ? MusicPlayer.lyricsState(t.file) : "";
-        e.textContent = !t
-          ? "還沒有播放"
-          : st === "searching"
-            ? "正在從網路找歌詞…"
-            : st === "none"
-              ? "網路上找不到這首歌的歌詞"
-              : st === "error"
-                ? `找歌詞失敗: ${MusicPlayer.lyricsError}`
-                : "這首歌沒有歌詞";
-        el.appendChild(e);
-        // 手動再找一次(自動找不到的, 改了歌名或歌手之後可以再試)
-        if (t && st !== "searching") {
-          const b = document.createElement("button");
-          b.className = "mu-btn mu-lyrics-find";
-          b.textContent = st === "none" || st === "error" ? "再找一次" : "從網路找歌詞";
-          b.addEventListener("click", () => MusicPlayer.fetchLyrics(t.file, false));
-          el.appendChild(b);
-          const note = document.createElement("div");
-          note.className = "mu-lyrics-note";
-          note.textContent = "用歌名和歌手在 LRCLIB 搜尋有時間軸的歌詞; 找不到時可以先改好歌名、歌手再試";
-          el.appendChild(note);
-        }
-        onLang && onLang(t, null);
-        return;
-      }
-      const lang = pickLang(t.lyrics);
-      onLang && onLang(t, lang);
-      const lf = t.lyrics.find((l) => l.lang === lang) || t.lyrics[0];
-      lines = await load(lf.file);
-      if (file !== key) return;
-      rows = lines.map((l) => {
-        const d = document.createElement("div");
-        d.className = "mu-ly";
-        d.textContent = l.text;
-        d.addEventListener("click", () => (MusicPlayer.audio.currentTime = l.t));
-        el.appendChild(d);
-        return d;
-      });
-      if (!rows.length) {
-        const e = document.createElement("div");
-        e.className = "mu-lyrics-empty";
-        e.textContent = "歌詞是空的";
-        el.appendChild(e);
-      }
-      sync();
-    }
-
-    function sync() {
-      const now = MusicPlayer.audio.currentTime + 0.25;
-      let i = -1;
-      for (let k = 0; k < lines.length && lines[k].t <= now; k++) i = k;
-      if (i === active) return;
-      rows[active]?.classList.remove("on");
-      active = i;
-      const row = rows[i];
-      if (!row) return;
-      row.classList.add("on");
-      // 使用者手動捲動後 4 秒內不自動捲
-      if (Date.now() - userScroll > 4000) {
-        el.scrollTo({ top: row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2, behavior: "smooth" });
-      }
-    }
-
-    const off = MusicPlayer.on(setTrack);
-    const tick = () => sync();
-    MusicPlayer.audio.addEventListener("timeupdate", tick);
-    setTrack();
-    return {
-      refresh() {
-        file = null;
-        setTrack();
-      },
-      stop() {
-        off();
-        MusicPlayer.audio.removeEventListener("timeupdate", tick);
-      },
-    };
-  }
-
-  return { mount, pickLang, LANG_ORDER };
-})();
-
 // ==========================================================================
 // 畫面
 // ==========================================================================
@@ -564,12 +37,6 @@ const MusicApp = (() => {
     listAdd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h12M3 12h12M3 18h7M18 14v7M14.5 17.5h7"/></svg>`,
   };
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   function btn(icon, title, cls = "mu-ib") {
     const b = h("button", cls);
     b.innerHTML = ICON[icon];
@@ -787,7 +254,9 @@ const MusicApp = (() => {
         const name = rest.slice(0, rest.indexOf("/"));
         m.set(name, (m.get(name) || 0) + 1);
       }
-      return [...m.entries()].map(([name, count]) => ({ name, path: dir ? `${dir}/${name}` : name, count })).sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
+      return [...m.entries()]
+        .map(([name, count]) => ({ name, path: dir ? `${dir}/${name}` : name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true }));
     }
     function folderRows(list) {
       const match = ZhFold.matcher(search.value.trim());
@@ -843,10 +312,13 @@ const MusicApp = (() => {
         const row = h("button", `mu-row mu-pl-row mu-group ${kind === "artists" ? "artist" : ""}`);
         row.append(coverEl(g.tracks.find((t) => t.cover) || g.tracks[0], "mu-cover"));
         const txt = h("div", "mu-row-text");
-        const sub = kind === "artists" ? (() => {
-          const albums = new Set(g.tracks.map((t) => t.album).filter(Boolean)).size;
-          return `${g.tracks.length} 首${albums ? ` · ${albums} 張專輯` : ""}`;
-        })() : `${artistOf(g.tracks[0])} · ${g.tracks.length} 首`;
+        const sub =
+          kind === "artists"
+            ? (() => {
+                const albums = new Set(g.tracks.map((t) => t.album).filter(Boolean)).size;
+                return `${g.tracks.length} 首${albums ? ` · ${albums} 張專輯` : ""}`;
+              })()
+            : `${artistOf(g.tracks[0])} · ${g.tracks.length} 首`;
         txt.append(h("div", "mu-row-title", g.name), h("div", "mu-row-sub", sub));
         row.append(txt, h("span", "mu-chev", "›"));
         row.addEventListener("click", () => {
@@ -857,7 +329,9 @@ const MusicApp = (() => {
         list.append(row);
       }
       if (!shown.length) {
-        list.append(h("div", "mu-empty", match ? `找不到「${search.value}」` : kind === "artists" ? "還沒有歌曲" : "歌曲都沒有專輯資訊(可以在歌曲的 ⋯ → 編輯資訊 填寫)"));
+        list.append(
+          h("div", "mu-empty", match ? `找不到「${search.value}」` : kind === "artists" ? "還沒有歌曲" : "歌曲都沒有專輯資訊(可以在歌曲的 ⋯ → 編輯資訊 填寫)"),
+        );
       }
       body.append(list);
     }
@@ -988,7 +462,9 @@ const MusicApp = (() => {
               ? `找不到「${search.value}」`
               : view.kind === "recent" || view.kind === "top"
                 ? "還沒有播放紀錄(一首歌聽超過 30 秒才會記錄)"
-                : view.kind === "playlist" ? "這個播放清單是空的, 在歌曲的 ⋯ 選單選「加入播放清單」" : "music 資料夾裡還沒有歌曲",
+                : view.kind === "playlist"
+                  ? "這個播放清單是空的, 在歌曲的 ⋯ 選單選「加入播放清單」"
+                  : "music 資料夾裡還沒有歌曲",
           ),
         );
       }
@@ -1194,7 +670,13 @@ const MusicApp = (() => {
           row.append(c);
         } else if (j.state === "done" && MusicPlayer.track(j.file)) {
           const p = h("button", "mu-btn", "播放");
-          p.addEventListener("click", () => MusicPlayer.playList(MusicPlayer.lib.tracks.map((t) => t.file), j.file, "所有歌曲"));
+          p.addEventListener("click", () =>
+            MusicPlayer.playList(
+              MusicPlayer.lib.tracks.map((t) => t.file),
+              j.file,
+              "所有歌曲",
+            ),
+          );
           row.append(p);
         }
         list.append(row);
@@ -1236,7 +718,10 @@ const MusicApp = (() => {
       add.addEventListener("click", createPlaylist);
       head.append(add);
       const list = h("div", "mu-list");
-      for (const [kind, label] of [["recent", "最近播放"], ["top", "最常聽"]]) {
+      for (const [kind, label] of [
+        ["recent", "最近播放"],
+        ["top", "最常聽"],
+      ]) {
         const row = h("button", "mu-row mu-pl-row");
         const txt = h("div", "mu-row-text");
         txt.append(h("div", "mu-row-title", label), h("div", "mu-row-sub", "依播放紀錄"));

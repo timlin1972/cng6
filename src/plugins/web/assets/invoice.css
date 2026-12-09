@@ -195,7 +195,11 @@
 }
 
 .iv-no {
-  font: 600 15px ui-monospace, "SF Mono", Menlo, monospace;
+  font:
+    600 15px ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
   letter-spacing: 0.5px;
 }
 
@@ -381,7 +385,9 @@ div.iv-who {
   color: #fff;
   opacity: 0;
   transform: translate(-50%, 8px);
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
   pointer-events: none;
 }
 

@@ -1099,10 +1099,8 @@ button.m-row:active {
 
 .m-wp-thumb.default {
   background:
-    radial-gradient(ellipse at 20% 15%, #6a5acd 0%, transparent 55%),
-    radial-gradient(ellipse at 85% 30%, #ff7eb3 0%, transparent 50%),
-    radial-gradient(ellipse at 60% 95%, #1fa2ff 0%, transparent 55%),
-    linear-gradient(135deg, #24243e 0%, #302b63 50%, #0f0c29 100%);
+    radial-gradient(ellipse at 20% 15%, #6a5acd 0%, transparent 55%), radial-gradient(ellipse at 85% 30%, #ff7eb3 0%, transparent 50%),
+    radial-gradient(ellipse at 60% 95%, #1fa2ff 0%, transparent 55%), linear-gradient(135deg, #24243e 0%, #302b63 50%, #0f0c29 100%);
 }
 
 .m-wp-tile.on .m-wp-thumb {

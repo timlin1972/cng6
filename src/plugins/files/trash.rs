@@ -137,14 +137,8 @@ fn trash_to(abs: &Path, trash: &Path) -> Result<(), String> {
     }
     let info = trash.join("info").join(format!("{name}.trashinfo"));
     let date = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
-    fs::write(
-        &info,
-        format!(
-            "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-            encode(&abs.to_string_lossy())
-        ),
-    )
-    .map_err(|e| format!("無法寫入回收桶: {e}"))?;
+    fs::write(&info, format!("[Trash Info]\nPath={}\nDeletionDate={date}\n", encode(&abs.to_string_lossy())))
+        .map_err(|e| format!("無法寫入回收桶: {e}"))?;
     if let Err(e) = fsops::move_path(abs, &trash.join("files").join(&name)) {
         let _ = fs::remove_file(&info);
         return Err(format!("無法移到回收桶: {e}"));
@@ -287,10 +281,7 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("root/sub")).unwrap();
         fs::write(d.join("root/sub/a.txt"), "x").unwrap();
-        let roots = [fsops::Root {
-            name: "r".into(),
-            path: d.join("root"),
-        }];
+        let roots = [fsops::Root { name: "r".into(), path: d.join("root") }];
         let t = d.join("trash");
         trash_to(&d.join("root/sub/a.txt"), &t).unwrap();
         assert!(!d.join("root/sub/a.txt").exists());
@@ -309,10 +300,7 @@ mod tests {
         assert_eq!(fs::read_to_string(back).unwrap(), "x");
         assert!(!t.join("info/a.txt.trashinfo").exists());
         // 範圍以外的位置不能還原
-        let other = [fsops::Root {
-            name: "o".into(),
-            path: d.join("elsewhere"),
-        }];
+        let other = [fsops::Root { name: "o".into(), path: d.join("elsewhere") }];
         assert!(restore_from(&other, &t.join("files/a.txt.2"), &t.join("info/a.txt.2.trashinfo")).is_err());
         fs::remove_dir_all(&d).unwrap();
     }

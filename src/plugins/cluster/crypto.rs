@@ -94,11 +94,7 @@ impl Cipher {
         self.rng.fill(&mut nonce).expect("random");
         let mut buf = plain.to_vec();
         self.key
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Aad::from(topic.as_bytes()),
-                &mut buf,
-            )
+            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(topic.as_bytes()), &mut buf)
             .expect("seal");
         let mut out = Vec::with_capacity(1 + NONCE_LEN + buf.len());
         out.push(VERSION);
@@ -112,12 +108,9 @@ impl Cipher {
         if data.len() < 1 + NONCE_LEN || data[0] != VERSION {
             return None;
         }
-        let nonce = Nonce::try_assume_unique_for_key(&data[1..1 + NONCE_LEN]).ok()?;
+        let nonce = Nonce::try_assume_unique_for_key(&data[1..=NONCE_LEN]).ok()?;
         let mut buf = data[1 + NONCE_LEN..].to_vec();
-        let plain = self
-            .key
-            .open_in_place(nonce, Aad::from(topic.as_bytes()), &mut buf)
-            .ok()?;
+        let plain = self.key.open_in_place(nonce, Aad::from(topic.as_bytes()), &mut buf).ok()?;
         Some(plain.to_vec())
     }
 

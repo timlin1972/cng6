@@ -1,0 +1,214 @@
+/* 資產: 證券帳戶(接在 assets.css 後面, 順序見 page.rs) */
+
+/* ---- 證券帳戶 ---- */
+/* 台股習慣: 漲紅跌綠 */
+.at-root {
+  --at-rise: #d0312d;
+  --at-fall: #138a3e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .at-root {
+    --at-rise: #ff6961;
+    --at-fall: #3ccf72;
+  }
+}
+
+:root[data-theme="dark"] .at-root {
+  --at-rise: #ff6961;
+  --at-fall: #3ccf72;
+}
+
+.at-root .at-rise {
+  color: var(--at-rise) !important;
+}
+
+.at-root .at-fall {
+  color: var(--at-fall) !important;
+}
+
+.at-stockd {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.at-sactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.at-slist {
+  display: flex;
+  flex-direction: column;
+}
+
+.at-sec {
+  margin: 6px 2px 0;
+  font-size: 15px;
+}
+
+.at-sec-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.at-chip {
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--at-accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--at-accent) 10%, transparent);
+  color: var(--at-text);
+  font-size: 12px;
+}
+
+.at-hlist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.at-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-card);
+  color: var(--at-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.at-h.on {
+  border-color: var(--at-accent);
+  box-shadow: 0 0 0 1px var(--at-accent) inset;
+}
+
+.at-h-l {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.at-h-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.at-h-name b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.at-h-name span,
+.at-h small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-h-r {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-h-r b {
+  font-size: 16px;
+}
+
+.at-sides {
+  flex-wrap: wrap;
+}
+
+.at-ttotal {
+  color: var(--at-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-ttotal:empty {
+  display: none;
+}
+
+/* 匯入券商截圖 */
+.at-simp .at-hint {
+  white-space: pre-line;
+}
+
+.at-simp-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--at-line);
+}
+
+.at-simp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--at-line);
+}
+
+.at-simp-row.dup {
+  opacity: 0.6;
+}
+
+.at-simp-row b {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-simp-row .at-tmid {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-ok {
+  color: var(--at-accent);
+}
+
+.at-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.at-check input[type="date"] {
+  width: auto;
+}
+
+/* 並排的欄位: 輸入框在欄位裡不要被壓扁 */
+.at-inline .at-field {
+  min-width: 0;
+}
+
+.at-inline .at-field input {
+  flex: none;
+  width: 100%;
+}
+
+/* 金額前面的幣別(NT$、USD、JPY): 小字、靠上 */
+.at-cur {
+  margin-right: 0.12em;
+  font-size: 0.58em;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: text-top;
+  opacity: 0.75;
+}

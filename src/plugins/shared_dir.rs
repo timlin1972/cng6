@@ -102,10 +102,7 @@ pub fn plan(local: Option<&str>, base: Option<&str>, incoming: Option<&str>) -> 
 
 impl SharedDir {
     pub fn new() -> Self {
-        Self {
-            dir: Arc::new(RwLock::new(DEFAULT_DIR.into())),
-            cache: Arc::default(),
-        }
+        Self { dir: Arc::new(RwLock::new(DEFAULT_DIR.into())), cache: Arc::default() }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -200,7 +197,8 @@ impl SharedDir {
         let trash = self.dir().join(TRASH);
         std::fs::create_dir_all(&trash).map_err(|e| format!("無法刪除: {e}"))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        std::fs::rename(&p, trash.join(format!("{stamp} {}", rel.replace('/', "_")))).map_err(|e| format!("無法刪除 {rel}: {e}"))
+        std::fs::rename(&p, trash.join(format!("{stamp} {}", rel.replace('/', "_"))))
+            .map_err(|e| format!("無法刪除 {rel}: {e}"))
     }
 
     /// 衝突時對方版本的檔名: `資料夾/名稱 (衝突 機器 12-04 1530).md`(重複時加編號)
@@ -239,12 +237,7 @@ fn entry(cache: &mut Cache, rel: &str, p: &Path) -> Option<Entry> {
             h
         }
     };
-    Some(Entry {
-        path: rel.to_string(),
-        hash,
-        size,
-        mtime: mt.as_secs() as i64,
-    })
+    Some(Entry { path: rel.to_string(), hash, size, mtime: mt.as_secs() as i64 })
 }
 
 #[cfg(test)]

@@ -20,17 +20,12 @@ impl Period {
     /// 西元日期 → 期別
     pub fn of(d: NaiveDate) -> Self {
         let m = d.month();
-        Self {
-            roc: d.year() - 1911,
-            month: if m % 2 == 1 { m } else { m - 1 },
-        }
+        Self { roc: d.year() - 1911, month: if m % 2 == 1 { m } else { m - 1 } }
     }
 
     pub fn new(roc: i32, month: u32) -> Option<Self> {
-        (roc > 0 && (1..=12).contains(&month)).then(|| Self {
-            roc,
-            month: if month % 2 == 1 { month } else { month - 1 },
-        })
+        (roc > 0 && (1..=12).contains(&month))
+            .then(|| Self { roc, month: if month % 2 == 1 { month } else { month - 1 } })
     }
 
     /// 例如 "11509"
@@ -61,10 +56,7 @@ impl Period {
     pub fn claim(&self) -> (NaiveDate, NaiveDate) {
         let (y, m) = add_months(self.roc + 1911, self.month, 3);
         let (y2, m2) = add_months(self.roc + 1911, self.month, 6);
-        (
-            NaiveDate::from_ymd_opt(y, m, 6).expect("日期"),
-            NaiveDate::from_ymd_opt(y2, m2, 5).expect("日期"),
-        )
+        (NaiveDate::from_ymd_opt(y, m, 6).expect("日期"), NaiveDate::from_ymd_opt(y2, m2, 5).expect("日期"))
     }
 }
 
@@ -181,9 +173,9 @@ mod tests {
 
     #[test]
     fn rss() {
-        let xml = r#"<rss><channel><item><title><![CDATA[115年 09~10月]]></title>
+        let xml = r"<rss><channel><item><title><![CDATA[115年 09~10月]]></title>
         <description><![CDATA[<p>特別獎：97606522</p><p>特獎：76160702</p><p>頭獎：02096005、28745017、76740352</p>]]></description></item>
-        <item><title><![CDATA[114年 11~12月]]></title><description><![CDATA[<p>特別獎：97023797</p><p>特獎：00507588</p><p>頭獎：92377231、05232592、78125249</p>]]></description></item></channel></rss>"#;
+        <item><title><![CDATA[114年 11~12月]]></title><description><![CDATA[<p>特別獎：97023797</p><p>特獎：00507588</p><p>頭獎：92377231、05232592、78125249</p>]]></description></item></channel></rss>";
         let v = parse_rss(xml);
         assert_eq!(v.len(), 2);
         assert_eq!(v[0].0, Period { roc: 115, month: 9 });

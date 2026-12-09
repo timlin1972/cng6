@@ -29,7 +29,11 @@ use tower_http::services::ServeFile;
 use crate::plugins::photos::{self, Shared, Size, WebVideo};
 
 pub async fn list(State(s): State<Shared>) -> Response {
-    match tokio::task::spawn_blocking(move || serde_json::json!({ "dir": s.dir().display().to_string(), "items": s.list() })).await {
+    match tokio::task::spawn_blocking(
+        move || serde_json::json!({ "dir": s.dir().display().to_string(), "items": s.list() }),
+    )
+    .await
+    {
         Ok(v) => ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -238,8 +242,8 @@ pub async fn album_op(State(s): State<Shared>, Json(r): Json<AlbumOp>) -> Respon
             "create" => a.create(&r.name, &r.paths, now).map(|al| serde_json::json!({ "album": al })),
             "add" => a.add(r.id, &r.paths).map(|n| serde_json::json!({ "count": n })),
             "remove" => a.remove(r.id, &r.paths).map(|n| serde_json::json!({ "count": n })),
-            "rename" => a.rename(r.id, &r.name).map(|_| serde_json::json!({})),
-            "delete" => a.delete(r.id).map(|_| serde_json::json!({})),
+            "rename" => a.rename(r.id, &r.name).map(|()| serde_json::json!({})),
+            "delete" => a.delete(r.id).map(|()| serde_json::json!({})),
             op => Err(format!("不支援的動作 '{op}'")),
         })
     })

@@ -53,11 +53,7 @@ pub struct Shared(Arc<RwLock<State>>);
 
 impl Shared {
     pub fn new() -> Self {
-        Self(Arc::new(RwLock::new(State {
-            dir: DEFAULT_DIR.into(),
-            showing: DEFAULT.into(),
-            version: 1,
-        })))
+        Self(Arc::new(RwLock::new(State { dir: DEFAULT_DIR.into(), showing: DEFAULT.into(), version: 1 })))
     }
 
     pub fn get(&self) -> State {
@@ -100,12 +96,7 @@ pub struct Wallpaper {
 
 impl Wallpaper {
     pub fn new(shared: Shared) -> Self {
-        Self {
-            shared,
-            current: DEFAULT.into(),
-            rotate: Duration::ZERO,
-            last_change: Instant::now(),
-        }
+        Self { shared, current: DEFAULT.into(), rotate: Duration::ZERO, last_change: Instant::now() }
     }
 
     fn show(&mut self, name: &str) {
@@ -167,16 +158,8 @@ impl Plugin for Wallpaper {
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
             ("dir", "存放桌布圖片的資料夾", DEFAULT_DIR.into()),
-            (
-                "current",
-                "目前的桌布檔名, default 為內建漸層",
-                DEFAULT.into(),
-            ),
-            (
-                "rotate",
-                "自動輪播間隔(分鐘), 0 為不輪播 (0~1440)",
-                "0".into(),
-            ),
+            ("current", "目前的桌布檔名, default 為內建漸層", DEFAULT.into()),
+            ("rotate", "自動輪播間隔(分鐘), 0 為不輪播 (0~1440)", "0".into()),
         ]
     }
 
@@ -223,15 +206,12 @@ impl Plugin for Wallpaper {
                 }
                 if list.is_empty() {
                     let dir = self.shared.get().dir;
-                    ctx.info(format!(
-                        "  (資料夾 {} 裡還沒有圖片, 可以從網頁 Settings › 桌布 上傳)",
-                        dir.display()
-                    ));
+                    ctx.info(format!("  (資料夾 {} 裡還沒有圖片, 可以從網頁 Settings › 桌布 上傳)", dir.display()));
                 }
             }
             ["set", name] => set(ctx, name.to_string()),
             ["set", ..] => ctx.error("用法: wallpaper set <name>, 檔名有空白請加引號"),
-            ["next"] | ["prev"] => {
+            ["next" | "prev"] => {
                 let step = if args[0] == "next" { 1 } else { -1 };
                 match self.neighbor(step) {
                     Some(n) => set(ctx, n),
@@ -244,11 +224,7 @@ impl Plugin for Wallpaper {
                 if st.showing != self.current {
                     ctx.info(format!("設定桌布: {} (輪播中)", self.current));
                 }
-                ctx.info(format!(
-                    "資料夾:   {} ({} 張)",
-                    st.dir.display(),
-                    self.shared.list().len()
-                ));
+                ctx.info(format!("資料夾:   {} ({} 張)", st.dir.display(), self.shared.list().len()));
                 if self.rotate.is_zero() {
                     ctx.info("輪播:     關閉");
                 } else {
@@ -281,19 +257,11 @@ impl Plugin for Wallpaper {
         } else {
             format!("每 {} 分鐘", self.rotate.as_secs() / 60)
         };
-        let showing = if st.showing == DEFAULT {
-            "預設漸層".to_string()
-        } else {
-            st.showing.clone()
-        };
+        let showing = if st.showing == DEFAULT { "預設漸層".to_string() } else { st.showing.clone() };
         Some(
             Card::new()
                 .summary(format!("{showing} · {count} 張"))
-                .table([
-                    ("目前", showing),
-                    ("圖片", format!("{count} 張")),
-                    ("輪播", rotate),
-                ])
+                .table([("目前", showing), ("圖片", format!("{count} 張")), ("輪播", rotate)])
                 .buttons(vec![
                     Button::new("上一張", "/wallpaper prev"),
                     Button::new("下一張", "/wallpaper next"),

@@ -31,7 +31,8 @@ self.addEventListener("fetch", (e) => {
         const text = ["title", "text", "url"].map((k) => (form.get(k) || "").toString().trim()).filter(Boolean);
         // 標題常常就是內容的開頭, 重複的不要
         const uniq = text.filter((t, i) => !text.some((o, j) => j !== i && o.includes(t) && o !== t));
-        if (uniq.length) await cache.put("/share/text", new Response(JSON.stringify([...new Set(uniq)].join("\n")), { headers: { "content-type": "application/json" } }));
+        if (uniq.length)
+          await cache.put("/share/text", new Response(JSON.stringify([...new Set(uniq)].join("\n")), { headers: { "content-type": "application/json" } }));
         let n = 0;
         for (const f of form.getAll("files")) {
           if (!(f instanceof File)) continue;

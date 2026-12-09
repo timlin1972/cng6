@@ -213,7 +213,8 @@ fn parse_iso6709(s: &str) -> Option<[f64; 2]> {
 
 fn valid_gps(lat: f64, lng: f64) -> Option<[f64; 2]> {
     // (0, 0) 通常是沒有定位
-    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) && (lat != 0.0 || lng != 0.0)).then_some([lat, lng])
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) && (lat != 0.0 || lng != 0.0))
+        .then_some([lat, lng])
 }
 
 fn probe(path: &Path) -> Option<Probe> {
@@ -246,10 +247,8 @@ fn probe(path: &Path) -> Option<Probe> {
         .and_then(|s| s["codec_name"].as_str())
         .unwrap_or("")
         .to_string();
-    let gps = tags["com.apple.quicktime.location.ISO6709"]
-        .as_str()
-        .or(tags["location"].as_str())
-        .and_then(parse_iso6709);
+    let gps =
+        tags["com.apple.quicktime.location.ISO6709"].as_str().or(tags["location"].as_str()).and_then(parse_iso6709);
     Some(Probe { taken, duration, codec, gps })
 }
 
@@ -364,9 +363,25 @@ fn heif_exif(path: &Path) -> Option<Vec<u8>> {
     let (off_size, len_size) = ((b[o] >> 4) as usize, (b[o] & 15) as usize);
     let (base_size, idx_size) = ((b[o + 1] >> 4) as usize, if v >= 1 { (b[o + 1] & 15) as usize } else { 0 });
     o += 2;
-    let count = if v < 2 { let c = be16(o)?; o += 2; c } else { let c = be32(o)?; o += 4; c };
+    let count = if v < 2 {
+        let c = be16(o)?;
+        o += 2;
+        c
+    } else {
+        let c = be32(o)?;
+        o += 4;
+        c
+    };
     for _ in 0..count.min(10_000) {
-        let id = if v < 2 { let x = be16(o)?; o += 2; x } else { let x = be32(o)?; o += 4; x };
+        let id = if v < 2 {
+            let x = be16(o)?;
+            o += 2;
+            x
+        } else {
+            let x = be32(o)?;
+            o += 4;
+            x
+        };
         if v >= 1 {
             o += 2;
         }
@@ -494,9 +509,7 @@ fn parse_exif_time(s: &str) -> Option<i64> {
 }
 
 fn secs(t: std::io::Result<std::time::SystemTime>) -> i64 {
-    t.ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs() as i64)
+    t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64)
 }
 
 impl Shared {
@@ -506,7 +519,9 @@ impl Shared {
             cache: Mutex::new(HashMap::new()),
             jobs: Arc::new(Mutex::new(HashMap::new())),
             albums: Mutex::new(()),
-            ai: Mutex::new(std::fs::read(AI_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
+            ai: Mutex::new(
+                std::fs::read(AI_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+            ),
             memories: AtomicBool::new(true),
         }))
     }
@@ -550,18 +565,45 @@ impl Shared {
                     _ => {
                         let m = if video {
                             let p = probe(&full).unwrap_or_default();
-                            Meta { mtime, size, taken: p.taken.unwrap_or(mtime), exif: p.taken.is_some(), duration: p.duration, gps: p.gps }
+                            Meta {
+                                mtime,
+                                size,
+                                taken: p.taken.unwrap_or(mtime),
+                                exif: p.taken.is_some(),
+                                duration: p.duration,
+                                gps: p.gps,
+                            }
                         } else {
                             let info = exif_info(&full).unwrap_or_default();
                             let t = info.time.as_deref().and_then(parse_exif_time);
-                            Meta { mtime, size, taken: t.unwrap_or(mtime), exif: t.is_some(), duration: None, gps: info.gps }
+                            Meta {
+                                mtime,
+                                size,
+                                taken: t.unwrap_or(mtime),
+                                exif: t.is_some(),
+                                duration: None,
+                                gps: info.gps,
+                            }
                         };
                         cache.insert(full.clone(), m.clone());
                         m
                     }
                 };
                 let place = m.gps.and_then(|[la, lo]| places::name(la, lo));
-                Photo { path: rel, taken: m.taken, exif: m.exif, size, mtime, video, duration: m.duration, live: None, gps: m.gps, place, caption: None, tags: Vec::new() }
+                Photo {
+                    path: rel,
+                    taken: m.taken,
+                    exif: m.exif,
+                    size,
+                    mtime,
+                    video,
+                    duration: m.duration,
+                    live: None,
+                    gps: m.gps,
+                    place,
+                    caption: None,
+                    tags: Vec::new(),
+                }
             })
             .collect();
         drop(cache);
@@ -593,7 +635,8 @@ impl Shared {
                 err.get_or_insert(format!("找不到 {rel}"));
                 continue;
             }
-            let mut thumbs: Vec<PathBuf> = [Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(rel, *s).ok()).collect();
+            let mut thumbs: Vec<PathBuf> =
+                [Size::Small, Size::Large].iter().filter_map(|s| self.thumb_path(rel, *s).ok()).collect();
             thumbs.extend(self.web_video_path(rel).ok());
             // 原況照片的動態影片一起刪
             let companions: Vec<String> = if is_video(rel) { Vec::new() } else { live_companions(&self.dir(), rel) };
@@ -709,7 +752,8 @@ impl Shared {
         self.list()
             .into_iter()
             .filter(|p| {
-                local_date(p.taken).is_some_and(|d| d.month() == today.month() && d.day() == today.day() && d.year() < today.year())
+                local_date(p.taken)
+                    .is_some_and(|d| d.month() == today.month() && d.day() == today.day() && d.year() < today.year())
             })
             .collect()
     }
@@ -755,15 +799,12 @@ impl Shared {
         let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_lowercase();
         let list = self.list();
         // 原況照片的影片不在清單裡, 另外比對
-        list.iter()
-            .find(|p| p.size == size && base(&p.path) == name)
-            .map(|p| p.path.clone())
-            .or_else(|| {
-                list.iter().filter_map(|p| p.live.as_ref()).find(|l| base(l) == name).and_then(|l| {
-                    let f = self.dir().join(check(l)?);
-                    (std::fs::metadata(f).ok()?.len() == size).then(|| l.clone())
-                })
+        list.iter().find(|p| p.size == size && base(&p.path) == name).map(|p| p.path.clone()).or_else(|| {
+            list.iter().filter_map(|p| p.live.as_ref()).find(|l| base(l) == name).and_then(|l| {
+                let f = self.dir().join(check(l)?);
+                (std::fs::metadata(f).ok()?.len() == size).then(|| l.clone())
             })
+        })
     }
 
     /// 網頁播放用的 MP4 放在哪裡(不一定已經產生)
@@ -792,7 +833,9 @@ impl Shared {
             Some(Err(e)) => return WebVideo::Failed(e.clone()),
             None => {}
         }
-        let Some(src) = check(rel).map(|p| self.dir().join(p)) else { return WebVideo::Failed("不能用這個路徑".into()) };
+        let Some(src) = check(rel).map(|p| self.dir().join(p)) else {
+            return WebVideo::Failed("不能用這個路徑".into());
+        };
         let codec = probe(&src).map(|p| p.codec).unwrap_or_default();
         let _ = std::fs::create_dir_all(THUMB_DIR);
         let tmp = out.with_extension("part.mp4");
@@ -819,7 +862,7 @@ impl Shared {
             };
         }
         // 要整段轉檔: 一次只轉一個(Pi 上很吃 CPU)
-        if jobs.values().any(|j| j.is_ok()) {
+        if jobs.values().any(std::result::Result::is_ok) {
             return WebVideo::Queued;
         }
         jobs.insert(out.clone(), Ok(0.0));
@@ -980,7 +1023,8 @@ impl Shared {
 /// 原況照片: 同一個資料夾、同名(不分大小寫)的照片和影片合成一個(影片放到照片的 live, 不另外列出)
 fn pair_live(items: &mut Vec<Photo>) {
     let key = |p: &str| p.rsplit_once('.').map_or(p, |(s, _)| s).to_lowercase();
-    let videos: HashMap<String, String> = items.iter().filter(|p| p.video).map(|p| (key(&p.path), p.path.clone())).collect();
+    let videos: HashMap<String, String> =
+        items.iter().filter(|p| p.video).map(|p| (key(&p.path), p.path.clone())).collect();
     let mut paired = std::collections::HashSet::new();
     for p in items.iter_mut().filter(|p| !p.video) {
         if let Some(v) = videos.get(&key(&p.path)) {
@@ -1066,11 +1110,7 @@ fn local_date(ts: i64) -> Option<chrono::NaiveDate> {
 
 fn local(ts: i64) -> String {
     use chrono::TimeZone;
-    chrono::Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
+    chrono::Local.timestamp_opt(ts, 0).single().map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
 }
 
 impl Plugin for Photos {
@@ -1100,10 +1140,7 @@ impl Plugin for Photos {
     }
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
-        vec![
-            ("dir", "照片資料夾", DEFAULT_DIR.into()),
-            ("memories", "那年今日每天早上推播提醒 (on/off)", "on".into()),
-        ]
+        vec![("dir", "照片資料夾", DEFAULT_DIR.into()), ("memories", "那年今日每天早上推播提醒 (on/off)", "on".into())]
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -1138,7 +1175,7 @@ impl Plugin for Photos {
             ["status"] => {
                 let list = self.shared.list();
                 let size: u64 = list.iter().map(|p| p.size).sum();
-                let thumbs = std::fs::read_dir(THUMB_DIR).map(|r| r.count()).unwrap_or(0);
+                let thumbs = std::fs::read_dir(THUMB_DIR).map(std::iter::Iterator::count).unwrap_or(0);
                 ctx.info(format!("資料夾: {}", self.shared.dir().display()));
                 ctx.info(format!("照片:   {} 張, {:.1} MB", list.len(), size as f64 / 1048576.0));
                 ctx.info(format!("縮圖:   {thumbs} 個 ({THUMB_DIR}/)"));
@@ -1184,7 +1221,8 @@ impl Plugin for Photos {
         let list = self.shared.list();
         let mut card = Card::new().summary(format!("{} 張照片", list.len()));
         if let Some(p) = list.first() {
-            card = card.table([("最新", local(p.taken)), ("最早", list.last().map(|p| local(p.taken)).unwrap_or_default())]);
+            card = card
+                .table([("最新", local(p.taken)), ("最早", list.last().map(|p| local(p.taken)).unwrap_or_default())]);
         }
         Some(card)
     }

@@ -307,7 +307,9 @@
 /* ---- 可以點的機器 ---- */
 .cl-card.clickable {
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.15s;
+  transition:
+    border-color 0.15s,
+    transform 0.15s;
 }
 
 .cl-card.clickable:hover {
@@ -609,7 +611,9 @@
   font-size: 13px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s, transform 0.2s;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
 }
 
 .cl-toast.show {

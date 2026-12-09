@@ -207,7 +207,11 @@ pub fn norm_cur(c: &str) -> Result<String, String> {
         "RMB" => return Ok("CNY".into()),
         _ => {}
     }
-    if c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) { Ok(c) } else { Err(format!("幣別 '{c}' 不對, 例如 TWD、USD")) }
+    if c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) {
+        Ok(c)
+    } else {
+        Err(format!("幣別 '{c}' 不對, 例如 TWD、USD"))
+    }
 }
 
 fn finite(x: f64, what: &str) -> Result<f64, String> {
@@ -220,7 +224,11 @@ pub fn desc_key(desc: &str) -> String {
 }
 
 fn day_before(d: &str) -> String {
-    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok().and_then(|x| x.pred_opt()).map(|x| x.format("%Y-%m-%d").to_string()).unwrap_or_else(|| d.to_string())
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+        .ok()
+        .and_then(|x| x.pred_opt())
+        .map(|x| x.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| d.to_string())
 }
 
 // ---- 計算餘額與對帳 ----
@@ -303,14 +311,18 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
         i += group.len();
         // 同一天: 先挑餘額接得上的
         while !group.is_empty() {
-            let k = group.iter().position(|t| t.balance.is_some_and(|b| (running + t.amount - b).abs() <= TOL)).unwrap_or(0);
+            let k = group
+                .iter()
+                .position(|t| t.balance.is_some_and(|b| (running + t.amount - b).abs() <= TOL))
+                .unwrap_or(0);
             let t = group.remove(k);
             running = ((running + t.amount) * 10000.0).round() / 10000.0;
             let bad = t.balance.is_some_and(|b| (b - running).abs() > TOL);
             if let Some(b) = t.balance {
                 if bad {
                     if issue.is_none() {
-                        issue = Some(Issue { txn: Some(t.id.clone()), date: t.date.clone(), shown: b, expected: running });
+                        issue =
+                            Some(Issue { txn: Some(t.id.clone()), date: t.date.clone(), shown: b, expected: running });
                     }
                 } else {
                     checked += 1;
@@ -321,10 +333,16 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
     }
     // 對帳點: 那天以前的交易, 加上同一天、在對帳點之前(或同時)記下的交易
     // (例如截圖記下目前欠款之後, 才記今天的繳款: 繳款不算進這次對帳)
-    let mut cps: Vec<&Checkpoint> = store.checkpoints.iter().filter(|c| c.account == acc.id && c.cur == w.cur && c.date >= w.start_date).collect();
+    let mut cps: Vec<&Checkpoint> =
+        store.checkpoints.iter().filter(|c| c.account == acc.id && c.cur == w.cur && c.date >= w.start_date).collect();
     cps.sort_by(|a, b| a.date.cmp(&b.date));
     for c in cps {
-        let expected = w.start_balance + after.iter().filter(|t| t.date < c.date || (t.date == c.date && t.created <= c.created)).map(|t| t.amount).sum::<f64>();
+        let expected = w.start_balance
+            + after
+                .iter()
+                .filter(|t| t.date < c.date || (t.date == c.date && t.created <= c.created))
+                .map(|t| t.amount)
+                .sum::<f64>();
         let expected = (expected * 10000.0).round() / 10000.0;
         if (c.balance - expected).abs() > TOL {
             if issue.as_ref().is_none_or(|i| c.date < i.date) {
@@ -349,12 +367,24 @@ fn compute(store: &Store, acc: &Account, w: &Wallet, rates: &BTreeMap<String, f6
     (view, out)
 }
 
-fn account_view(store: &Store, acc: &Account, rates: &BTreeMap<String, f64>, quotes: &BTreeMap<String, quotes::Quote>) -> AccountView {
+fn account_view(
+    store: &Store,
+    acc: &Account,
+    rates: &BTreeMap<String, f64>,
+    quotes: &BTreeMap<String, quotes::Quote>,
+) -> AccountView {
     let views: Vec<WalletView> = acc.wallets.iter().map(|w| compute(store, acc, w, rates).0).collect();
     let stock_view = (acc.kind == "stock").then(|| stock::view(store, &acc.id, quotes));
     let twd = views.iter().filter_map(|v| v.twd).sum::<f64>() + stock_view.as_ref().map(|v| v.value).unwrap_or(0.0);
     let missing_rate = views.iter().any(|v| v.twd.is_none());
-    AccountView { account: acc.clone(), views, twd: (twd * 100.0).round() / 100.0, missing_rate, card_view: card::view(store, acc, &today()), stock_view }
+    AccountView {
+        account: acc.clone(),
+        views,
+        twd: (twd * 100.0).round() / 100.0,
+        missing_rate,
+        card_view: card::view(store, acc, &today()),
+        stock_view,
+    }
 }
 
 // ---- 請求 ----
@@ -477,7 +507,9 @@ fn check_wallets(ws: &[Wallet]) -> Result<Vec<Wallet>, String> {
         if !valid_date(&w.start_date) {
             return Err(format!("{cur} 的起始日不對"));
         }
-        out.push(Wallet { cur, start_date: w.start_date.clone(), start_balance: finite(w.start_balance, "起始餘額")? });
+        out.push(Wallet {
+            cur, start_date: w.start_date.clone(), start_balance: finite(w.start_balance, "起始餘額")?
+        });
     }
     Ok(out)
 }
@@ -611,7 +643,18 @@ impl Shared {
         let total = accounts.iter().map(|a| a.twd).sum::<f64>();
         let missing = accounts.iter().any(|a| a.missing_rate);
         let debt = -accounts.iter().map(|a| a.twd.min(0.0)).sum::<f64>();
-        Overview { accounts, total_twd: (total * 100.0).round() / 100.0, debt_twd: (debt * 100.0).round() / 100.0, missing_rate: missing, fx, categories: st.categories.clone(), ver: self.version(), quotes_pending, quote_error, market_open: quotes::market_open() }
+        Overview {
+            accounts,
+            total_twd: (total * 100.0).round() / 100.0,
+            debt_twd: (debt * 100.0).round() / 100.0,
+            missing_rate: missing,
+            fx,
+            categories: st.categories.clone(),
+            ver: self.version(),
+            quotes_pending,
+            quote_error,
+            market_open: quotes::market_open(),
+        }
     }
 
     /// 一個帳戶的交易(依時間先後, 每個幣別分開算)與對帳點
@@ -623,7 +666,7 @@ impl Shared {
         for w in &acc.wallets {
             all.extend(compute(&st, acc, w, &fx.rates).1);
         }
-        for v in all.iter_mut() {
+        for v in &mut all {
             v.peer = transfer::peer_of(&st, &v.txn);
         }
         let cps = st.checkpoints.iter().filter(|c| c.account == account).cloned().collect();
@@ -683,9 +726,14 @@ impl Shared {
             {
                 return Err(format!("這個帳戶是「{}」對應的銀行帳戶, 要是有台幣的銀行帳戶", o.name));
             }
-            let info = if kind == "stock" { Some(stock::check_info(&input.stock.clone().unwrap_or_default(), st, id)?) } else { None };
+            let info = if kind == "stock" {
+                Some(stock::check_info(&input.stock.clone().unwrap_or_default(), st, id)?)
+            } else {
+                None
+            };
             for w in &acc.wallets {
-                if !wallets.iter().any(|x| x.cur == w.cur) && st.txns.iter().any(|t| t.account == id && t.cur == w.cur) {
+                if !wallets.iter().any(|x| x.cur == w.cur) && st.txns.iter().any(|t| t.account == id && t.cur == w.cur)
+                {
                     return Err(format!("{} 還有交易, 要先刪除那些交易才能拿掉這個幣別", w.cur));
                 }
             }
@@ -803,7 +851,11 @@ impl Shared {
             if !acc.wallets.iter().any(|w| w.cur == t.cur) {
                 return Err(format!("這個帳戶沒有 {} 幣別", t.cur));
             }
-            let seq = if old.date == t.date && old.cur == t.cur { old.seq } else { next_seq(st, &old.account, &t.cur, &t.date) };
+            let seq = if old.date == t.date && old.cur == t.cur {
+                old.seq
+            } else {
+                next_seq(st, &old.account, &t.cur, &t.date)
+            };
             let x = st.txns.iter_mut().find(|x| x.id == id).unwrap();
             x.date = t.date;
             x.cur = t.cur;
@@ -873,7 +925,7 @@ impl Shared {
         }
         self.edit(|st| {
             // 刪掉的分類: 交易改成沒有分類, 記住的規則也拿掉
-            for t in st.txns.iter_mut() {
+            for t in &mut st.txns {
                 if !t.category.is_empty() && !out.iter().any(|c| c.name == t.category) {
                     t.category.clear();
                 }
@@ -918,8 +970,11 @@ impl Shared {
         // 股票: 每天的收盤價(還沒抓到的在背景抓, 先用成本算)
         let pending = self.0.quotes.ensure_history(&stock::traded_codes(&st, ""));
         let closes = self.0.quotes.closes();
-        let price = |code: &str, d: &str| closes.get(code).and_then(|m| m.range(..=d.to_string()).next_back().map(|(_, v)| *v));
-        let mut r = report::build(&st, &hist, &now, scope, account, months, &today(), &|acc: &str, d: &str| stock::value_on(&st, acc, d, &price));
+        let price =
+            |code: &str, d: &str| closes.get(code).and_then(|m| m.range(..=d.to_string()).next_back().map(|(_, v)| *v));
+        let mut r = report::build(&st, &hist, &now, scope, account, months, &today(), &|acc: &str, d: &str| {
+            stock::value_on(&st, acc, d, &price)
+        });
         r.stock_pending = pending;
         r
     }
@@ -940,7 +995,11 @@ impl Shared {
             return t.name.trim().to_string();
         }
         let Ok(code) = stock::norm_code(&t.code) else { return String::new() };
-        self.0.quotes.cached_name(&code).or_else(|| self.0.quotes.lookup(&code).ok().map(|q| q.name)).unwrap_or_default()
+        self.0
+            .quotes
+            .cached_name(&code)
+            .or_else(|| self.0.quotes.lookup(&code).ok().map(|q| q.name))
+            .unwrap_or_default()
     }
 
     /// 改完交易: 算一遍(不能賣超過持有)
@@ -950,7 +1009,13 @@ impl Shared {
         Ok(())
     }
 
-    pub fn add_trades(&self, account: &str, inputs: &[stock::TradeInput], src: &str, hashes: &[String]) -> Result<Vec<stock::Trade>, String> {
+    pub fn add_trades(
+        &self,
+        account: &str,
+        inputs: &[stock::TradeInput],
+        src: &str,
+        hashes: &[String],
+    ) -> Result<Vec<stock::Trade>, String> {
         let names: Vec<String> = inputs.iter().map(|t| self.stock_name(t)).collect();
         self.edit(|st| {
             if !st.accounts.iter().any(|a| a.id == account && a.kind == "stock") {
@@ -1013,7 +1078,16 @@ impl Shared {
     pub fn lookup(&self, account: &str, code: &str, shares: f64, price: f64) -> Result<serde_json::Value, String> {
         let code = stock::norm_code(code)?;
         let q = self.0.quotes.lookup(&code)?;
-        let info = self.0.store.lock().unwrap().accounts.iter().find(|a| a.id == account).and_then(|a| a.stock.clone()).unwrap_or_default();
+        let info = self
+            .0
+            .store
+            .lock()
+            .unwrap()
+            .accounts
+            .iter()
+            .find(|a| a.id == account)
+            .and_then(|a| a.stock.clone())
+            .unwrap_or_default();
         let p = if price > 0.0 { price } else { q.price };
         Ok(serde_json::json!({
             "quote": q,
@@ -1023,7 +1097,15 @@ impl Shared {
     }
 
     /// 統計裡某個分類的交易(month 空字串 = 從 from 到今天)
-    pub fn report_rows(&self, scope: &str, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<report::Row> {
+    pub fn report_rows(
+        &self,
+        scope: &str,
+        account: &str,
+        month: &str,
+        from: &str,
+        cat: &str,
+        income: bool,
+    ) -> Vec<report::Row> {
         let now = self.0.fx.get().rates;
         let hist = self.0.fx.history();
         let st = self.0.store.lock().unwrap();
@@ -1042,7 +1124,12 @@ fn reorder(list: &mut [Account], ids: &[String]) {
 }
 
 fn next_seq(st: &Store, account: &str, cur: &str, date: &str) -> i64 {
-    st.txns.iter().filter(|t| t.account == account && t.cur == cur && t.date == date).map(|t| t.seq).max().map_or(0, |m| m + 1)
+    st.txns
+        .iter()
+        .filter(|t| t.account == account && t.cur == cur && t.date == date)
+        .map(|t| t.seq)
+        .max()
+        .map_or(0, |m| m + 1)
 }
 
 fn make_txn(account: &str, t: TxnInput, seq: i64, src: &str) -> Txn {
@@ -1083,7 +1170,14 @@ fn check_cp(st: &Store, account: &str, input: &CheckpointInput) -> Result<Checkp
     if !acc.wallets.iter().any(|w| w.cur == cur) {
         return Err(format!("這個帳戶沒有 {cur} 幣別"));
     }
-    Ok(Checkpoint { id: new_id(), account: account.into(), cur, date: input.date.clone(), balance: finite(input.balance, "餘額")?, created: now() })
+    Ok(Checkpoint {
+        id: new_id(),
+        account: account.into(),
+        cur,
+        date: input.date.clone(),
+        balance: finite(input.balance, "餘額")?,
+        created: now(),
+    })
 }
 
 fn apply_import(st: &mut Store, req: &ImportReq) -> Result<usize, String> {
@@ -1096,8 +1190,14 @@ fn apply_import(st: &mut Store, req: &ImportReq) -> Result<usize, String> {
             continue;
         }
         let first = txns.iter().filter(|t| t.cur == cur).map(|t| t.date.clone()).min();
-        let start_date = if valid_date(&w.start_date) { w.start_date.clone() } else { first.map(|d| day_before(&d)).unwrap_or_else(today) };
-        st.accounts[ai].wallets.push(Wallet { cur, start_date, start_balance: finite(w.start_balance, "起始餘額")? });
+        let start_date = if valid_date(&w.start_date) {
+            w.start_date.clone()
+        } else {
+            first.map(|d| day_before(&d)).unwrap_or_else(today)
+        };
+        st.accounts[ai]
+            .wallets
+            .push(Wallet { cur, start_date, start_balance: finite(w.start_balance, "起始餘額")? });
     }
     for t in &txns {
         if !st.accounts[ai].wallets.iter().any(|w| w.cur == t.cur) {
@@ -1222,9 +1322,18 @@ impl Plugin for Assets {
                 }
                 for a in &o.accounts {
                     let bal: Vec<String> = a.views.iter().map(|v| money(v.balance, &v.cur)).collect();
-                    ctx.info(format!("  {}  {}{}", a.account.name, bal.join(", "), if a.views.iter().any(|v| v.issue.is_some()) { "  (對帳不符)" } else { "" }));
+                    ctx.info(format!(
+                        "  {}  {}{}",
+                        a.account.name,
+                        bal.join(", "),
+                        if a.views.iter().any(|v| v.issue.is_some()) { "  (對帳不符)" } else { "" }
+                    ));
                 }
-                ctx.info(format!("  總資產 {}{}", money(o.total_twd, "TWD"), if o.missing_rate { "(有幣別沒有匯率)" } else { "" }));
+                ctx.info(format!(
+                    "  總資產 {}{}",
+                    money(o.total_twd, "TWD"),
+                    if o.missing_rate { "(有幣別沒有匯率)" } else { "" }
+                ));
             }
             ["fx"] => {
                 let r = self.shared.0.fx.get();
@@ -1254,7 +1363,11 @@ impl Plugin for Assets {
 
     fn web_card(&self) -> Option<Card> {
         let o = self.shared.overview();
-        Some(Card::new().summary(if o.accounts.is_empty() { "還沒有帳戶".to_string() } else { format!("總資產 {}", money(o.total_twd, "NT")) }))
+        Some(Card::new().summary(if o.accounts.is_empty() {
+            "還沒有帳戶".to_string()
+        } else {
+            format!("總資產 {}", money(o.total_twd, "NT"))
+        }))
     }
 
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}
@@ -1283,7 +1396,16 @@ mod tests {
     }
 
     fn t(date: &str, amount: f64, balance: Option<f64>) -> TxnInput {
-        TxnInput { date: date.into(), cur: "TWD".into(), amount, desc: "x".into(), category: String::new(), balance, note: String::new(), ..Default::default() }
+        TxnInput {
+            date: date.into(),
+            cur: "TWD".into(),
+            amount,
+            desc: "x".into(),
+            category: String::new(),
+            balance,
+            note: String::new(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1299,9 +1421,24 @@ mod tests {
     #[test]
     fn balances_and_reconcile() {
         let (mut st, acc) = store();
-        let req = |txns| ImportReq { account: "a1".into(), hashes: vec![], txns, checkpoints: vec![], new_wallets: vec![], updates: vec![] };
+        let req = |txns| ImportReq {
+            account: "a1".into(),
+            hashes: vec![],
+            txns,
+            checkpoints: vec![],
+            new_wallets: vec![],
+            updates: vec![],
+        };
         // 起始日當天的不算; 同一天匯入順序顛倒也能用餘額接起來
-        apply_import(&mut st, &req(vec![t("2026-11-01", 999.0, None), t("2026-11-02", -300.0, Some(1200.0)), t("2026-11-02", 500.0, Some(1500.0))])).unwrap();
+        apply_import(
+            &mut st,
+            &req(vec![
+                t("2026-11-01", 999.0, None),
+                t("2026-11-02", -300.0, Some(1200.0)),
+                t("2026-11-02", 500.0, Some(1500.0)),
+            ]),
+        )
+        .unwrap();
         let rates = BTreeMap::new();
         let (v, list) = compute(&st, &acc, &acc.wallets[0], &rates);
         assert_eq!(v.balance, 1200.0);
@@ -1318,12 +1455,26 @@ mod tests {
         assert_eq!((i.date.as_str(), i.shown, i.expected), ("2026-11-03", 1050.0, 1100.0));
         // 對帳點
         let mut st2 = store().0;
-        apply_import(&mut st2, &ImportReq { checkpoints: vec![CheckpointInput { cur: "twd".into(), date: "2026-11-05".into(), balance: 900.0 }], ..req(vec![t("2026-11-03", -100.0, None)]) }).unwrap();
+        apply_import(
+            &mut st2,
+            &ImportReq {
+                checkpoints: vec![CheckpointInput { cur: "twd".into(), date: "2026-11-05".into(), balance: 900.0 }],
+                ..req(vec![t("2026-11-03", -100.0, None)])
+            },
+        )
+        .unwrap();
         let (v, _) = compute(&st2, &acc, &acc.wallets[0], &rates);
         assert!(v.issue.is_none());
         assert_eq!(v.checked, 1);
         // 對帳點不符
-        apply_import(&mut st2, &ImportReq { checkpoints: vec![CheckpointInput { cur: "TWD".into(), date: "2026-11-06".into(), balance: 800.0 }], ..req(vec![]) }).unwrap();
+        apply_import(
+            &mut st2,
+            &ImportReq {
+                checkpoints: vec![CheckpointInput { cur: "TWD".into(), date: "2026-11-06".into(), balance: 800.0 }],
+                ..req(vec![])
+            },
+        )
+        .unwrap();
         let (v, _) = compute(&st2, &acc, &acc.wallets[0], &rates);
         let i = v.issue.unwrap();
         assert_eq!((i.txn, i.shown, i.expected), (None, 800.0, 900.0));
@@ -1333,7 +1484,14 @@ mod tests {
     fn checkpoint_then_same_day_txn() {
         // 截圖記下今天的餘額之後, 才記一筆今天的交易: 不算進那次對帳
         let (mut st, acc) = store();
-        let req = ImportReq { account: "a1".into(), hashes: vec![], txns: vec![t("2026-11-05", -100.0, None)], checkpoints: vec![CheckpointInput { cur: "TWD".into(), date: "2026-11-05".into(), balance: 900.0 }], new_wallets: vec![], updates: vec![] };
+        let req = ImportReq {
+            account: "a1".into(),
+            hashes: vec![],
+            txns: vec![t("2026-11-05", -100.0, None)],
+            checkpoints: vec![CheckpointInput { cur: "TWD".into(), date: "2026-11-05".into(), balance: 900.0 }],
+            new_wallets: vec![],
+            updates: vec![],
+        };
         apply_import(&mut st, &req).unwrap();
         let mut later = make_txn("a1", t("2026-11-05", -50.0, None), 9, "manual");
         later.created += 10;
@@ -1351,7 +1509,14 @@ mod tests {
         usd.cur = "usd".into();
         usd.desc = "利息 202611".into();
         usd.category = "利息".into();
-        let req = ImportReq { account: "a1".into(), hashes: vec!["ab".repeat(32)], txns: vec![usd], checkpoints: vec![], new_wallets: vec![Wallet { cur: "USD".into(), start_date: String::new(), start_balance: 500.0 }], updates: vec![] };
+        let req = ImportReq {
+            account: "a1".into(),
+            hashes: vec!["ab".repeat(32)],
+            txns: vec![usd],
+            checkpoints: vec![],
+            new_wallets: vec![Wallet { cur: "USD".into(), start_date: String::new(), start_balance: 500.0 }],
+            updates: vec![],
+        };
         assert_eq!(apply_import(&mut st, &req).unwrap(), 1);
         let w = &st.accounts[0].wallets[1];
         assert_eq!((w.cur.as_str(), w.start_date.as_str(), w.start_balance), ("USD", "2026-11-09", 500.0));

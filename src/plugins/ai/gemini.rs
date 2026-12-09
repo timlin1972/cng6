@@ -80,9 +80,7 @@ pub fn models(key: &str) -> Result<Vec<String>, String> {
         .into_iter()
         .flatten()
         .filter(|m| {
-            m["supportedGenerationMethods"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| x == "generateContent"))
+            m["supportedGenerationMethods"].as_array().is_some_and(|a| a.iter().any(|x| x == "generateContent"))
         })
         .filter_map(|m| m["name"].as_str())
         .map(|n| n.trim_start_matches("models/").to_string())
@@ -96,11 +94,8 @@ pub fn models(key: &str) -> Result<Vec<String>, String> {
 ///   新的在前; 有正式版時不列同名的 preview
 fn chat_models(names: &[String]) -> Vec<String> {
     const KINDS: [&str; 3] = ["flash", "flash-lite", "pro"];
-    let latest: Vec<String> = KINDS
-        .iter()
-        .map(|k| format!("gemini-{k}-latest"))
-        .filter(|n| names.contains(n))
-        .collect();
+    let latest: Vec<String> =
+        KINDS.iter().map(|k| format!("gemini-{k}-latest")).filter(|n| names.contains(n)).collect();
     let version = |n: &str| -> Option<f64> {
         let rest = n.strip_prefix("gemini-")?;
         let (ver, kind) = rest.split_once('-')?;
@@ -132,7 +127,8 @@ pub fn generate_json(key: &str, model: &str, parts: Vec<Value>) -> Result<Value,
         .send(body.to_string())
         .map_err(conn_error)?;
     let status = res.status().as_u16();
-    let text = res.body_mut().with_config().limit(8 * 1024 * 1024).read_to_string().map_err(|e| format!("連線中斷: {e}"))?;
+    let text =
+        res.body_mut().with_config().limit(8 * 1024 * 1024).read_to_string().map_err(|e| format!("連線中斷: {e}"))?;
     if status != 200 {
         return Err(api_error(status, &text));
     }
@@ -149,7 +145,8 @@ pub fn generate_json(key: &str, model: &str, parts: Vec<Value>) -> Result<Value,
         .collect();
     // 有時會包在 ```json … ``` 裡
     let out = out.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-    serde_json::from_str(out).map_err(|_| format!("Gemini 沒有回傳 JSON: {}", out.chars().take(200).collect::<String>()))
+    serde_json::from_str(out)
+        .map_err(|_| format!("Gemini 沒有回傳 JSON: {}", out.chars().take(200).collect::<String>()))
 }
 
 /// 一次串流的結果
@@ -197,7 +194,9 @@ pub fn stream(
         let line = line.map_err(|e| {
             // ureq 的逾時包在 io::Error 裡
             let timeout = e.kind() == std::io::ErrorKind::TimedOut
-                || e.get_ref().and_then(|x| x.downcast_ref::<ureq::Error>()).is_some_and(|x| matches!(x, ureq::Error::Timeout(_)));
+                || e.get_ref()
+                    .and_then(|x| x.downcast_ref::<ureq::Error>())
+                    .is_some_and(|x| matches!(x, ureq::Error::Timeout(_)));
             if timeout { BUSY.to_string() } else { format!("連線中斷: {e}") }
         })?;
         let Some(data) = line.strip_prefix("data:") else { continue };
@@ -263,19 +262,40 @@ mod tests {
     #[test]
     fn picks_chat_models() {
         let names: Vec<String> = [
-            "gemini-2.5-flash", "gemini-2.5-pro", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest",
-            "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
-            "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-nano-banana-2.1", "gemini-3.5-flash",
-            "gemini-3.5-flash-lite", "gemini-omni-1.2-flash", "gemini-3.5-transcribe", "gemini-3.8-flash", "gemini-4-neon",
-            "gemini-3.8-flash-tts", "gemini-robotics-er-2-preview", "text-embedding-004",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gemini-pro-latest",
+            "gemini-3-flash-preview",
+            "gemini-3.1-pro-preview",
+            "gemini-3.1-pro-preview-customtools",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-nano-banana-2.1",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-omni-1.2-flash",
+            "gemini-3.5-transcribe",
+            "gemini-3.8-flash",
+            "gemini-4-neon",
+            "gemini-3.8-flash-tts",
+            "gemini-robotics-er-2-preview",
+            "text-embedding-004",
         ]
         .map(String::from)
         .to_vec();
         assert_eq!(
             chat_models(&names),
             [
-                "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest", "gemini-3.8-flash",
-                "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
+                "gemini-flash-latest",
+                "gemini-flash-lite-latest",
+                "gemini-pro-latest",
+                "gemini-3.8-flash",
+                "gemini-3.5-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-pro-preview",
                 "gemini-3-flash-preview",
             ]
         );

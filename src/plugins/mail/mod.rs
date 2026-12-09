@@ -124,20 +124,12 @@ impl Shared {
     }
 
     fn with_file(file: PathBuf) -> Self {
-        let accounts = std::fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let accounts = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let trusted_file = file.with_file_name(TRUSTED_FILE);
-        let trusted = std::fs::read(&trusted_file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let trusted =
+            std::fs::read(&trusted_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let pdf_pw_file = file.with_file_name(PDF_PW_FILE);
-        let pdf_pw = std::fs::read(&pdf_pw_file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let pdf_pw = std::fs::read(&pdf_pw_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self(Arc::new(Inner {
             file,
             trusted_file,
@@ -152,10 +144,7 @@ impl Shared {
             seq: AtomicU64::new(0),
             logs: Mutex::new(Vec::new()),
             notify: RwLock::new("all".into()),
-            swipe: RwLock::new(Swipe {
-                left: "archive".into(),
-                right: "trash".into(),
-            }),
+            swipe: RwLock::new(Swipe { left: "archive".into(), right: "trash".into() }),
             tx: OnceLock::new(),
         }))
     }
@@ -292,10 +281,7 @@ impl Shared {
 
     pub fn notices_after(&self, after: u64) -> (Vec<Notice>, u64) {
         let q = self.0.notices.lock().unwrap();
-        (
-            q.iter().filter(|n| n.id > after).cloned().collect(),
-            self.0.seq.load(Ordering::Relaxed),
-        )
+        (q.iter().filter(|n| n.id > after).cloned().collect(), self.0.seq.load(Ordering::Relaxed))
     }
 
     pub fn overview(&self) -> Overview {
@@ -318,22 +304,13 @@ impl Shared {
 
     fn send(&self, c: Ctl) -> Result<(), String> {
         self.start();
-        self.0
-            .tx
-            .get()
-            .ok_or("mail 沒有在執行")?
-            .send(c)
-            .map_err(|_| "mail 沒有在執行".to_string())
+        self.0.tx.get().ok_or("mail 沒有在執行")?.send(c).map_err(|_| "mail 沒有在執行".to_string())
     }
 
     /// 送一個要求給 IMAP thread, 等結果
     pub async fn request(&self, account: &str, job: Job) -> Result<Out, String> {
         let (reply, rx) = oneshot::channel();
-        self.send(Ctl::Req(Request {
-            account: account.to_string(),
-            job,
-            reply,
-        }))?;
+        self.send(Ctl::Req(Request { account: account.to_string(), job, reply }))?;
         match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => Err("要求被中斷".into()),
@@ -356,19 +333,11 @@ impl Shared {
             return Err("請輸入應用程式密碼".into());
         }
         let (reply, rx) = oneshot::channel();
-        self.send(Ctl::Test {
-            email: email.to_string(),
-            password: password.clone(),
-            reply,
-        })?;
+        self.send(Ctl::Test { email: email.to_string(), password: password.clone(), reply })?;
         rx.await.map_err(|_| "要求被中斷".to_string())??;
         {
             let mut list = self.0.accounts.write().unwrap();
-            let acct = Account {
-                name: name.to_string(),
-                email: email.to_string(),
-                password,
-            };
+            let acct = Account { name: name.to_string(), email: email.to_string(), password };
             match list.iter_mut().find(|a| a.name == name) {
                 Some(a) => *a = acct,
                 None => list.push(acct),
@@ -400,7 +369,6 @@ impl Shared {
     }
 }
 
-
 pub struct Mail {
     shared: Shared,
 }
@@ -423,11 +391,7 @@ impl Mail {
 
 fn ago(ts: i64) -> String {
     let d = chrono::Utc::now().timestamp() - ts;
-    if d < 60 {
-        "剛剛".into()
-    } else {
-        format!("{} 前", crate::plugins::cluster::human_duration(d))
-    }
+    if d < 60 { "剛剛".into() } else { format!("{} 前", crate::plugins::cluster::human_duration(d)) }
 }
 
 fn line(m: &Summary) -> String {
@@ -464,12 +428,7 @@ impl Plugin for Mail {
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["list"] | ["account", "remove"] => self
-                .shared
-                .accounts()
-                .into_iter()
-                .map(|a| (a.name, a.email))
-                .collect(),
+            ["list"] | ["account", "remove"] => self.shared.accounts().into_iter().map(|a| (a.name, a.email)).collect(),
             _ => complete_from_help(&self.help(), args),
         }
     }
@@ -567,7 +526,7 @@ impl Plugin for Mail {
                 Err(e) => ctx.error(e),
             },
             ["account", "add", ..] => {
-                ctx.error("為了不讓密碼留在指令歷史裡, 請在網頁開啟「郵件」加入帳號")
+                ctx.error("為了不讓密碼留在指令歷史裡, 請在網頁開啟「郵件」加入帳號");
             }
             _ => ctx.error("用法: 輸入 'help mail' 查看"),
         }
@@ -620,12 +579,8 @@ impl Plugin for Mail {
                 card = card.hint(a.email.clone());
             }
         }
-        let rows: Vec<(String, String)> = ov
-            .accounts
-            .iter()
-            .flat_map(|a| a.status.recent.iter().take(3))
-            .map(|m| (ago(m.ts), line(m)))
-            .collect();
+        let rows: Vec<(String, String)> =
+            ov.accounts.iter().flat_map(|a| a.status.recent.iter().take(3)).map(|m| (ago(m.ts), line(m))).collect();
         if !rows.is_empty() {
             card = card.table(rows);
         }
@@ -645,11 +600,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.json");
         let s = Shared::with_file(file.clone());
-        let list = vec![Account {
-            name: "個人".into(),
-            email: "a@gmail.com".into(),
-            password: "abcd".into(),
-        }];
+        let list = vec![Account { name: "個人".into(), email: "a@gmail.com".into(), password: "abcd".into() }];
         s.save(&list).unwrap();
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
@@ -668,7 +619,10 @@ mod tests {
         s2.set_pdf_password("Bill@Taipower.com.tw", "A123456789").unwrap();
         let mode = std::fs::metadata(dir.join(PDF_PW_FILE)).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        assert_eq!(Shared::with_file(dir.join("a.json")).pdf_password("bill@taipower.com.tw").as_deref(), Some("A123456789"));
+        assert_eq!(
+            Shared::with_file(dir.join("a.json")).pdf_password("bill@taipower.com.tw").as_deref(),
+            Some("A123456789")
+        );
         s2.set_pdf_password("bill@taipower.com.tw", "").unwrap();
         assert!(Shared::with_file(dir.join("a.json")).pdf_password("bill@taipower.com.tw").is_none());
         let _ = std::fs::remove_dir_all(&dir);

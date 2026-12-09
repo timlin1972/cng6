@@ -60,7 +60,8 @@ pub struct PathQ {
 }
 
 pub async fn read(State(s): State<Shared>, Query(q): Query<PathQ>) -> Response {
-    run(move || s.read(&q.path).map(|(text, modified)| json!({ "path": q.path, "text": text, "modified": modified }))).await
+    run(move || s.read(&q.path).map(|(text, modified)| json!({ "path": q.path, "text": text, "modified": modified })))
+        .await
 }
 
 #[derive(Deserialize)]

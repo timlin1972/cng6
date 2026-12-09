@@ -26,7 +26,7 @@ use api::{Forecast, Location};
 const DEFAULT_LOCATIONS: &str = "";
 const DEFAULT_INTERVAL_MIN: u64 = 15;
 /// 目前位置的天氣多久重抓一次
-const HERE_TTL: Duration = Duration::from_secs(15 * 60);
+const HERE_TTL: Duration = Duration::from_mins(15);
 /// 目前位置的快取: 經緯度四捨五入到 0.05 度(約 5 公里)
 const HERE_GRID: f64 = 20.0;
 
@@ -111,12 +111,7 @@ impl Shared {
             .into_iter()
             .map(|loc| match old.iter().find(|c| c.loc == loc) {
                 Some(c) => c.clone(),
-                None => City {
-                    loc,
-                    forecast: None,
-                    updated: None,
-                    error: None,
-                },
+                None => City { loc, forecast: None, updated: None, error: None },
             })
             .collect();
         drop(cities);
@@ -194,29 +189,16 @@ impl Weather {
             }
         });
         let (found_tx, found_rx) = mpsc::channel();
-        Self {
-            shared,
-            jobs,
-            found_tx,
-            found_rx,
-            locations: Vec::new(),
-            notified: HashSet::new(),
-            seen_version: 0,
-        }
+        Self { shared, jobs, found_tx, found_rx, locations: Vec::new(), notified: HashSet::new(), seen_version: 0 }
     }
 
     fn save_locations(&self, list: &[Location], ctx: &mut Ctx) {
-        ctx.push(Action::SetSetting(
-            "weather.locations".into(),
-            api::locations_setting(list),
-        ));
+        ctx.push(Action::SetSetting("weather.locations".into(), api::locations_setting(list)));
     }
 
     /// 已經有很接近的地點(約 1 公里內)
     fn near(&self, loc: &Location) -> Option<&Location> {
-        self.locations
-            .iter()
-            .find(|l| (l.lat - loc.lat).abs() < 0.01 && (l.lon - loc.lon).abs() < 0.01)
+        self.locations.iter().find(|l| (l.lat - loc.lat).abs() < 0.01 && (l.lon - loc.lon).abs() < 0.01)
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -224,19 +206,12 @@ impl Weather {
     }
 
     fn city_names(&self) -> Vec<(String, String)> {
-        self.locations
-            .iter()
-            .map(|l| (l.name.clone(), format!("{:.3}, {:.3}", l.lat, l.lon)))
-            .collect()
+        self.locations.iter().map(|l| (l.name.clone(), format!("{:.3}, {:.3}", l.lat, l.lon))).collect()
     }
 }
 
 fn temp(v: f64) -> String {
-    if v.is_nan() {
-        "–".into()
-    } else {
-        format!("{v:.0}°")
-    }
+    if v.is_nan() { "–".into() } else { format!("{v:.0}°") }
 }
 
 impl Plugin for Weather {
@@ -279,11 +254,7 @@ impl Plugin for Weather {
                 "城市, 格式 名稱@緯度,經度, 多個用 ; 分隔 (建議用 weather add 加入)",
                 DEFAULT_LOCATIONS.into(),
             ),
-            (
-                "interval",
-                "自動更新間隔(分鐘), 5~180",
-                DEFAULT_INTERVAL_MIN.to_string(),
-            ),
+            ("interval", "自動更新間隔(分鐘), 5~180", DEFAULT_INTERVAL_MIN.to_string()),
         ]
     }
 
@@ -297,9 +268,7 @@ impl Plugin for Weather {
             }
             "interval" => {
                 let min = parse_usize(value, 5, 180)?;
-                let _ = self
-                    .jobs
-                    .send(Job::Interval(Duration::from_secs(min as u64 * 60)));
+                let _ = self.jobs.send(Job::Interval(Duration::from_secs(min as u64 * 60)));
             }
             _ => return Err(format!("不支援的設定 '{key}'")),
         }
@@ -309,7 +278,7 @@ impl Plugin for Weather {
     fn handle_command(&mut self, args: &[&str], ctx: &mut Ctx) {
         let cities = self.shared.cities();
         match args {
-            [] | ["now"] | ["forecast", ..] | ["alerts"] if cities.is_empty() => {
+            [] | ["now" | "alerts"] | ["forecast", ..] if cities.is_empty() => {
                 ctx.info("還沒有城市, 用 weather add <城市> 加入, 例如 weather add 台北");
             }
             [] | ["now"] => {
@@ -326,16 +295,10 @@ impl Plugin for Weather {
                                 today.map_or("–".into(), |d| temp(d.max)),
                                 today.map_or("–".into(), |d| temp(d.min)),
                                 today.map_or(0.0, |d| d.prob),
-                                c.updated
-                                    .as_ref()
-                                    .map_or(String::new(), |u| format!("  ({u} 更新)")),
+                                c.updated.as_ref().map_or(String::new(), |u| format!("  ({u} 更新)")),
                             ));
                         }
-                        None => ctx.info(format!(
-                            "  {}  {}",
-                            c.loc.name,
-                            c.error.as_deref().unwrap_or("讀取中…")
-                        )),
+                        None => ctx.info(format!("  {}  {}", c.loc.name, c.error.as_deref().unwrap_or("讀取中…"))),
                     }
                     for a in c.forecast.iter().flat_map(|f| &f.alerts) {
                         ctx.warn(format!("    ▲ {}: {}", a.title, a.detail));
@@ -344,21 +307,13 @@ impl Plugin for Weather {
             }
             ["forecast", rest @ ..] => {
                 let name = rest.join(" ");
-                let city = if name.is_empty() {
-                    cities.first()
-                } else {
-                    cities.iter().find(|c| c.loc.name == name)
-                };
+                let city = if name.is_empty() { cities.first() } else { cities.iter().find(|c| c.loc.name == name) };
                 let Some(c) = city else {
                     ctx.error(format!("沒有城市 '{name}', 用 weather add 加入"));
                     return;
                 };
                 let Some(f) = &c.forecast else {
-                    ctx.info(format!(
-                        "{}: {}",
-                        c.loc.name,
-                        c.error.as_deref().unwrap_or("讀取中…")
-                    ));
+                    ctx.info(format!("{}: {}", c.loc.name, c.error.as_deref().unwrap_or("讀取中…")));
                     return;
                 };
                 ctx.info(format!("{} 7 天預報", c.loc.name));
@@ -444,11 +399,7 @@ impl Plugin for Weather {
         // 背景搜尋地點的結果
         while let Ok(res) = self.found_rx.try_recv() {
             match res {
-                Ok(api::Found {
-                    mut loc,
-                    place,
-                    full_name,
-                }) => {
+                Ok(api::Found { mut loc, place, full_name }) => {
                     if let Some(l) = self.near(&loc) {
                         ctx.warn(format!("已經有 '{}' (同一個位置)", l.name));
                         continue;
@@ -464,10 +415,7 @@ impl Plugin for Weather {
                         ctx.warn(format!("已經有 '{}'", loc.name));
                         continue;
                     }
-                    ctx.info(format!(
-                        "找到 {} ({place}) {:.3}, {:.3}",
-                        loc.name, loc.lat, loc.lon
-                    ));
+                    ctx.info(format!("找到 {} ({place}) {:.3}, {:.3}", loc.name, loc.lat, loc.lon));
                     let mut list = self.locations.clone();
                     list.push(loc);
                     self.save_locations(&list, ctx);
@@ -484,10 +432,7 @@ impl Plugin for Weather {
                 for a in c.forecast.iter().flat_map(|f| &f.alerts) {
                     let key = format!("{}|{}|{:?}", c.loc.name, a.title, a.status);
                     if !self.notified.contains(&key) {
-                        ctx.warn(format!(
-                            "weather: {} {}警示 — {}",
-                            c.loc.name, a.title, a.detail
-                        ));
+                        ctx.warn(format!("weather: {} {}警示 — {}", c.loc.name, a.title, a.detail));
                     }
                     current.insert(key);
                 }
@@ -508,10 +453,11 @@ impl Plugin for Weather {
     fn web_card(&self) -> Option<Card> {
         let cities = self.shared.cities();
         let Some(first) = cities.first() else {
-            return Some(Card::new().summary("還沒有設定城市").text(
-                "用 weather add <城市> 加入, 或在天氣畫面按「＋ 城市」",
-                None,
-            ));
+            return Some(
+                Card::new()
+                    .summary("還沒有設定城市")
+                    .text("用 weather add <城市> 加入, 或在天氣畫面按「＋ 城市」", None),
+            );
         };
         let summary = match &first.forecast {
             Some(f) => {
@@ -525,24 +471,14 @@ impl Plugin for Weather {
                     today.map_or("–".into(), |d| temp(d.min)),
                 )
             }
-            None => format!(
-                "{} · {}",
-                first.loc.name,
-                first.error.as_deref().unwrap_or("讀取中…")
-            ),
+            None => format!("{} · {}", first.loc.name, first.error.as_deref().unwrap_or("讀取中…")),
         };
         let mut card = Card::new().summary(summary);
         for c in &cities {
             card = match &c.forecast {
                 Some(f) => {
                     let today = f.daily.first();
-                    card.stat(
-                        c.loc.name.clone(),
-                        format!("{:.0}", f.current.temp),
-                        Some("°C"),
-                        None,
-                    )
-                    .hint(format!(
+                    card.stat(c.loc.name.clone(), format!("{:.0}", f.current.temp), Some("°C"), None).hint(format!(
                         "{} · {}/{} · 降雨 {:.0}%",
                         api::describe(f.current.code),
                         today.map_or("–".into(), |d| temp(d.max)),
@@ -559,10 +495,7 @@ impl Plugin for Weather {
         for c in &cities {
             for a in c.forecast.iter().flat_map(|f| &f.alerts) {
                 worst = worst.max(Some(a.status));
-                card = card.text(
-                    format!("{} {}: {}", c.loc.name, a.title, a.detail),
-                    Some(a.status),
-                );
+                card = card.text(format!("{} {}: {}", c.loc.name, a.title, a.detail), Some(a.status));
             }
         }
         if let Some(st) = worst {

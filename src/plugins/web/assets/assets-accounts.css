@@ -1,0 +1,388 @@
+/* 資產: 信用卡、帳戶清單、帳戶圖示、拖拉排序、圖示裁切(接在 assets.css 後面, 順序見 page.rs) */
+
+/* ---- 信用卡 ---- */
+.at-debt {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.at-add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.at-add-row .at-btn {
+  flex: 1;
+  padding: 0 6px;
+}
+
+.at-group {
+  margin: 6px 2px 0;
+  color: var(--at-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.at-kind {
+  align-self: flex-start;
+  margin-left: 0;
+}
+
+.at-inline .at-field {
+  flex: 1;
+}
+
+.at-cardsum {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.at-cs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-side);
+}
+
+.at-cs span {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-cs b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-cs small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-cs.warn {
+  border-color: var(--at-bad);
+  background: var(--at-warn-bg);
+}
+
+.at-cs.warn small {
+  color: var(--at-bad);
+}
+
+.at-matches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.at-matches:empty {
+  display: none;
+}
+
+.at-match {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--at-accent) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--at-accent) 8%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.at-match input {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* 帳戶清單: 電腦上排成一欄; 手機上名稱在左、餘額靠右 */
+/* 帳戶清單: 圖示、名稱與銀行在左, 金額靠右(電腦和手機一樣) */
+.at-root .at-acc {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.at-mobile .at-acc {
+  gap: 12px;
+}
+
+.at-acc-l {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.at-acc-r {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 60%;
+  text-align: right;
+}
+
+.at-acc-l small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.at-acc-top b {
+  flex: 0 1 auto;
+  /* 名稱至少留幾個字, 不要被右邊的金額擠成「C…」 */
+  min-width: 3.5em;
+}
+
+/* 帳戶圖示 */
+.at-acc-ico {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.5px;
+}
+
+.at-acc-ico.two {
+  font-size: 12.5px;
+}
+
+/* 信用卡: 圓角方形, 和銀行帳戶分得出來 */
+.at-acc-ico.card {
+  border-radius: 9px;
+}
+
+/* 電腦的側欄比較窄: 圖示小一點 */
+.at-pc .at-acc .at-acc-ico {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+
+.at-pc .at-acc .at-acc-ico.two {
+  font-size: 11px;
+}
+
+.at-pc .at-acc .at-acc-ico.card {
+  border-radius: 8px;
+}
+
+/* 手機上餘額大一點 */
+.at-mobile .at-acc-bal {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+/* 拖拉排序 */
+.at-acc {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.at-sorting .at-acc:not(.at-dragging) {
+  transition: none;
+}
+
+.at-acc.at-dragging {
+  position: relative;
+  z-index: 5;
+  cursor: grabbing;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+  opacity: 0.96;
+}
+
+/* 自己設定的圖示 */
+.at-acc-ico.img {
+  overflow: hidden;
+  background: transparent;
+}
+
+.at-acc-ico img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.at-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.at-icon-box .at-acc-ico {
+  display: flex;
+  width: 52px;
+  height: 52px;
+  font-size: 20px;
+}
+
+.at-icon-box .at-acc-ico.two {
+  font-size: 16px;
+}
+
+.at-icon-box .at-acc-ico.card {
+  border-radius: 12px;
+}
+
+.at-icon-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* 裁切畫面 */
+.at-crop-modal .at-dialog {
+  width: min(400px, 100%);
+}
+
+.at-crop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.at-crop-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 10px;
+  /* 棋盤格: 看得出哪裡是透明的 */
+  background: repeating-conic-gradient(#d9d9d9 0 25%, #f4f4f4 0 50%) 0 0 / 16px 16px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.at-crop-stage:active {
+  cursor: grabbing;
+}
+
+.at-crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+/* 框外變暗; 框的形狀就是清單裡的樣子(銀行圓形、信用卡圓角方形) */
+.at-crop-frame {
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.55);
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.at-crop-frame.card {
+  border-radius: 24%;
+}
+
+.at-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--at-text-2);
+  font-size: 18px;
+}
+
+.at-crop-zoom input {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-crop-bgs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-text-2);
+  font-size: 13px;
+}
+
+.at-crop-bgs span {
+  margin-right: 4px;
+}
+
+.at-crop-bg {
+  padding: 3px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 999px;
+  background: var(--at-card);
+  color: var(--at-text);
+  font-size: 13px;
+}
+
+.at-crop-bg.on {
+  border-color: var(--at-accent);
+  box-shadow: 0 0 0 1px var(--at-accent) inset;
+}
+
+.at-crop-prev {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-side);
+}
+
+.at-crop-big {
+  flex: none;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+}
+
+.at-crop-big.card {
+  border-radius: 24%;
+}
+
+.at-crop-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--at-line);
+  border-radius: 10px;
+  background: var(--at-card);
+}
+
+.at-crop-row .at-acc-ico {
+  display: block;
+}
+
+.at-crop-rowtext {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.at-crop-rowtext small {
+  color: var(--at-text-2);
+  font-size: 12px;
+}

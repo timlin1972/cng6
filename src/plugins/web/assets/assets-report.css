@@ -1,0 +1,381 @@
+/* 資產: 收支統計(接在 assets.css 後面, 順序見 page.rs) */
+
+/* ---- 收支統計 ---- */
+.at-root {
+  --at-s1: #257de0;
+  --at-s2: #f47230;
+  --at-grid: #e7e7e7;
+  --at-axis: #c2c2c2;
+  --at-up: #006c10;
+  --at-down: #dc3c3d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .at-root {
+    --at-s1: #338ced;
+    --at-s2: #e76624;
+    --at-grid: #303030;
+    --at-axis: #474747;
+    --at-up: #53c556;
+    --at-down: #eb6263;
+  }
+}
+
+:root[data-theme="dark"] .at-root {
+  --at-s1: #338ced;
+  --at-s2: #e76624;
+  --at-grid: #303030;
+  --at-axis: #474747;
+  --at-up: #53c556;
+  --at-down: #eb6263;
+}
+
+.at-stats-btn.on {
+  background: var(--at-accent);
+  color: #fff !important;
+}
+
+.at-report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 24px;
+}
+
+.at-pc .at-rback {
+  display: none;
+}
+
+.at-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--at-line);
+  border-radius: 12px;
+  background: var(--at-card);
+}
+
+.at-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.at-card-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.at-hero {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.at-delta {
+  font-size: 13px;
+}
+
+.at-delta.up {
+  color: var(--at-up);
+}
+
+.at-delta.down {
+  color: var(--at-down);
+}
+
+.at-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--at-text-2);
+  font-size: 12px;
+}
+
+.at-legend i,
+.at-tip i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.at-legend {
+  gap: 12px;
+}
+
+.at-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.at-root .kc-in {
+  background: var(--at-s1);
+}
+
+.at-root .kc-out {
+  background: var(--at-s2);
+}
+
+.at-card-head .at-link {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.at-chart {
+  width: 100%;
+  min-height: 60px;
+}
+
+.at-svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.at-svg .grid {
+  stroke: var(--at-grid);
+  stroke-width: 1;
+}
+
+.at-svg .base {
+  stroke: var(--at-axis);
+  stroke-width: 1;
+}
+
+.at-svg .ytick,
+.at-svg .xtick {
+  fill: var(--at-text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-svg .ytick {
+  text-anchor: end;
+}
+
+.at-svg .xtick {
+  text-anchor: middle;
+}
+
+.at-svg .xtick.on {
+  fill: var(--at-text);
+  font-weight: 700;
+}
+
+.at-svg .line {
+  fill: none;
+  stroke: var(--at-s1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.at-svg .area {
+  fill: var(--at-s1);
+  opacity: 0.1;
+}
+
+.at-svg .dot {
+  fill: var(--at-s1);
+  stroke: var(--at-card);
+  stroke-width: 2;
+}
+
+.at-svg .cross {
+  stroke: var(--at-axis);
+  stroke-width: 1;
+}
+
+.at-svg .bar.kc-in {
+  fill: var(--at-s1);
+}
+
+.at-svg .bar.kc-out {
+  fill: var(--at-s2);
+}
+
+.at-svg .mhit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.at-svg .mgrp:hover .mhit,
+.at-svg .mgrp.on .mhit {
+  fill: var(--at-line);
+}
+
+.at-tip {
+  position: absolute;
+  z-index: 70;
+  min-width: 140px;
+  padding: 8px 10px;
+  border: 1px solid var(--at-line);
+  border-radius: 8px;
+  background: var(--at-bg);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.at-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+.at-tip-row b {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-tip-row span {
+  color: var(--at-text-2);
+}
+
+.at-rtable table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.at-rtable th,
+.at-rtable td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--at-line);
+  text-align: right;
+}
+
+.at-rtable th:first-child,
+.at-rtable td:first-child {
+  text-align: left;
+}
+
+.at-rtable th {
+  color: var(--at-text-2);
+  font-weight: 600;
+}
+
+.at-rtable tr.sum td {
+  font-weight: 700;
+}
+
+.at-rtable td.neg {
+  color: var(--at-neg);
+}
+
+.at-seg {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--at-line);
+}
+
+.at-seg button {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.at-seg button.on {
+  background: var(--at-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  font-weight: 600;
+}
+
+.at-cats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.at-cat-total {
+  color: var(--at-text-2);
+  font-size: 13px;
+}
+
+.at-crow2 {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.at-crow2:hover,
+.at-crow2.on {
+  background: var(--at-side);
+}
+
+.at-crow2-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.at-crow2-top span {
+  flex: 1;
+}
+
+.at-crow2-top b {
+  font-variant-numeric: tabular-nums;
+}
+
+.at-crow2-top small {
+  width: 36px;
+  color: var(--at-text-2);
+  text-align: right;
+}
+
+.at-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--at-line);
+}
+
+.at-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.at-crows-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.at-crows-head {
+  padding: 10px 2px 4px;
+  color: var(--at-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.at-note {
+  color: var(--at-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.at-mobile .at-report {
+  padding: 10px 12px 24px;
+}
+
+.at-mobile .at-card {
+  padding: 12px 10px;
+}

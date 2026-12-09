@@ -37,7 +37,10 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
 
 fn notify(st: &DropState, item: &Item, endpoint: &str) {
     let (title, body) = Shared::notice(item);
-    st.push.notify_except(push::Message { title, body, tag: "drop".into(), mail: None, app: Some("drop".into()) }, endpoint);
+    st.push.notify_except(
+        push::Message { title, body, tag: "drop".into(), mail: None, app: Some("drop".into()) },
+        endpoint,
+    );
 }
 
 #[derive(Deserialize)]
@@ -72,7 +75,9 @@ pub struct TextReq {
 
 pub async fn text(State(st): State<DropState>, Json(r): Json<TextReq>) -> Response {
     let st2 = st.clone();
-    match tokio::task::spawn_blocking(move || st2.drop.add_text(&r.text, &r.from, &r.dev).map(|i| (i, r.endpoint))).await {
+    match tokio::task::spawn_blocking(move || st2.drop.add_text(&r.text, &r.from, &r.dev).map(|i| (i, r.endpoint)))
+        .await
+    {
         Ok(Ok((item, endpoint))) => {
             notify(&st, &item, &endpoint);
             Json(item).into_response()
@@ -93,7 +98,12 @@ pub struct FileQ {
     endpoint: String,
 }
 
-pub async fn file_upload(State(st): State<DropState>, Query(q): Query<FileQ>, headers: HeaderMap, body: Body) -> Response {
+pub async fn file_upload(
+    State(st): State<DropState>,
+    Query(q): Query<FileQ>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     let (id, tmp, dst) = match st.drop.new_file() {
         Ok(x) => x,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -144,7 +154,16 @@ pub async fn file_upload(State(st): State<DropState>, Query(q): Query<FileQ>, he
 fn inline_ok(mime: &str) -> bool {
     matches!(
         mime,
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/bmp" | "video/mp4" | "video/webm" | "video/quicktime" | "application/pdf"
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "video/mp4"
+            | "video/webm"
+            | "video/quicktime"
+            | "application/pdf"
     ) || mime.starts_with("audio/")
 }
 

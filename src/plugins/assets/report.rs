@@ -144,7 +144,9 @@ fn stock_side(st: &Store) -> Vec<&str> {
     st.accounts
         .iter()
         .filter(|a| a.kind == "stock")
-        .flat_map(|a| std::iter::once(a.id.as_str()).chain(a.stock.as_ref().map(|s| s.settle.as_str()).filter(|s| !s.is_empty())))
+        .flat_map(|a| {
+            std::iter::once(a.id.as_str()).chain(a.stock.as_ref().map(|s| s.settle.as_str()).filter(|s| !s.is_empty()))
+        })
         .collect()
 }
 
@@ -165,7 +167,16 @@ pub(super) fn in_scope(st: &Store, scope: &str, account: &str) -> impl Fn(&str) 
 
 /// stock_value: 證券帳戶某天的市值(台幣)
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, scope: &str, account: &str, months: u32, today: &str, stock_value: &dyn Fn(&str, &str) -> f64) -> Report {
+pub(super) fn build(
+    st: &Store,
+    hist: &History,
+    now: &BTreeMap<String, f64>,
+    scope: &str,
+    account: &str,
+    months: u32,
+    today: &str,
+    stock_value: &dyn Fn(&str, &str) -> f64,
+) -> Report {
     let kinds: BTreeMap<String, String> = st.categories.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
     let pick = in_scope(st, scope, account);
     let accs: Vec<&Account> = st.accounts.iter().filter(|a| pick(&a.id)).collect();
@@ -270,7 +281,17 @@ pub(super) fn build(st: &Store, hist: &History, now: &BTreeMap<String, f64>, sco
 
 /// 某個月(或整段範圍)某個分類的交易, 金額大的在前
 #[allow(clippy::too_many_arguments)]
-pub(super) fn rows(st: &Store, hist: &History, now: &BTreeMap<String, f64>, scope: &str, account: &str, month: &str, from: &str, cat: &str, income: bool) -> Vec<Row> {
+pub(super) fn rows(
+    st: &Store,
+    hist: &History,
+    now: &BTreeMap<String, f64>,
+    scope: &str,
+    account: &str,
+    month: &str,
+    from: &str,
+    cat: &str,
+    income: bool,
+) -> Vec<Row> {
     let pick = in_scope(st, scope, account);
     let kinds: BTreeMap<String, String> = st.categories.iter().map(|c| (c.name.clone(), c.kind.clone())).collect();
     let name = |id: &str| st.accounts.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
@@ -317,10 +338,36 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        let acc = |id: &str, ws: Vec<Wallet>| Account { id: id.into(), kind: "bank".into(), name: id.to_uppercase(), bank: String::new(), last4: String::new(), note: String::new(), wallets: ws, created: 0, card: None, icon: 0, stock: None };
+        let acc = |id: &str, ws: Vec<Wallet>| Account {
+            id: id.into(),
+            kind: "bank".into(),
+            name: id.to_uppercase(),
+            bank: String::new(),
+            last4: String::new(),
+            note: String::new(),
+            wallets: ws,
+            created: 0,
+            card: None,
+            icon: 0,
+            stock: None,
+        };
         let w = |cur: &str, d: &str, b: f64| Wallet { cur: cur.into(), start_date: d.into(), start_balance: b };
-        let mut st = Store { accounts: vec![acc("a", vec![w("TWD", "2026-10-15", 1000.0)]), acc("b", vec![w("USD", "2026-11-01", 100.0)])], categories: default_categories(), ..Default::default() };
-        let t = |acc: &str, cur: &str, d: &str, amount: f64, cat: &str| make_txn(acc, TxnInput { date: d.into(), cur: cur.into(), amount, category: cat.into(), ..Default::default() }, 0, "manual");
+        let mut st = Store {
+            accounts: vec![
+                acc("a", vec![w("TWD", "2026-10-15", 1000.0)]),
+                acc("b", vec![w("USD", "2026-11-01", 100.0)]),
+            ],
+            categories: default_categories(),
+            ..Default::default()
+        };
+        let t = |acc: &str, cur: &str, d: &str, amount: f64, cat: &str| {
+            make_txn(
+                acc,
+                TxnInput { date: d.into(), cur: cur.into(), amount, category: cat.into(), ..Default::default() },
+                0,
+                "manual",
+            )
+        };
         st.txns = vec![
             t("a", "TWD", "2026-10-20", 5000.0, "薪水"),
             t("a", "TWD", "2026-10-25", -300.0, "餐飲"),
@@ -386,7 +433,16 @@ mod tests {
         s.stock = Some(super::super::stock::StockInfo { settle: "b".into(), ..Default::default() });
         st.accounts.push(s);
         let ids = |scope: &str, acc: &str| {
-            let r = build(&st, &History::new(), &BTreeMap::from([("USD".to_string(), 30.0)]), scope, acc, 0, "2026-11-30", &|_, _| 0.0);
+            let r = build(
+                &st,
+                &History::new(),
+                &BTreeMap::from([("USD".to_string(), 30.0)]),
+                scope,
+                acc,
+                0,
+                "2026-11-30",
+                &|_, _| 0.0,
+            );
             r.accounts.into_iter().map(|a| a.id).collect::<Vec<_>>()
         };
         assert_eq!(ids("", ""), vec!["a", "b", "s"]);

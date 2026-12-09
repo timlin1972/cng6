@@ -81,7 +81,18 @@ fn search(s: &Services, q: &str) -> Vec<Group> {
         .tracks()
         .into_iter()
         .filter(|t| hit(&words, &[&t.title, &t.artist, &t.album, &t.file]))
-        .map(|t| item(&t.title, [t.artist.as_str(), t.album.as_str()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · "), &t.file))
+        .map(|t| {
+            item(
+                &t.title,
+                [t.artist.as_str(), t.album.as_str()]
+                    .iter()
+                    .filter(|x| !x.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                &t.file,
+            )
+        })
         .collect();
     out.extend(group("music", "音樂", music));
 
@@ -100,7 +111,8 @@ fn search(s: &Services, q: &str) -> Vec<Group> {
         .collect();
     out.extend(group("books", "書", books));
 
-    let notes: Vec<Item> = s.notes.search(q, 50).into_iter().map(|h| item(h.info.title, h.snippet, h.info.path)).collect();
+    let notes: Vec<Item> =
+        s.notes.search(q, 50).into_iter().map(|h| item(h.info.title, h.snippet, h.info.path)).collect();
     out.extend(group("notes", "筆記", notes));
 
     let todos: Vec<Item> = s
@@ -163,15 +175,22 @@ pub async fn mail(State(s): State<Services>, Query(q): Query<SearchQ>) -> Respon
                         .map(|m| Item {
                             title: m.subject.clone(),
                             sub: format!("{} · {}", m.from, local(m.ts, "%Y/%-m/%-d")),
-                            key: m.id.to_string(),
+                            key: m.id.clone(),
                             account: a.clone(),
                         })
                         .collect();
                     groups.push(Group { kind: "mail", label, total: page.total, items });
                 }
                 Ok(Ok(_)) => {}
-                Ok(Err(e)) => groups.push(Group { kind: "error", label, total: 0, items: vec![item(format!("無法搜尋: {e}"), "", "")] }),
-                Err(_) => groups.push(Group { kind: "error", label, total: 0, items: vec![item("搜尋逾時", "", "")] }),
+                Ok(Err(e)) => groups.push(Group {
+                    kind: "error",
+                    label,
+                    total: 0,
+                    items: vec![item(format!("無法搜尋: {e}"), "", "")],
+                }),
+                Err(_) => {
+                    groups.push(Group { kind: "error", label, total: 0, items: vec![item("搜尋逾時", "", "")] });
+                }
             }
         }
     }

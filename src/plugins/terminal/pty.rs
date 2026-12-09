@@ -14,12 +14,7 @@ pub struct Pty {
 }
 
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
-    libc::winsize {
-        ws_row: rows.max(1),
-        ws_col: cols.max(1),
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    }
+    libc::winsize { ws_row: rows.max(1), ws_col: cols.max(1), ws_xpixel: 0, ws_ypixel: 0 }
 }
 
 /// 開一個 login shell(會讀 ~/.profile, 環境和 ssh 登入時一樣)
@@ -28,7 +23,9 @@ pub fn spawn(shell: &str, cols: u16, rows: u16, cwd: &Path) -> io::Result<Pty> {
     let mut slave: libc::c_int = -1;
     let ws = winsize(cols, rows);
     // SAFETY: 參數都是有效的指標; 失敗時回傳 -1
-    let r = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &ws) };
+    let r = unsafe {
+        libc::openpty(&raw mut master, &raw mut slave, std::ptr::null_mut(), std::ptr::null(), &raw const ws)
+    };
     if r != 0 {
         return Err(io::Error::last_os_error());
     }

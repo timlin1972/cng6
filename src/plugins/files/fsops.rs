@@ -17,9 +17,7 @@ pub struct Root {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn expand(p: &str) -> PathBuf {
@@ -63,18 +61,12 @@ pub fn parse_roots(s: &str) -> Result<Vec<Root>, String> {
 
 /// 檔名可不可以用(新增、改名)
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name.len() <= 255
-        && !name.contains(['/', '\0'])
+    !name.is_empty() && name != "." && name != ".." && name.len() <= 255 && !name.contains(['/', '\0'])
 }
 
 /// 相對路徑 → 實際路徑, 確認在根目錄裡面。`must_exist = false` 用在要建立的新檔案。
 pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let root = root
-        .canonicalize()
-        .map_err(|e| format!("根目錄 {} 無法使用: {e}", root.display()))?;
+    let root = root.canonicalize().map_err(|e| format!("根目錄 {} 無法使用: {e}", root.display()))?;
     let mut path = root.clone();
     for c in Path::new(rel.trim_start_matches('/')).components() {
         match c {
@@ -128,13 +120,7 @@ pub fn list(dir: &Path) -> Result<Vec<Entry>, String> {
             Ok(m) => (m.is_dir(), if m.is_dir() { 0 } else { m.len() }, mtime_of(&m)),
             Err(_) => (false, 0, 0),
         };
-        out.push(Entry {
-            name,
-            dir,
-            size,
-            mtime,
-            link,
-        });
+        out.push(Entry { name, dir, size, mtime, link });
     }
     Ok(out)
 }
@@ -149,10 +135,7 @@ pub fn unique_name(dir: &Path, name: &str) -> String {
         Some((s, e)) if !is_dir && !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
     };
-    (2..)
-        .map(|i| format!("{stem} ({i}){ext}"))
-        .find(|n| fs::symlink_metadata(dir.join(n)).is_err())
-        .unwrap()
+    (2..).map(|i| format!("{stem} ({i}){ext}")).find(|n| fs::symlink_metadata(dir.join(n)).is_err()).unwrap()
 }
 
 /// 複製檔案或整個資料夾(捷徑複製成捷徑)
@@ -174,11 +157,7 @@ pub fn copy_all(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 pub fn remove_all(p: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(p)?.is_dir() {
-        fs::remove_dir_all(p)
-    } else {
-        fs::remove_file(p)
-    }
+    if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
 }
 
 /// 搬移: 同一個磁碟直接改名, 不同磁碟先複製再刪除
@@ -209,10 +188,40 @@ fn already_compressed(name: &str) -> bool {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     matches!(
         ext.as_str(),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "avif" | "mp3" | "m4a" | "aac" | "ogg"
-            | "opus" | "flac" | "mp4" | "m4v" | "mkv" | "mov" | "webm" | "avi" | "zip" | "gz"
-            | "tgz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "epub" | "cbz" | "pdf" | "docx"
-            | "xlsx" | "pptx" | "woff2"
+        "jpg"
+            | "jpeg"
+            | "png"
+            | "gif"
+            | "webp"
+            | "heic"
+            | "avif"
+            | "mp3"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "opus"
+            | "flac"
+            | "mp4"
+            | "m4v"
+            | "mkv"
+            | "mov"
+            | "webm"
+            | "avi"
+            | "zip"
+            | "gz"
+            | "tgz"
+            | "xz"
+            | "bz2"
+            | "zst"
+            | "7z"
+            | "rar"
+            | "epub"
+            | "cbz"
+            | "pdf"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "woff2"
     )
 }
 
@@ -235,10 +244,8 @@ fn zip_time(md: &fs::Metadata) -> Option<zip::DateTime> {
 pub fn write_zip<W: Write>(items: &[PathBuf], out: W) -> zip::result::ZipResult<()> {
     use zip::write::SimpleFileOptions;
     let mut zw = zip::ZipWriter::new_stream(out);
-    let mut stack: Vec<(PathBuf, String)> = items
-        .iter()
-        .filter_map(|p| Some((p.clone(), p.file_name()?.to_string_lossy().into_owned())))
-        .collect();
+    let mut stack: Vec<(PathBuf, String)> =
+        items.iter().filter_map(|p| Some((p.clone(), p.file_name()?.to_string_lossy().into_owned()))).collect();
     stack.reverse();
     while let Some((path, name)) = stack.pop() {
         let Ok(md) = fs::symlink_metadata(&path) else {
@@ -250,9 +257,8 @@ pub fn write_zip<W: Write>(items: &[PathBuf], out: W) -> zip::result::ZipResult<
         }
         if md.is_dir() {
             zw.add_directory(format!("{name}/"), opts)?;
-            let mut children: Vec<_> = fs::read_dir(&path)
-                .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
-                .unwrap_or_default();
+            let mut children: Vec<_> =
+                fs::read_dir(&path).map(|rd| rd.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
             children.sort();
             for c in children.into_iter().rev() {
                 let child_name = format!("{name}/{}", c.to_string_lossy());

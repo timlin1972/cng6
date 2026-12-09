@@ -15,13 +15,13 @@ const WeatherApp = (() => {
       .join("")}</g>`;
   const ICON = {
     clear: (day) => (day ? SUN : MOON),
-    partly: (day) =>
-      `<g transform="translate(-3 -3) scale(.8)">${day ? SUN : MOON}</g>${CLOUD("#d5d9e1", 1.5, 1.5)}`,
+    partly: (day) => `<g transform="translate(-3 -3) scale(.8)">${day ? SUN : MOON}</g>${CLOUD("#d5d9e1", 1.5, 1.5)}`,
     cloud: () => CLOUD("#b8bec9", 0, -1),
     fog: () => `${CLOUD("#c7ccd6", 0, -3)}<g stroke="#9aa1ad" stroke-width="1.6" stroke-linecap="round"><path d="M4 19h16M6 22h12"/></g>`,
     drizzle: () => `${CLOUD("#b8bec9", 0, -3)}${DROPS(2, "#6db6f2")}`,
     rain: () => `${CLOUD("#9aa3b2", 0, -3)}${DROPS(3)}`,
-    snow: () => `${CLOUD("#b8bec9", 0, -3)}<g fill="#9fd0f7"><circle cx="8" cy="20.5" r="1.2"/><circle cx="12" cy="22" r="1.2"/><circle cx="16" cy="20.5" r="1.2"/></g>`,
+    snow: () =>
+      `${CLOUD("#b8bec9", 0, -3)}<g fill="#9fd0f7"><circle cx="8" cy="20.5" r="1.2"/><circle cx="12" cy="22" r="1.2"/><circle cx="16" cy="20.5" r="1.2"/></g>`,
     thunder: () => `${CLOUD("#7e8696", 0, -3)}<path d="M12.5 15.5l-3 4.5h2.5l-1.5 3.5 4-5h-2.5l1.5-3z" fill="#fdb813"/>`,
   };
   function kind(code) {
@@ -36,9 +36,34 @@ const WeatherApp = (() => {
     return "cloud";
   }
   const DESC = {
-    0: "晴", 1: "大致晴朗", 2: "局部多雲", 3: "陰", 45: "霧", 48: "霧", 51: "毛毛雨", 53: "毛毛雨", 55: "濃毛毛雨",
-    56: "凍毛毛雨", 57: "凍毛毛雨", 61: "小雨", 63: "中雨", 65: "大雨", 66: "凍雨", 67: "凍雨", 71: "小雪", 73: "中雪",
-    75: "大雪", 77: "雪粒", 80: "陣雨", 81: "較強陣雨", 82: "強陣雨", 85: "陣雪", 86: "陣雪", 95: "雷雨", 96: "雷雨伴有冰雹", 99: "雷雨伴有冰雹",
+    0: "晴",
+    1: "大致晴朗",
+    2: "局部多雲",
+    3: "陰",
+    45: "霧",
+    48: "霧",
+    51: "毛毛雨",
+    53: "毛毛雨",
+    55: "濃毛毛雨",
+    56: "凍毛毛雨",
+    57: "凍毛毛雨",
+    61: "小雨",
+    63: "中雨",
+    65: "大雨",
+    66: "凍雨",
+    67: "凍雨",
+    71: "小雪",
+    73: "中雪",
+    75: "大雪",
+    77: "雪粒",
+    80: "陣雨",
+    81: "較強陣雨",
+    82: "強陣雨",
+    85: "陣雪",
+    86: "陣雪",
+    95: "雷雨",
+    96: "雷雨伴有冰雹",
+    99: "雷雨伴有冰雹",
   };
   const desc = (c) => DESC[c] || "未知";
   /** 定位圖示 + 文字 */
@@ -57,12 +82,6 @@ const WeatherApp = (() => {
     return s;
   }
 
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const t = (v) => (v == null || Number.isNaN(v) ? "–" : `${Math.round(v)}°`);
   const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
   function dayName(date, i) {
@@ -146,11 +165,7 @@ const WeatherApp = (() => {
     }
 
     function toast(text, ok = true) {
-      toastEl.textContent = text;
-      toastEl.dataset.ok = ok;
-      toastEl.classList.add("show");
-      clearTimeout(toast.t);
-      toast.t = setTimeout(() => toastEl.classList.remove("show"), 2800);
+      flash(toastEl, text, ok, 2800);
     }
 
     async function run(cmd) {
@@ -343,7 +358,14 @@ const WeatherApp = (() => {
         fill.style.left = `${((d.min - lo) / span) * 100}%`;
         fill.style.width = `${Math.max(4, ((d.max - d.min) / span) * 100)}%`;
         range.append(fill);
-        row.append(h("span", "wx-day-name", dayName(d.date, i)), icon(d.code, true, "wx-icon sm"), rain, h("span", "wx-day-min", t(d.min)), range, h("span", "wx-day-max", t(d.max)));
+        row.append(
+          h("span", "wx-day-name", dayName(d.date, i)),
+          icon(d.code, true, "wx-icon sm"),
+          rain,
+          h("span", "wx-day-min", t(d.min)),
+          range,
+          h("span", "wx-day-max", t(d.max)),
+        );
         list.append(row);
       });
       sec.append(list);

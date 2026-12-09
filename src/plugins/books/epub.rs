@@ -33,23 +33,14 @@ pub struct EpubInfo {
     pub cover: Option<String>,
 }
 
-pub fn read_entry<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-) -> Result<Vec<u8>, String> {
-    let mut f = zip
-        .by_name(name)
-        .map_err(|e| format!("找不到 {name}: {e}"))?;
+pub fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
+    let mut f = zip.by_name(name).map_err(|e| format!("找不到 {name}: {e}"))?;
     let mut buf = Vec::with_capacity(f.size() as usize);
-    f.read_to_end(&mut buf)
-        .map_err(|e| format!("無法讀取 {name}: {e}"))?;
+    f.read_to_end(&mut buf).map_err(|e| format!("無法讀取 {name}: {e}"))?;
     Ok(buf)
 }
 
-fn read_text<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-    name: &str,
-) -> Result<String, String> {
+fn read_text<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<String, String> {
     let bytes = read_entry(zip, name)?;
     // 去掉 BOM
     let s = String::from_utf8_lossy(&bytes);
@@ -79,11 +70,8 @@ pub fn percent_decode(s: &str) -> String {
 /// 相對路徑接在 base 目錄後面, 並處理 ./ 與 ../
 pub fn resolve(base_dir: &str, href: &str) -> String {
     let href = percent_decode(href);
-    let mut parts: Vec<&str> = if href.starts_with('/') {
-        Vec::new()
-    } else {
-        base_dir.split('/').filter(|p| !p.is_empty()).collect()
-    };
+    let mut parts: Vec<&str> =
+        if href.starts_with('/') { Vec::new() } else { base_dir.split('/').filter(|p| !p.is_empty()).collect() };
     for p in href.split('/') {
         match p {
             "" | "." => {}
@@ -101,13 +89,12 @@ fn dir_of(path: &str) -> &str {
 }
 
 fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    n.children()
-        .find(|c| c.is_element() && c.tag_name().name() == name)
+    n.children().find(|c| c.is_element() && c.tag_name().name() == name)
 }
 
 fn text_of(n: Node) -> String {
     n.descendants()
-        .filter(|d| d.is_text())
+        .filter(roxmltree::Node::is_text)
         .filter_map(|d| d.text())
         .collect::<String>()
         .split_whitespace()
@@ -117,14 +104,11 @@ fn text_of(n: Node) -> String {
 
 pub fn parse(path: &Path) -> Result<EpubInfo, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("無法開啟: {e}"))?;
-    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))
-        .map_err(|e| format!("不是有效的 EPUB: {e}"))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| format!("不是有效的 EPUB: {e}"))?;
     parse_zip(&mut zip)
 }
 
-pub fn parse_zip<R: Read + std::io::Seek>(
-    zip: &mut zip::ZipArchive<R>,
-) -> Result<EpubInfo, String> {
+pub fn parse_zip<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Result<EpubInfo, String> {
     // container.xml → OPF
     let container = read_text(zip, "META-INF/container.xml")?;
     let doc = Document::parse(&container).map_err(|e| format!("container.xml 格式錯誤: {e}"))?;
@@ -139,15 +123,12 @@ pub fn parse_zip<R: Read + std::io::Seek>(
     let doc = Document::parse(&opf).map_err(|e| format!("OPF 格式錯誤: {e}"))?;
     let root = doc.root_element();
 
-    let mut info = EpubInfo {
-        direction: "ltr".into(),
-        ..Default::default()
-    };
+    let mut info = EpubInfo { direction: "ltr".into(), ..Default::default() };
 
     // 書本資訊
     let mut cover_id = None;
     if let Some(meta) = child(root, "metadata") {
-        for n in meta.children().filter(|n| n.is_element()) {
+        for n in meta.children().filter(roxmltree::Node::is_element) {
             match n.tag_name().name() {
                 "title" if info.title.is_empty() => info.title = text_of(n),
                 "creator" if info.author.is_empty() => info.author = text_of(n),
@@ -193,10 +174,7 @@ pub fn parse_zip<R: Read + std::io::Seek>(
             info.direction = "rtl".into();
         }
         ncx_id = spine.attribute("toc").map(str::to_string);
-        for r in spine
-            .children()
-            .filter(|n| n.tag_name().name() == "itemref")
-        {
+        for r in spine.children().filter(|n| n.tag_name().name() == "itemref") {
             if let Some(m) = r.attribute("idref").and_then(by_id) {
                 info.chapters.push(m.1.clone());
             }
@@ -207,10 +185,7 @@ pub fn parse_zip<R: Read + std::io::Seek>(
     }
 
     // 目錄: EPUB 3 nav 優先, 否則 NCX
-    let nav = manifest
-        .iter()
-        .find(|m| m.3.split_whitespace().any(|p| p == "nav"))
-        .map(|m| m.1.clone());
+    let nav = manifest.iter().find(|m| m.3.split_whitespace().any(|p| p == "nav")).map(|m| m.1.clone());
     if let Some(nav) = nav
         && let Ok(text) = read_text(zip, &nav)
     {
@@ -233,19 +208,14 @@ pub fn parse_zip<R: Read + std::io::Seek>(
 
 /// EPUB 3 nav 文件: <nav epub:type="toc"><ol><li><a href>…
 fn parse_nav(text: &str, base: &str) -> Vec<TocItem> {
-    let Ok(doc) = Document::parse_with_options(
-        text,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        },
-    ) else {
+    let Ok(doc) =
+        Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
+    else {
         return Vec::new();
     };
     let nav = doc.descendants().find(|n| {
         n.tag_name().name() == "nav"
-            && n.attributes()
-                .any(|a| a.name() == "type" && a.value().split_whitespace().any(|v| v == "toc"))
+            && n.attributes().any(|a| a.name() == "type" && a.value().split_whitespace().any(|v| v == "toc"))
     });
     let Some(nav) = nav.or_else(|| doc.descendants().find(|n| n.tag_name().name() == "nav")) else {
         return Vec::new();
@@ -256,11 +226,7 @@ fn parse_nav(text: &str, base: &str) -> Vec<TocItem> {
             if let Some(a) = li.children().find(|c| c.tag_name().name() == "a")
                 && let Some(href) = a.attribute("href")
             {
-                out.push(TocItem {
-                    title: text_of(a),
-                    href: resolve_href(base, href),
-                    level,
-                });
+                out.push(TocItem { title: text_of(a), href: resolve_href(base, href), level });
             }
             if let Some(ol) = li.children().find(|c| c.tag_name().name() == "ol") {
                 walk(ol, level + 1, base, out);
@@ -275,13 +241,9 @@ fn parse_nav(text: &str, base: &str) -> Vec<TocItem> {
 
 /// EPUB 2 NCX: <navMap><navPoint><navLabel><text>… <content src>
 fn parse_ncx(text: &str, base: &str) -> Vec<TocItem> {
-    let Ok(doc) = Document::parse_with_options(
-        text,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        },
-    ) else {
+    let Ok(doc) =
+        Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
+    else {
         return Vec::new();
     };
     let Some(map) = doc.descendants().find(|n| n.tag_name().name() == "navMap") else {
@@ -292,11 +254,7 @@ fn parse_ncx(text: &str, base: &str) -> Vec<TocItem> {
         for p in n.children().filter(|c| c.tag_name().name() == "navPoint") {
             let title = child(p, "navLabel").map(text_of).unwrap_or_default();
             if let Some(src) = child(p, "content").and_then(|c| c.attribute("src")) {
-                out.push(TocItem {
-                    title,
-                    href: resolve_href(base, src),
-                    level,
-                });
+                out.push(TocItem { title, href: resolve_href(base, src), level });
             }
             walk(p, level + 1, base, out);
         }
@@ -321,15 +279,9 @@ mod tests {
     #[test]
     fn paths() {
         assert_eq!(resolve("OEBPS", "Text/ch1.xhtml"), "OEBPS/Text/ch1.xhtml");
-        assert_eq!(
-            resolve("OEBPS/Text", "../Images/a%20b.jpg"),
-            "OEBPS/Images/a b.jpg"
-        );
+        assert_eq!(resolve("OEBPS/Text", "../Images/a%20b.jpg"), "OEBPS/Images/a b.jpg");
         assert_eq!(resolve("", "ch1.xhtml"), "ch1.xhtml");
-        assert_eq!(
-            resolve_href("OEBPS", "Text/c.xhtml#p3"),
-            "OEBPS/Text/c.xhtml#p3"
-        );
+        assert_eq!(resolve_href("OEBPS", "Text/c.xhtml#p3"), "OEBPS/Text/c.xhtml#p3");
         assert_eq!(percent_decode("%E4%B8%AD"), "中");
     }
 
@@ -366,16 +318,9 @@ mod tests {
         assert_eq!(info.title, "測試書");
         assert_eq!(info.author, "作者");
         assert_eq!(info.direction, "rtl");
-        assert_eq!(
-            info.chapters,
-            ["OEBPS/Text/c1.xhtml", "OEBPS/Text/c2.xhtml"]
-        );
+        assert_eq!(info.chapters, ["OEBPS/Text/c1.xhtml", "OEBPS/Text/c2.xhtml"]);
         assert_eq!(info.cover.as_deref(), Some("OEBPS/Images/cover.jpg"));
-        let toc: Vec<_> = info
-            .toc
-            .iter()
-            .map(|t| (t.title.as_str(), t.level))
-            .collect();
+        let toc: Vec<_> = info.toc.iter().map(|t| (t.title.as_str(), t.level)).collect();
         assert_eq!(toc, [("第一章", 0), ("1-1", 1), ("第二章", 0)]);
         assert_eq!(info.toc[1].href, "OEBPS/Text/c1.xhtml#s1");
     }

@@ -68,7 +68,9 @@ pub enum Unlock {
     /// 解開了, 這是沒有密碼的 PDF
     Opened(Vec<u8>),
     /// 要密碼(沒給或給錯)
-    NeedPassword { wrong: bool },
+    NeedPassword {
+        wrong: bool,
+    },
     Failed(String),
 }
 
@@ -120,7 +122,8 @@ fn add_encrypt_metadata_false(data: &[u8]) -> Option<Vec<u8>> {
     let find_last = |hay: &[u8], pat: &[u8]| hay.windows(pat.len()).rposition(|w| w == pat);
     // trailer(或 xref stream 字典)裡的 /Encrypt N G R
     let at = find_last(data, b"/Encrypt")? + 8;
-    let rest = std::str::from_utf8(&data[at..data.len().min(at + 32)]).unwrap_or_else(|e| std::str::from_utf8(&data[at..at + e.valid_up_to()]).unwrap_or(""));
+    let rest = std::str::from_utf8(&data[at..data.len().min(at + 32)])
+        .unwrap_or_else(|e| std::str::from_utf8(&data[at..at + e.valid_up_to()]).unwrap_or(""));
     let mut it = rest.split_whitespace();
     let (n, g) = (it.next()?.parse::<u32>().ok()?, it.next()?.parse::<u16>().ok()?);
     if !it.next()?.starts_with('R') {
@@ -160,10 +163,17 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: 
     let curs = acc.wallets.iter().map(|w| w.cur.as_str()).collect::<Vec<_>>().join("、");
     let pdf = mime == "application/pdf";
     // PDF 對帳單: 多頁, 要全部讀完
-    let pdf_rule = if pdf { "\n- 這是 PDF 對帳單, 可能有好幾頁: 每一頁的交易都要列, 照頁序; 每頁重複的表頭、承前頁、小計不要列" } else { "" };
+    let pdf_rule = if pdf {
+        "\n- 這是 PDF 對帳單, 可能有好幾頁: 每一頁的交易都要列, 照頁序; 每頁重複的表頭、承前頁、小計不要列"
+    } else {
+        ""
+    };
     if acc.kind == "card" {
         let what = if pdf { "信用卡帳單 PDF" } else { "手機信用卡 App 的截圖" };
-        return vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": card_prompt(acc, cats, today, what) + pdf_rule })];
+        return vec![
+            json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }),
+            json!({ "text": card_prompt(acc, cats, today, what) + pdf_rule }),
+        ];
     }
     let what = if pdf { "銀行對帳單(交易明細)PDF" } else { "手機網銀 App 的截圖" };
     let prompt = format!(
@@ -188,7 +198,10 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, cats: &[Category], today: 
         names("out"),
         names("move"),
     );
-    vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": prompt })]
+    vec![
+        json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }),
+        json!({ "text": prompt }),
+    ]
 }
 
 /// 信用卡 App 的截圖(消費明細、帳單)或帳單 PDF
@@ -253,8 +266,21 @@ fn chain_score(items: &[ScanItem]) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn], rules: &BTreeMap<String, String>, cats: &[Category], today: &str) -> ScanResult {
-    let main_cur = v["currency"].as_str().and_then(|c| norm_cur(c).ok()).or_else(|| acc.wallets.first().map(|w| w.cur.clone())).unwrap_or_else(|| "TWD".into());
+pub fn build(
+    v: &Value,
+    hash: String,
+    already: bool,
+    acc: &Account,
+    txns: &[Txn],
+    rules: &BTreeMap<String, String>,
+    cats: &[Category],
+    today: &str,
+) -> ScanResult {
+    let main_cur = v["currency"]
+        .as_str()
+        .and_then(|c| norm_cur(c).ok())
+        .or_else(|| acc.wallets.first().map(|w| w.cur.clone()))
+        .unwrap_or_else(|| "TWD".into());
     let mut items: Vec<ScanItem> = Vec::new();
     let mut last_date = String::new();
     for it in v["items"].as_array().into_iter().flatten().take(200) {
@@ -276,8 +302,20 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
         }
         let date = fix_year(&date, today);
         last_date = date.clone();
-        let cur = it["currency"].as_str().filter(|c| !c.trim().is_empty()).and_then(|c| norm_cur(c).ok()).unwrap_or_else(|| main_cur.clone());
-        let desc: String = it["desc"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect();
+        let cur = it["currency"]
+            .as_str()
+            .filter(|c| !c.trim().is_empty())
+            .and_then(|c| norm_cur(c).ok())
+            .unwrap_or_else(|| main_cur.clone());
+        let desc: String = it["desc"]
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(100)
+            .collect();
         let ai_cat = it["category"].as_str().unwrap_or("").trim();
         let category = rules
             .get(&desc_key(&desc))
@@ -286,7 +324,18 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
             .unwrap_or_default();
         // 信用卡的明細沒有逐筆餘額
         let balance = if acc.kind == "card" { None } else { num(&it["balance"]) };
-        items.push(ScanItem { date, desc, amount: sign * amt.abs(), cur, balance, category, dup: false, match_id: None, dup_note: String::new(), before_start: false });
+        items.push(ScanItem {
+            date,
+            desc,
+            amount: sign * amt.abs(),
+            cur,
+            balance,
+            category,
+            dup: false,
+            match_id: None,
+            dup_note: String::new(),
+            before_start: false,
+        });
     }
     // 整理成舊的在前: 日期由新到舊, 或餘額倒過來才接得上, 或看不出來(多數 App 新的在上面)
     let desc_dates = items.first().zip(items.last()).is_some_and(|(a, b)| a.date > b.date);
@@ -298,7 +347,7 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
     if desc_dates || (!asc_dates && back >= fwd) {
         items = rev;
     }
-    for it in items.iter_mut() {
+    for it in &mut items {
         it.before_start = acc.wallets.iter().find(|w| w.cur == it.cur).is_some_and(|w| it.date <= w.start_date);
         let same = |t: &&Txn| {
             t.account == acc.id
@@ -311,7 +360,13 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
                 }
         };
         // 用「轉帳」記過的: 摘要不同、入帳日期可能差幾天
-        let xfer = |t: &&Txn| t.account == acc.id && t.cur == it.cur && !t.xfer.is_empty() && (t.amount - it.amount).abs() <= TOL && day_gap(&t.date, &it.date) <= XFER_DAYS;
+        let xfer = |t: &&Txn| {
+            t.account == acc.id
+                && t.cur == it.cur
+                && !t.xfer.is_empty()
+                && (t.amount - it.amount).abs() <= TOL
+                && day_gap(&t.date, &it.date) <= XFER_DAYS
+        };
         if let Some(t) = txns.iter().find(same) {
             it.dup = true;
             it.match_id = Some(t.id.clone());
@@ -327,7 +382,11 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
         .into_iter()
         .flatten()
         .filter_map(|b| {
-            let cur = b["currency"].as_str().filter(|c| !c.trim().is_empty()).and_then(|c| norm_cur(c).ok()).unwrap_or_else(|| main_cur.clone());
+            let cur = b["currency"]
+                .as_str()
+                .filter(|c| !c.trim().is_empty())
+                .and_then(|c| norm_cur(c).ok())
+                .unwrap_or_else(|| main_cur.clone());
             let x = num(&b["balance"])?;
             // 信用卡: 欠款記成負的餘額
             let balance = if acc.kind == "card" { -x.abs() } else { x };
@@ -344,7 +403,14 @@ pub fn build(v: &Value, hash: String, already: bool, acc: &Account, txns: &[Txn]
     } else {
         String::new()
     };
-    ScanResult { hash, already, bank: v["bank"].as_str().unwrap_or("").chars().take(40).collect(), items, balances, note }
+    ScanResult {
+        hash,
+        already,
+        bank: v["bank"].as_str().unwrap_or("").chars().take(40).collect(),
+        items,
+        balances,
+        note,
+    }
 }
 
 #[cfg(test)]
@@ -371,15 +437,25 @@ mod tests {
     /// 一頁、內容是 "Hello 123" 的 PDF; `ver` 是加密方式(2 = RC4 128, 4 = AES-128, 5 = AES-256 R6,
     /// 55 = AES-256 但 /Perms 說 metadata 不加密、字典裡卻沒有 /EncryptMetadata), 0 不加密
     fn sample_pdf(ver: u8, owner: &str, user: &str) -> Vec<u8> {
-        use lopdf::{dictionary, Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream};
+        use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream, dictionary};
         let mut doc = Document::with_version("1.5");
         let pages_id = doc.new_object_id();
-        let content = doc.add_object(Stream::new(dictionary! {}, b"BT /F1 24 Tf 100 600 Td (Hello 123) Tj ET".to_vec()));
+        let content =
+            doc.add_object(Stream::new(dictionary! {}, b"BT /F1 24 Tf 100 600 Td (Hello 123) Tj ET".to_vec()));
         let page = doc.add_object(dictionary! { "Type" => "Page", "Parent" => pages_id, "Contents" => content });
-        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }),
+        );
         let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
         doc.trailer.set("Root", catalog);
-        doc.trailer.set("ID", vec![Object::string_literal(b"0123456789abcdef".to_vec()), Object::string_literal(b"0123456789abcdef".to_vec())]);
+        doc.trailer.set(
+            "ID",
+            vec![
+                Object::string_literal(b"0123456789abcdef".to_vec()),
+                Object::string_literal(b"0123456789abcdef".to_vec()),
+            ],
+        );
         if ver != 0 {
             let key = [7u8; 32];
             let v = match ver {
@@ -397,7 +473,13 @@ mod tests {
                         permissions: Permissions::all(),
                     }
                 }
-                2 => EncryptionVersion::V2 { document: &doc, owner_password: owner, user_password: user, key_length: 128, permissions: Permissions::all() },
+                2 => EncryptionVersion::V2 {
+                    document: &doc,
+                    owner_password: owner,
+                    user_password: user,
+                    key_length: 128,
+                    permissions: Permissions::all(),
+                },
                 _ => {
                     use lopdf::encryption::crypt_filters::{Aes128CryptFilter, CryptFilter};
                     let f: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes128CryptFilter);
@@ -427,7 +509,11 @@ mod tests {
 
     fn has_text(pdf: &[u8]) -> bool {
         let doc = lopdf::Document::load_mem(pdf).unwrap();
-        !doc.is_encrypted() && doc.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.content.windows(9).any(|w| w == b"Hello 123")))
+        !doc.is_encrypted()
+            && doc
+                .objects
+                .values()
+                .any(|o| o.as_stream().is_ok_and(|s| s.content.windows(9).any(|w| w == b"Hello 123")))
     }
 
     #[test]
@@ -441,7 +527,9 @@ mod tests {
             let Unlock::Opened(d) = unlock_pdf(&pdf, "A123456789") else { panic!("v{ver} 要解得開") };
             assert!(has_text(&d), "v{ver}");
             // 只有權限密碼(開啟不用密碼)
-            let Unlock::Opened(d) = unlock_pdf(&sample_pdf(ver, "owner-pw", ""), "") else { panic!("v{ver} 不用密碼") };
+            let Unlock::Opened(d) = unlock_pdf(&sample_pdf(ver, "owner-pw", ""), "") else {
+                panic!("v{ver} 不用密碼")
+            };
             assert!(has_text(&d));
         }
     }
@@ -513,7 +601,16 @@ mod tests {
             xfer: "in".into(),
         };
         let v = json!({ "items": [{ "date": "2026-11-12", "desc": "跨行轉入 012", "amount": 5000, "dir": "in", "balance": 9000 }] });
-        let r = build(&v, "h".into(), false, &acc(), std::slice::from_ref(&t), &BTreeMap::new(), &default_categories(), "2026-12-03");
+        let r = build(
+            &v,
+            "h".into(),
+            false,
+            &acc(),
+            std::slice::from_ref(&t),
+            &BTreeMap::new(),
+            &default_categories(),
+            "2026-12-03",
+        );
         assert!(r.items[0].dup);
         assert_eq!((r.items[0].match_id.as_deref(), r.items[0].dup_note.as_str()), (Some("x"), "已經用轉帳記過"));
         // 差太多天: 不算

@@ -88,18 +88,16 @@ impl Shared {
 
     fn with_file(file: PathBuf) -> Self {
         let rng = SystemRandom::new();
-        let mut store: Store = std::fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut store: Store =
+            std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let parsed = b64url_decode(&store.vapid)
             .and_then(|p| EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &p, &rng).ok());
         let key = match parsed {
             Some(k) => k,
             None => {
                 // 第一次(或檔案壞了): 產生新的 VAPID 金鑰, 舊的訂閱不能用了
-                let doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
-                    .expect("無法產生 VAPID 金鑰");
+                let doc =
+                    EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).expect("無法產生 VAPID 金鑰");
                 store = Store { vapid: b64url(doc.as_ref()), subs: Vec::new() };
                 let _ = save(&file, &store);
                 EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, doc.as_ref(), &rng)
@@ -240,7 +238,7 @@ fn encrypt(rng: &SystemRandom, ua_public: &[u8], auth: &[u8], payload: &[u8]) ->
     let ecdh = agreement::agree_ephemeral(
         as_private,
         &agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, ua_public),
-        |s| s.to_vec(),
+        <[u8]>::to_vec,
     )
     .map_err(|_| "瀏覽器的公鑰無效".to_string())?;
     let mut salt = [0u8; 16];
@@ -374,10 +372,7 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
 }
 
 /// GET /api/push?endpoint=… → 公鑰、這個 endpoint 是否已訂閱、總共幾台
-pub async fn info(
-    State(p): State<Shared>,
-    axum::extract::Query(q): axum::extract::Query<EndpointReq>,
-) -> Response {
+pub async fn info(State(p): State<Shared>, axum::extract::Query(q): axum::extract::Query<EndpointReq>) -> Response {
     Json(serde_json::json!({
         "key": p.public_key(),
         "subscribed": !q.endpoint.is_empty() && p.has(&q.endpoint),
@@ -432,10 +427,7 @@ pub async fn test(State(p): State<Shared>, Json(r): Json<EndpointReq>) -> Respon
 /// Service worker: 要放在網站根目錄, 才能管整個網站
 pub async fn service_worker() -> Response {
     (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         include_str!("assets/sw.js"),
     )
         .into_response()
@@ -469,8 +461,7 @@ mod tests {
         assert_eq!(b64url(&nonce), "4h_95klXJ5E_qnoN");
         let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &cek).unwrap());
         let mut data = b"When I grow up, I want to be a watermelon\x02".to_vec();
-        key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::empty(), &mut data)
-            .unwrap();
+        key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::empty(), &mut data).unwrap();
         assert_eq!(b64url(&data), "8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ");
     }
 

@@ -56,7 +56,7 @@ async fn forward(ai: &Shared, node: &str, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/api/ai", |p| p.as_str()).to_string();
     let mut fwd = axum::http::Request::builder().method(parts.method.clone()).uri(path);
-    for (k, v) in parts.headers.iter() {
+    for (k, v) in &parts.headers {
         fwd = fwd.header(k, v);
     }
     let Ok(fwd) = fwd.header(ai::HOP_HEADER, "1").body(body) else {
@@ -221,12 +221,9 @@ async fn image(State(ai): State<Shared>, Path((id, c, p)): Path<(String, usize, 
     let Some(bytes) = super::push::b64url_decode(&data) else {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "圖片格式不對");
     };
-    let mime = if mime.starts_with("image/") && !mime.contains("svg") { mime } else { "application/octet-stream".into() };
-    (
-        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400".into())],
-        bytes,
-    )
-        .into_response()
+    let mime =
+        if mime.starts_with("image/") && !mime.contains("svg") { mime } else { "application/octet-stream".into() };
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400".into())], bytes).into_response()
 }
 
 // ---------------------------------------------------------------- 定時任務

@@ -49,11 +49,9 @@ struct Info {
 /// 圖片網址, 加上修改時間讓瀏覽器在檔案換掉時重新下載
 fn url_of(dir: &std::path::Path, name: &str) -> (String, u64) {
     let meta = std::fs::metadata(dir.join(name)).ok();
-    let size = meta.as_ref().map_or(0, |m| m.len());
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
+    let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
+    let mtime =
+        meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let encoded: String = name
         .bytes()
         .map(|b| match b {
@@ -75,28 +73,16 @@ pub async fn info(State(st): State<WpState>) -> Response {
             Item { name, url, size }
         })
         .collect();
-    let url = (s.showing != DEFAULT && s.dir.join(&s.showing).is_file())
-        .then(|| url_of(&s.dir, &s.showing).0);
+    let url = (s.showing != DEFAULT && s.dir.join(&s.showing).is_file()).then(|| url_of(&s.dir, &s.showing).0);
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(Info {
-            showing: s.showing,
-            url,
-            version: s.version,
-            dir: s.dir.display().to_string(),
-            list,
-        }),
+        Json(Info { showing: s.showing, url, version: s.version, dir: s.dir.display().to_string(), list }),
     )
         .into_response()
 }
 
 fn content_type(name: &str) -> &'static str {
-    match name
-        .rsplit('.')
-        .next()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    match name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
@@ -130,10 +116,7 @@ fn unique_name(dir: &std::path::Path, name: &str) -> String {
         return name.to_string();
     }
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    (1..)
-        .map(|i| format!("{stem}-{i}.{ext}"))
-        .find(|n| !dir.join(n).exists())
-        .unwrap()
+    (1..).map(|i| format!("{stem}-{i}.{ext}")).find(|n| !dir.join(n).exists()).unwrap()
 }
 
 #[derive(Serialize)]
@@ -148,22 +131,14 @@ pub async fn upload(
     body: Bytes,
 ) -> Response {
     if !is_safe_name(&name) {
-        return (
-            StatusCode::BAD_REQUEST,
-            "只接受 jpg / png / webp / gif / avif 圖片",
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, "只接受 jpg / png / webp / gif / avif 圖片").into_response();
     }
     if body.is_empty() {
         return (StatusCode::BAD_REQUEST, "檔案是空的").into_response();
     }
     let dir = st.shared.get().dir;
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("無法建立資料夾 {}: {e}", dir.display()),
-        )
-            .into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("無法建立資料夾 {}: {e}", dir.display())).into_response();
     }
     let name = unique_name(&dir, &name);
     // 先寫到暫存檔再改名, 避免網頁讀到寫一半的圖片
@@ -177,11 +152,7 @@ pub async fn upload(
         let _ = tokio::fs::remove_file(&tmp).await;
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("無法寫入: {e}")).into_response();
     }
-    let _ = st.log.send(format!(
-        "web {}: 上傳桌布 {name} ({} KB)",
-        peer.ip(),
-        body.len() / 1024
-    ));
+    let _ = st.log.send(format!("web {}: 上傳桌布 {name} ({} KB)", peer.ip(), body.len() / 1024));
     Json(Uploaded { name }).into_response()
 }
 

@@ -9,12 +9,6 @@
 "use strict";
 
 const TodoApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const PRI = { 1: "高", 2: "中", 3: "低" };
 
   function today(offset = 0) {
@@ -57,7 +51,11 @@ const TodoApp = (() => {
     const [kind, v = ""] = rule.split(":");
     if (kind === "daily") return "每天";
     if (kind === "weekdays") return "平日";
-    if (kind === "weekly") return `每週${v.split(",").map((d) => WEEK[+d - 1] || "").join("")}`;
+    if (kind === "weekly")
+      return `每週${v
+        .split(",")
+        .map((d) => WEEK[+d - 1] || "")
+        .join("")}`;
     if (kind === "monthly") return v === "31" ? "每月最後一天" : `每月 ${v} 號`;
     if (kind === "yearly") {
       const [m, d] = v.split("-").map(Number);
@@ -86,11 +84,13 @@ const TodoApp = (() => {
     const fill = (rule, date) => {
       const opts = repeatOptions(date);
       if (rule && !opts.includes(rule)) opts.push(rule);
-      sel.replaceChildren(...opts.map((r) => {
-        const o = h("option", null, r ? `↻ ${repeatLabel(r)}` : "不重複");
-        o.value = r;
-        return o;
-      }));
+      sel.replaceChildren(
+        ...opts.map((r) => {
+          const o = h("option", null, r ? `↻ ${repeatLabel(r)}` : "不重複");
+          o.value = r;
+          return o;
+        }),
+      );
       sel.value = rule || "";
       sel.classList.toggle("on", !!rule);
     };
@@ -161,8 +161,7 @@ const TodoApp = (() => {
       if (!r.ok) throw new Error((d && d.error) || `${r.status} ${r.statusText}`);
       return d;
     }
-    const send = (method, url, body) =>
-      req(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const send = (method, url, body) => req(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
     let toastTimer = null;
     /** 提示; action: {text, run} 時多一個按鈕(例如復原) */
@@ -311,7 +310,11 @@ const TodoApp = (() => {
       meta.append(h("span", `td-badge p${it.priority}`, PRI[it.priority]));
       if (it.due) {
         const overdue = !it.done && isOverdue(it.due);
-        const d = h("span", `td-due-text${overdue ? " overdue" : splitDue(it.due)[0] === today() ? " soon" : ""}`, `${overdue ? "已過期 · " : ""}${dueText(it.due)}`);
+        const d = h(
+          "span",
+          `td-due-text${overdue ? " overdue" : splitDue(it.due)[0] === today() ? " soon" : ""}`,
+          `${overdue ? "已過期 · " : ""}${dueText(it.due)}`,
+        );
         meta.append(d);
       }
       if (it.repeat) meta.append(h("span", "td-repeat-text", `↻ ${repeatLabel(it.repeat)}`));
@@ -393,7 +396,7 @@ const TodoApp = (() => {
 
     // 別台改的會同步過來: 定時更新(編輯或輸入中不打斷)
     const timer = setInterval(() => {
-      if (document.hidden || editing || root.contains(document.activeElement) && document.activeElement.tagName !== "BUTTON") return;
+      if (document.hidden || editing || (root.contains(document.activeElement) && document.activeElement.tagName !== "BUTTON")) return;
       load();
     }, 10000);
     const onVisible = () => !document.hidden && !editing && load();

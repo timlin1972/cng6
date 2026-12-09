@@ -101,7 +101,9 @@ fn replace_setting(conf: &str, key: &str, value: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for l in conf.lines() {
         match l.split_once('=') {
-            Some((k, _)) if k.trim() == key && !l.trim_start().starts_with('#') => out.push(format!("{} = {value}", k.trim())),
+            Some((k, _)) if k.trim() == key && !l.trim_start().starts_with('#') => {
+                out.push(format!("{} = {value}", k.trim()));
+            }
             _ => out.push(l.to_string()),
         }
     }

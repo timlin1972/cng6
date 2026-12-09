@@ -33,11 +33,12 @@ const ALL_DAY_HOUR: u32 = 9;
 /// 錯過太久(例如這段時間沒開機)就不補送
 const REMIND_LATE: i64 = 12 * 3600;
 /// 訂閱多久更新一次
-const REFRESH: StdDuration = StdDuration::from_secs(30 * 60);
+const REFRESH: StdDuration = StdDuration::from_mins(30);
 const MAX_TITLE: usize = 300;
 const MAX_NOTES: usize = 5000;
 /// Google 的台灣國定假日(公開的)
-pub const TW_HOLIDAYS: &str = "https://calendar.google.com/calendar/ical/zh-tw.taiwan%23holiday%40group.v.calendar.google.com/public/basic.ics";
+pub const TW_HOLIDAYS: &str =
+    "https://calendar.google.com/calendar/ical/zh-tw.taiwan%23holiday%40group.v.calendar.google.com/public/basic.ics";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Event {
@@ -186,8 +187,10 @@ impl Shared {
     fn with_path(path: PathBuf) -> Self {
         let read = |p: &Path| std::fs::read(p).ok();
         let events = read(&path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let subs: Vec<Sub> = read(&path.with_file_name(SUBS_FILE)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let reminded = read(&path.with_file_name(REMIND_FILE)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let subs: Vec<Sub> =
+            read(&path.with_file_name(SUBS_FILE)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let reminded =
+            read(&path.with_file_name(REMIND_FILE)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let s = Self(Arc::new(Inner {
             path,
             events: Mutex::new(events),
@@ -413,7 +416,9 @@ impl Shared {
             }
         }
         // 依日期; 同一天整天的在前, 再依時間
-        out.sort_by(|a, b| a.start.get(..10).cmp(&b.start.get(..10)).then((!a.all_day).cmp(&!b.all_day)).then(a.start.cmp(&b.start)));
+        out.sort_by(|a, b| {
+            a.start.get(..10).cmp(&b.start.get(..10)).then((!a.all_day).cmp(&!b.all_day)).then(a.start.cmp(&b.start))
+        });
         out
     }
 
@@ -479,7 +484,8 @@ impl Shared {
 
     fn save_subs(&self, subs: &[Sub]) -> Result<(), String> {
         let f = self.0.path.with_file_name(SUBS_FILE);
-        std::fs::write(&f, serde_json::to_vec_pretty(subs).unwrap_or_default()).map_err(|e| format!("無法寫入 {}: {e}", f.display()))
+        std::fs::write(&f, serde_json::to_vec_pretty(subs).unwrap_or_default())
+            .map_err(|e| format!("無法寫入 {}: {e}", f.display()))
     }
 
     /// 新增訂閱(會馬上下載一次; 要在 blocking thread 呼叫)
@@ -633,12 +639,8 @@ fn download(url: &str) -> Result<String, String> {
         401 | 403 => return Err(format!("沒有權限讀取({status}), 網址可能過期或被重設了")),
         _ => return Err(format!("下載失敗(HTTP {status})")),
     }
-    let text = res
-        .body_mut()
-        .with_config()
-        .limit(20 * 1024 * 1024)
-        .read_to_string()
-        .map_err(|e| format!("無法讀取: {e}"))?;
+    let text =
+        res.body_mut().with_config().limit(20 * 1024 * 1024).read_to_string().map_err(|e| format!("無法讀取: {e}"))?;
     if !text.contains("BEGIN:VCALENDAR") {
         return Err("這個網址不是 iCalendar(.ics)行事曆".into());
     }
@@ -700,11 +702,7 @@ impl Plugin for Calendar {
     }
 
     fn help(&self) -> Vec<(&str, &str)> {
-        vec![
-            ("list [天數]", "接下來的行程(預設 7 天)"),
-            ("subs", "訂閱的行事曆"),
-            ("refresh", "重新下載訂閱的行事曆"),
-        ]
+        vec![("list [天數]", "接下來的行程(預設 7 天)"), ("subs", "訂閱的行事曆"), ("refresh", "重新下載訂閱的行事曆")]
     }
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
@@ -733,7 +731,9 @@ impl Plugin for Calendar {
                 for s in v {
                     let st = match (&s.error, s.updated) {
                         (Some(e), _) => format!("錯誤: {e}"),
-                        (None, Some(t)) => format!("{} 個行程, 更新於 {}", s.events, crate::plugins::calendar::local_time(t)),
+                        (None, Some(t)) => {
+                            format!("{} 個行程, 更新於 {}", s.events, crate::plugins::calendar::local_time(t))
+                        }
                         (None, None) => "還沒下載".into(),
                     };
                     ctx.info(format!("  {}  {st}", s.name));
@@ -808,7 +808,9 @@ mod tests {
         assert!(c.add(input("x", "12/1", None)).is_err());
         assert!(c.add(input("x", "2026-12-02 10:00", Some("2026-12-01 10:00"))).is_err());
         assert!(c.add(input("x", "2026-12-02", Some("2026-12-03 10:00"))).is_err());
-        let titles = |from: &str, to: &str| c.occurrences(d(from), d(to)).iter().map(|o| format!("{} {}", o.start, o.title)).collect::<Vec<_>>();
+        let titles = |from: &str, to: &str| {
+            c.occurrences(d(from), d(to)).iter().map(|o| format!("{} {}", o.start, o.title)).collect::<Vec<_>>()
+        };
         assert_eq!(titles("2026-12-03", "2026-12-03"), ["2026-12-03 14:00 看牙醫"]);
         // 跨天的整天行程: 中間那天也算
         assert_eq!(titles("2026-12-08", "2026-12-08"), ["2026-12-07 出差"]);
@@ -843,13 +845,22 @@ mod tests {
         let c = Shared::with_path(dir.join("c.json"));
         let o = c.occurrences(d("2026-12-25"), d("2026-12-25"));
         assert_eq!(o.len(), 1);
-        assert_eq!((o[0].title.as_str(), o[0].holiday, o[0].end.as_deref(), o[0].source.as_str()), ("行憲紀念日", true, None, "假日"));
+        assert_eq!(
+            (o[0].title.as_str(), o[0].holiday, o[0].end.as_deref(), o[0].source.as_str()),
+            ("行憲紀念日", true, None, "假日")
+        );
         assert_eq!(c.sub_views()[0].events, 1);
         assert!(c.sub_views()[0].url_hint.starts_with('…'));
         assert!(c.add_sub("x", "ftp://a").is_err());
-        assert_eq!(account_of("https://calendar.google.com/calendar/ical/abc%40gmail.com/public/basic.ics").as_deref(), Some("abc@gmail.com"));
+        assert_eq!(
+            account_of("https://calendar.google.com/calendar/ical/abc%40gmail.com/public/basic.ics").as_deref(),
+            Some("abc@gmail.com")
+        );
         assert_eq!(account_of(TW_HOLIDAYS), None);
-        assert_eq!(ics::calendar_name("BEGIN:VCALENDAR\nX-WR-CALNAME:我的日曆\nBEGIN:VEVENT\nEND:VEVENT\n").as_deref(), Some("我的日曆"));
+        assert_eq!(
+            ics::calendar_name("BEGIN:VCALENDAR\nX-WR-CALNAME:我的日曆\nBEGIN:VEVENT\nEND:VEVENT\n").as_deref(),
+            Some("我的日曆")
+        );
         c.remove_sub("假日").unwrap();
         assert!(c.occurrences(d("2026-12-25"), d("2026-12-25")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);

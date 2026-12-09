@@ -14,20 +14,20 @@ mod files_api;
 mod invoice_api;
 mod mail_api;
 pub use mail_api::org_domain;
+mod calendar_api;
+mod drop_api;
 mod music_api;
 mod notes_api;
 mod oldplace_api;
-mod photos_api;
-mod search_api;
 mod page;
 mod pdfjs;
+mod photos_api;
 pub mod push;
+mod search_api;
 pub mod server;
 mod sysmon;
 mod term_api;
 mod todo_api;
-mod calendar_api;
-mod drop_api;
 mod wallpaper_api;
 mod weather_api;
 mod worldclock_api;
@@ -72,18 +72,9 @@ impl Web {
     pub fn new(remote: remote::Sender, services: server::Services) -> Self {
         let (tx, rx) = mpsc::channel();
         // cluster 用本機的網頁 API 處理別台轉過來的請求(web 沒有啟動也可以)
-        services.cluster.set_router(server::local_api(
-            tx.clone(),
-            remote.clone(),
-            services.clone(),
-        ));
+        services.cluster.set_router(server::local_api(tx.clone(), remote.clone(), services.clone()));
         Self {
-            config: Config {
-                port: DEFAULT_PORT,
-                https: true,
-                cert: DEFAULT_CERT.into(),
-                key: DEFAULT_KEY.into(),
-            },
+            config: Config { port: DEFAULT_PORT, https: true, cert: DEFAULT_CERT.into(), key: DEFAULT_KEY.into() },
             log_requests: true,
             running: None,
             tx,
@@ -96,9 +87,7 @@ impl Web {
 
     /// 執行中, 但設定已經和啟動時不同
     fn restart_needed(&self) -> bool {
-        self.running
-            .as_ref()
-            .is_some_and(|r| r.config != self.config)
+        self.running.as_ref().is_some_and(|r| r.config != self.config)
     }
 
     fn start(&mut self, ctx: &mut Ctx) {
@@ -106,27 +95,14 @@ impl Web {
             ctx.warn(format!("web 已經在 port {} 執行中", r.config.port));
             return;
         }
-        match server::start(
-            &self.config,
-            self.tx.clone(),
-            self.remote.clone(),
-            self.services.clone(),
-        ) {
+        match server::start(&self.config, self.tx.clone(), self.remote.clone(), self.services.clone()) {
             Ok((handle, notes)) => {
                 for n in notes {
                     ctx.info(n);
                 }
-                self.running = Some(Running {
-                    handle,
-                    urls: Self::urls(&self.config),
-                    config: self.config.clone(),
-                });
+                self.running = Some(Running { handle, urls: Self::urls(&self.config), config: self.config.clone() });
                 self.restart_notice = false;
-                let scheme = if self.config.https {
-                    "https (http 會轉到 https)"
-                } else {
-                    "http"
-                };
+                let scheme = if self.config.https { "https (http 會轉到 https)" } else { "http" };
                 ctx.info(format!("web 已啟動, port {}, {scheme}", self.config.port));
                 self.show_urls(ctx);
             }
@@ -138,11 +114,7 @@ impl Web {
         let scheme = if cfg.https { "https" } else { "http" };
         let port = cfg.port;
         let mut urls = vec![format!("{scheme}://localhost:{port}/")];
-        urls.extend(
-            server::local_ips()
-                .iter()
-                .map(|ip| format!("{scheme}://{ip}:{port}/")),
-        );
+        urls.extend(server::local_ips().iter().map(|ip| format!("{scheme}://{ip}:{port}/")));
         urls
     }
 
@@ -207,21 +179,9 @@ impl Plugin for Web {
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
-            (
-                "port",
-                "Web 伺服器 port, 1~65535 (執行中修改需 restart)",
-                DEFAULT_PORT.to_string(),
-            ),
-            (
-                "https",
-                "使用 https, http 連線會轉到 https (執行中修改需 restart)",
-                "true".into(),
-            ),
-            (
-                "cert",
-                "https 憑證檔 (PEM), 和私鑰都不存在時自動產生自簽憑證",
-                DEFAULT_CERT.into(),
-            ),
+            ("port", "Web 伺服器 port, 1~65535 (執行中修改需 restart)", DEFAULT_PORT.to_string()),
+            ("https", "使用 https, http 連線會轉到 https (執行中修改需 restart)", "true".into()),
+            ("cert", "https 憑證檔 (PEM), 和私鑰都不存在時自動產生自簽憑證", DEFAULT_CERT.into()),
             ("key", "https 私鑰檔 (PEM)", DEFAULT_KEY.into()),
             ("log_requests", "在 Message 顯示每個網頁請求", "true".into()),
             (
@@ -324,11 +284,7 @@ impl Plugin for Web {
                 .text("web 伺服器沒有在執行", Some(Status::Off))
                 .buttons(vec![Button::new("啟動", "/web start")]),
         };
-        Some(card.toggle(
-            "在 Message 顯示網頁請求",
-            "web.log_requests",
-            self.log_requests,
-        ))
+        Some(card.toggle("在 Message 顯示網頁請求", "web.log_requests", self.log_requests))
     }
 
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}
@@ -338,11 +294,7 @@ impl Plugin for Web {
 const DEFAULT_MOBILE_TABS: &str = "overview,music,weather,assets,mail";
 
 fn check_mobile_tabs(value: &str) -> Result<(), String> {
-    let items: Vec<&str> = value
-        .split([',', '，', '、'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
+    let items: Vec<&str> = value.split([',', '，', '、']).map(str::trim).filter(|s| !s.is_empty()).collect();
     if items.is_empty() || items.len() > 5 {
         return Err("要有 1~5 個分頁, 用逗號分隔".into());
     }

@@ -16,13 +16,7 @@ struct Info {
 }
 
 pub async fn info(State(shared): State<Shared>) -> Response {
-    (
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(Info {
-            version: shared.version(),
-            cities: shared.cities(),
-        }),
-    )
+    ([(header::CACHE_CONTROL, "no-store")], Json(Info { version: shared.version(), cities: shared.cities() }))
         .into_response()
 }
 

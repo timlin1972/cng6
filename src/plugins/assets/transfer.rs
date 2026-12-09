@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Shared, Store, TOL, Txn, finite, make_txn, new_id, next_seq, valid_date, TxnInput};
+use super::{Shared, Store, TOL, Txn, TxnInput, finite, make_txn, new_id, next_seq, valid_date};
 
 /// 配對時, 兩邊日期最多差幾天(跨行轉帳常常隔天才入帳)
 const PAIR_DAYS: i64 = 5;
@@ -68,15 +68,27 @@ pub struct Matches {
 fn find_existing(st: &Store, side: &Side, amount: f64, date: &str) -> Option<Peer> {
     st.txns
         .iter()
-        .filter(|t| t.account == side.account && t.cur == side.cur && t.link.is_empty() && (t.amount - amount).abs() <= TOL)
+        .filter(|t| {
+            t.account == side.account && t.cur == side.cur && t.link.is_empty() && (t.amount - amount).abs() <= TOL
+        })
         .filter(|t| days(&t.date, date) <= PAIR_DAYS)
         .min_by_key(|t| days(&t.date, date))
-        .map(|t| Peer { id: t.id.clone(), account: t.account.clone(), name: account_name(st, &t.account), cur: t.cur.clone(), amount: t.amount, date: t.date.clone() })
+        .map(|t| Peer {
+            id: t.id.clone(),
+            account: t.account.clone(),
+            name: account_name(st, &t.account),
+            cur: t.cur.clone(),
+            amount: t.amount,
+            date: t.date.clone(),
+        })
 }
 
 fn matches(st: &Store, input: &TransferInput) -> Result<Matches, String> {
     let (from, to, out, inn, _) = check(st, input)?;
-    Ok(Matches { out_side: find_existing(st, &from, -out, &input.date), in_side: find_existing(st, &to, inn, &input.date) })
+    Ok(Matches {
+        out_side: find_existing(st, &from, -out, &input.date),
+        in_side: find_existing(st, &to, inn, &input.date),
+    })
 }
 
 /// 一筆要拿來用的交易: 還在、沒配對、在那個帳戶 + 幣別、金額一樣
@@ -129,7 +141,14 @@ pub(super) fn peer_of(st: &Store, t: &Txn) -> Option<Peer> {
     }
     let want = if t.xfer == "in" { "out" } else { "in" };
     let p = st.txns.iter().find(|x| x.link == t.link && x.id != t.id && x.xfer == want)?;
-    Some(Peer { id: p.id.clone(), account: p.account.clone(), name: account_name(st, &p.account), cur: p.cur.clone(), amount: p.amount, date: p.date.clone() })
+    Some(Peer {
+        id: p.id.clone(),
+        account: p.account.clone(),
+        name: account_name(st, &p.account),
+        cur: p.cur.clone(),
+        amount: p.amount,
+        date: p.date.clone(),
+    })
 }
 
 /// 少了轉出或轉入的轉帳, 剩下的變回一般交易
@@ -198,11 +217,18 @@ fn put(st: &mut Store, link: Option<&str>, input: &TransferInput) -> Result<Stri
             if let (Some(o), Some(i)) = (old.iter().find(|t| t.xfer == "out"), old.iter().find(|t| t.xfer == "in")) {
                 let gap = days(&o.date, &i.date);
                 let later = |d: chrono::NaiveDate| d.checked_add_days(chrono::Days::new(gap as u64));
-                if let Some(d) = chrono::NaiveDate::parse_from_str(&input.date, "%Y-%m-%d").ok().and_then(later).filter(|_| gap > 0 && gap <= PAIR_DAYS && i.date > o.date) {
+                if let Some(d) = chrono::NaiveDate::parse_from_str(&input.date, "%Y-%m-%d")
+                    .ok()
+                    .and_then(later)
+                    .filter(|_| gap > 0 && gap <= PAIR_DAYS && i.date > o.date)
+                {
                     in_date = d.format("%Y-%m-%d").to_string();
                 }
             }
-            kept = old.iter().filter_map(|t| t.balance.map(|b| (t.xfer.clone(), t.account.clone(), t.cur.clone(), t.amount, b))).collect();
+            kept = old
+                .iter()
+                .filter_map(|t| t.balance.map(|b| (t.xfer.clone(), t.account.clone(), t.cur.clone(), t.amount, b)))
+                .collect();
             st.txns.retain(|t| t.link != l);
             l.to_string()
         }
@@ -211,7 +237,16 @@ fn put(st: &mut Store, link: Option<&str>, input: &TransferInput) -> Result<Stri
     let note: String = input.note.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
     let exchange = from.cur != to.cur;
     let to_card = is_card(st, &to.account);
-    let category = cat(st, if to_card { super::card::PAYMENT } else if exchange { "換匯" } else { "轉帳" });
+    let category = cat(
+        st,
+        if to_card {
+            super::card::PAYMENT
+        } else if exchange {
+            "換匯"
+        } else {
+            "轉帳"
+        },
+    );
     let (fname, tname) = (account_name(st, &from.account), account_name(st, &to.account));
     let (out_desc, in_desc) = if to_card && from.account != to.account {
         (format!("繳卡費 {tname}"), format!("繳款(從 {fname})"))
@@ -224,18 +259,31 @@ fn put(st: &mut Store, link: Option<&str>, input: &TransferInput) -> Result<Stri
         let seq = next_seq(st, &side.account, &side.cur, date);
         let mut t = make_txn(
             &side.account,
-            TxnInput { date: date.to_string(), cur: side.cur.clone(), amount, desc, category, balance: None, note: note.clone(), ..Default::default() },
+            TxnInput {
+                date: date.to_string(),
+                cur: side.cur.clone(),
+                amount,
+                desc,
+                category,
+                balance: None,
+                note: note.clone(),
+                ..Default::default()
+            },
             seq,
             "transfer",
         );
         t.link = link.clone();
         t.xfer = role.into();
-        t.balance = kept.iter().find(|k| k.0 == role && k.1 == t.account && k.2 == t.cur && (k.3 - t.amount).abs() <= TOL).map(|k| k.4);
+        t.balance = kept
+            .iter()
+            .find(|k| k.0 == role && k.1 == t.account && k.2 == t.cur && (k.3 - t.amount).abs() <= TOL)
+            .map(|k| k.4);
         st.txns.push(t);
     };
     // 已經有的交易: 接上連結(摘要、日期、截圖餘額照舊; 原本是收入或支出的分類改成這次的)
     let reuse = |st: &mut Store, id: &str, role: &str, category: &str| {
-        let move_kind: Vec<String> = st.categories.iter().filter(|c| c.kind == "move").map(|c| c.name.clone()).collect();
+        let move_kind: Vec<String> =
+            st.categories.iter().filter(|c| c.kind == "move").map(|c| c.name.clone()).collect();
         if let Some(t) = st.txns.iter_mut().find(|t| t.id == id) {
             t.link = link.clone();
             t.xfer = role.into();
@@ -299,7 +347,14 @@ fn candidates(st: &Store, t: &Txn) -> Vec<Peer> {
         .filter_map(|x| {
             let d = days(&x.date, &t.date);
             (d <= PAIR_DAYS).then(|| {
-                let p = Peer { id: x.id.clone(), account: x.account.clone(), name: account_name(st, &x.account), cur: x.cur.clone(), amount: x.amount, date: x.date.clone() };
+                let p = Peer {
+                    id: x.id.clone(),
+                    account: x.account.clone(),
+                    name: account_name(st, &x.account),
+                    cur: x.cur.clone(),
+                    amount: x.amount,
+                    date: x.date.clone(),
+                };
                 (d, (x.amount + t.amount).abs(), p)
             })
         })
@@ -316,14 +371,26 @@ fn pair(st: &mut Store, a: &str, b: &str) -> Result<String, String> {
     let link = new_id();
     let tb_cur = st.txns.iter().find(|t| t.id == b).map(|t| t.cur.clone()).unwrap_or_default();
     let card_pay = st.txns.iter().filter(|t| t.id == a || t.id == b).any(|t| is_card(st, &t.account));
-    let category = cat(st, if card_pay { super::card::PAYMENT } else if ta.cur != tb_cur { "換匯" } else { "轉帳" });
+    let category = cat(
+        st,
+        if card_pay {
+            super::card::PAYMENT
+        } else if ta.cur != tb_cur {
+            "換匯"
+        } else {
+            "轉帳"
+        },
+    );
     // 原本是收入或支出的分類 → 改成轉帳/換匯; 已經是不算收支的就不動
     let move_kind = |name: &str| st.categories.iter().any(|c| c.name == name && c.kind == "move");
-    let fix: Vec<(String, bool)> = [a, b].iter().map(|id| {
-        let t = st.txns.iter().find(|t| t.id == *id).unwrap();
-        (id.to_string(), !move_kind(&t.category))
-    }).collect();
-    for t in st.txns.iter_mut() {
+    let fix: Vec<(String, bool)> = [a, b]
+        .iter()
+        .map(|id| {
+            let t = st.txns.iter().find(|t| t.id == *id).unwrap();
+            (id.to_string(), !move_kind(&t.category))
+        })
+        .collect();
+    for t in &mut st.txns {
         if let Some((_, change)) = fix.iter().find(|(id, _)| *id == t.id) {
             t.link = link.clone();
             t.xfer = if t.amount < 0.0 { "out".into() } else { "in".into() };
@@ -352,7 +419,8 @@ pub(super) fn link_to(st: &mut Store, id: &str, other: &Side, other_amount: Opti
         return Err("另一邊不能是同一個帳戶的同一個幣別".into());
     }
     // 那邊已經有了: 配對(同幣別金額要一樣; 不同幣別有給金額時挑最接近的)
-    let mut found: Vec<Peer> = candidates(st, &t).into_iter().filter(|p| p.account == other.account && p.cur == other.cur).collect();
+    let mut found: Vec<Peer> =
+        candidates(st, &t).into_iter().filter(|p| p.account == other.account && p.cur == other.cur).collect();
     if let Some(a) = other_amount.filter(|_| other.cur != t.cur) {
         found.retain(|p| (p.amount.abs() - a.abs()).abs() <= a.abs() * 0.02 + TOL);
     }
@@ -370,12 +438,29 @@ pub(super) fn link_to(st: &mut Store, id: &str, other: &Side, other_amount: Opti
     let exchange = other.cur != t.cur;
     let move_kind = st.categories.iter().any(|c| c.name == t.category && c.kind == "move");
     let card_pay = is_card(st, &other.account) || is_card(st, &t.account);
-    let category = if move_kind { t.category.clone() } else { cat(st, if card_pay { super::card::PAYMENT } else if exchange { "換匯" } else { "轉帳" }) };
+    let category = if move_kind {
+        t.category.clone()
+    } else {
+        cat(
+            st,
+            if card_pay {
+                super::card::PAYMENT
+            } else if exchange {
+                "換匯"
+            } else {
+                "轉帳"
+            },
+        )
+    };
     let mine = account_name(st, &t.account);
     let desc = if card_pay && is_card(st, &other.account) && t.amount < 0.0 {
         format!("繳款(從 {mine})")
     } else if other.account == t.account {
-        if t.amount < 0.0 { format!("換匯 {} → {}", t.cur, other.cur) } else { format!("換匯 {} → {}", other.cur, t.cur) }
+        if t.amount < 0.0 {
+            format!("換匯 {} → {}", t.cur, other.cur)
+        } else {
+            format!("換匯 {} → {}", other.cur, t.cur)
+        }
     } else if t.amount < 0.0 {
         format!("從 {mine} 轉入")
     } else {
@@ -384,7 +469,15 @@ pub(super) fn link_to(st: &mut Store, id: &str, other: &Side, other_amount: Opti
     let seq = next_seq(st, &other.account, &other.cur, &t.date);
     let mut x = make_txn(
         &other.account,
-        TxnInput { date: t.date.clone(), cur: other.cur.clone(), amount, desc, category: category.clone(), note: t.note.clone(), ..Default::default() },
+        TxnInput {
+            date: t.date.clone(),
+            cur: other.cur.clone(),
+            amount,
+            desc,
+            category: category.clone(),
+            note: t.note.clone(),
+            ..Default::default()
+        },
         seq,
         "auto",
     );
@@ -463,13 +556,20 @@ mod tests {
             bank: String::new(),
             last4: String::new(),
             note: String::new(),
-            wallets: ws.iter().map(|c| Wallet { cur: c.to_string(), start_date: "2026-11-01".into(), start_balance: 1000.0 }).collect(),
+            wallets: ws
+                .iter()
+                .map(|c| Wallet { cur: c.to_string(), start_date: "2026-11-01".into(), start_balance: 1000.0 })
+                .collect(),
             created: 0,
             icon: 0,
             stock: None,
             card: None,
         };
-        Store { accounts: vec![acc("a", "薪轉", &["TWD"]), acc("b", "外幣", &["TWD", "USD"])], categories: default_categories(), ..Default::default() }
+        Store {
+            accounts: vec![acc("a", "薪轉", &["TWD"]), acc("b", "外幣", &["TWD", "USD"])],
+            categories: default_categories(),
+            ..Default::default()
+        }
     }
 
     fn input(from: (&str, &str), to: (&str, &str), out: f64, inn: f64, fee: f64) -> TransferInput {
@@ -521,18 +621,49 @@ mod tests {
     #[test]
     fn links_or_creates_other_side() {
         let mut s = st();
-        let mut t = make_txn("a", TxnInput { date: "2026-11-10".into(), cur: "TWD".into(), amount: -700.0, desc: "網銀轉帳".into(), category: "轉帳".into(), ..Default::default() }, 0, "scan");
+        let mut t = make_txn(
+            "a",
+            TxnInput {
+                date: "2026-11-10".into(),
+                cur: "TWD".into(),
+                amount: -700.0,
+                desc: "網銀轉帳".into(),
+                category: "轉帳".into(),
+                ..Default::default()
+            },
+            0,
+            "scan",
+        );
         t.id = "t1".into();
         s.txns.push(t);
         // 另一邊還沒有: 幫外幣帳戶建一筆 +700(等對方入帳)
         link_to(&mut s, "t1", &Side { account: "b".into(), cur: "TWD".into() }, None).unwrap();
         let other = s.txns.iter().find(|x| x.account == "b").unwrap();
-        assert_eq!((other.amount, other.src.as_str(), other.xfer.as_str(), other.desc.as_str()), (700.0, "auto", "in", "從 薪轉 轉入"));
+        assert_eq!(
+            (other.amount, other.src.as_str(), other.xfer.as_str(), other.desc.as_str()),
+            (700.0, "auto", "in", "從 薪轉 轉入")
+        );
         assert_eq!(bal(&s, "b", "TWD"), 1700.0);
         // 另一邊已經有了: 直接配對, 不另外建
-        let mut u = make_txn("a", TxnInput { date: "2026-11-12".into(), cur: "TWD".into(), amount: -300.0, category: "其他支出".into(), ..Default::default() }, 0, "scan");
+        let mut u = make_txn(
+            "a",
+            TxnInput {
+                date: "2026-11-12".into(),
+                cur: "TWD".into(),
+                amount: -300.0,
+                category: "其他支出".into(),
+                ..Default::default()
+            },
+            0,
+            "scan",
+        );
         u.id = "t2".into();
-        let mut v = make_txn("b", TxnInput { date: "2026-11-13".into(), cur: "TWD".into(), amount: 300.0, ..Default::default() }, 0, "scan");
+        let mut v = make_txn(
+            "b",
+            TxnInput { date: "2026-11-13".into(), cur: "TWD".into(), amount: 300.0, ..Default::default() },
+            0,
+            "scan",
+        );
         v.id = "t3".into();
         s.txns.push(u);
         s.txns.push(v);
@@ -544,20 +675,38 @@ mod tests {
         assert!(!a.link.is_empty() && a.link == b.link);
         assert_eq!(a.category, "轉帳");
         // 換匯: 要給另一邊的金額
-        let mut w = make_txn("b", TxnInput { date: "2026-11-14".into(), cur: "TWD".into(), amount: -3300.0, ..Default::default() }, 0, "scan");
+        let mut w = make_txn(
+            "b",
+            TxnInput { date: "2026-11-14".into(), cur: "TWD".into(), amount: -3300.0, ..Default::default() },
+            0,
+            "scan",
+        );
         w.id = "t4".into();
         s.txns.push(w);
         assert!(link_to(&mut s, "t4", &Side { account: "b".into(), cur: "USD".into() }, None).is_err());
         link_to(&mut s, "t4", &Side { account: "b".into(), cur: "USD".into() }, Some(100.0)).unwrap();
         assert_eq!(bal(&s, "b", "USD"), 1100.0);
-        assert!(s.txns.iter().find(|x| x.id == "t4").unwrap().category == "換匯");
+        assert_eq!(s.txns.iter().find(|x| x.id == "t4").unwrap().category, "換匯");
     }
 
     #[test]
     fn reuses_existing() {
         // 銀行那邊已經匯入了繳款: 繳卡費時直接用它, 不再新增
         let mut s = st();
-        let mut bank = make_txn("a", TxnInput { date: "2026-12-02".into(), cur: "TWD".into(), amount: -2090.0, desc: "信用卡款".into(), category: "其他支出".into(), balance: Some(500.0), ..Default::default() }, 0, "scan");
+        let mut bank = make_txn(
+            "a",
+            TxnInput {
+                date: "2026-12-02".into(),
+                cur: "TWD".into(),
+                amount: -2090.0,
+                desc: "信用卡款".into(),
+                category: "其他支出".into(),
+                balance: Some(500.0),
+                ..Default::default()
+            },
+            0,
+            "scan",
+        );
         bank.id = "bk".into();
         s.txns.push(bank);
         let mut inp = input(("a", "TWD"), ("b", "TWD"), 2090.0, 2090.0, 0.0);
@@ -569,11 +718,19 @@ mod tests {
         let link = put(&mut s, None, &inp).unwrap();
         assert_eq!(s.txns.iter().filter(|t| t.account == "a").count(), 1);
         let b = s.txns.iter().find(|t| t.id == "bk").unwrap();
-        assert_eq!((b.link.as_str(), b.xfer.as_str(), b.category.as_str(), b.date.as_str(), b.balance), (link.as_str(), "out", "轉帳", "2026-12-02", Some(500.0)));
+        assert_eq!(
+            (b.link.as_str(), b.xfer.as_str(), b.category.as_str(), b.date.as_str(), b.balance),
+            (link.as_str(), "out", "轉帳", "2026-12-02", Some(500.0))
+        );
         assert_eq!(bal(&s, "b", "TWD"), 3090.0);
         // 已經配對過的不會再被找到; 金額對不上的不能用
         assert!(matches(&s, &inp).unwrap().out_side.is_none());
-        let mut other = make_txn("a", TxnInput { date: "2026-12-03".into(), cur: "TWD".into(), amount: -100.0, ..Default::default() }, 0, "scan");
+        let mut other = make_txn(
+            "a",
+            TxnInput { date: "2026-12-03".into(), cur: "TWD".into(), amount: -100.0, ..Default::default() },
+            0,
+            "scan",
+        );
         other.id = "x".into();
         s.txns.push(other);
         inp.use_out = Some("x".into());
@@ -584,7 +741,21 @@ mod tests {
     fn pairs_imported() {
         let mut s = st();
         let mk = |acc: &str, cur: &str, date: &str, amount: f64, cat: &str| {
-            let mut t = make_txn(acc, TxnInput { date: date.into(), cur: cur.into(), amount, desc: "x".into(), category: cat.into(), balance: None, note: String::new(), ..Default::default() }, 0, "scan");
+            let mut t = make_txn(
+                acc,
+                TxnInput {
+                    date: date.into(),
+                    cur: cur.into(),
+                    amount,
+                    desc: "x".into(),
+                    category: cat.into(),
+                    balance: None,
+                    note: String::new(),
+                    ..Default::default()
+                },
+                0,
+                "scan",
+            );
             t.id = format!("{acc}{date}{amount}");
             t
         };
@@ -601,7 +772,12 @@ mod tests {
         let link = x.link.clone();
         assert!(pair(&mut s, &a, "b2026-11-30500").is_err());
         // 修改時保留入帳日期差(轉入晚一天)
-        put(&mut s, Some(&link), &TransferInput { date: "2026-11-20".into(), ..input(("a", "TWD"), ("b", "TWD"), 500.0, 500.0, 0.0) }).unwrap();
+        put(
+            &mut s,
+            Some(&link),
+            &TransferInput { date: "2026-11-20".into(), ..input(("a", "TWD"), ("b", "TWD"), 500.0, 500.0, 0.0) },
+        )
+        .unwrap();
         let t = get(&s, &link).unwrap();
         assert_eq!((t.date.as_str(), t.in_date.as_str()), ("2026-11-20", "2026-11-21"));
     }

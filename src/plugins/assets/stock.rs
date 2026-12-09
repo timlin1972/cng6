@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Store, Txn, clean, finite, new_id, now, valid_date};
 use super::quotes::Quote;
+use super::{Store, Txn, clean, finite, new_id, now, valid_date};
 
 pub const SETTLE: &str = "證券交割";
 pub const DIVIDEND: &str = "股利";
@@ -218,7 +218,12 @@ pub(super) fn make_trade(account: &str, t: &TradeInput, name: String, src: &str)
             }
             let calc = if side == "buy" { -(value + fee) } else { value - fee - tax };
             // 截圖上的應收付金額: 正負號照買賣
-            let amount = t.amount.map(|a| finite(a, "金額")).transpose()?.map(|a| if side == "buy" { -a.abs() } else { a.abs() }).unwrap_or(calc);
+            let amount = t
+                .amount
+                .map(|a| finite(a, "金額"))
+                .transpose()?
+                .map(|a| if side == "buy" { -a.abs() } else { a.abs() })
+                .unwrap_or(calc);
             (r2(amount), 0.0)
         }
         "init" => {
@@ -245,8 +250,10 @@ pub(super) fn make_trade(account: &str, t: &TradeInput, name: String, src: &str)
             (r2(a), 0.0)
         }
     };
-    let (fee, tax) = if matches!(side, "buy" | "sell") { (r2(fee), if side == "sell" { r2(tax) } else { 0.0 }) } else { (0.0, 0.0) };
-    let price = if side == "init" && shares > 0.0 && t.cost.is_some() { r2(cost / shares * 100.0) / 100.0 } else { price };
+    let (fee, tax) =
+        if matches!(side, "buy" | "sell") { (r2(fee), if side == "sell" { r2(tax) } else { 0.0 }) } else { (0.0, 0.0) };
+    let price =
+        if side == "init" && shares > 0.0 && t.cost.is_some() { r2(cost / shares * 100.0) / 100.0 } else { price };
     Ok(Trade {
         id: new_id(),
         account: account.to_string(),
@@ -286,7 +293,8 @@ pub(super) struct Replay {
 
 /// 依時間先後算一遍(到 upto 那天為止, 含); 賣超過持有的股數就是錯
 pub(super) fn replay(st: &Store, account: &str, upto: Option<&str>) -> Result<Replay, String> {
-    let mut list: Vec<&Trade> = st.trades.iter().filter(|t| t.account == account && upto.is_none_or(|u| t.date.as_str() <= u)).collect();
+    let mut list: Vec<&Trade> =
+        st.trades.iter().filter(|t| t.account == account && upto.is_none_or(|u| t.date.as_str() <= u)).collect();
     // 同一天: 先買後賣(當沖), 再照輸入順序
     let rank = |s: &str| match s {
         "init" => 0,
@@ -295,7 +303,8 @@ pub(super) fn replay(st: &Store, account: &str, upto: Option<&str>) -> Result<Re
         _ => 3,
     };
     list.sort_by(|a, b| (a.date.as_str(), rank(&a.side), a.created).cmp(&(b.date.as_str(), rank(&b.side), b.created)));
-    let mut r = Replay { pos: BTreeMap::new(), realized: 0.0, dividends: 0.0, rebates: 0.0, per_trade: BTreeMap::new() };
+    let mut r =
+        Replay { pos: BTreeMap::new(), realized: 0.0, dividends: 0.0, rebates: 0.0, per_trade: BTreeMap::new() };
     for t in list {
         if t.side == "rebate" {
             r.realized += t.amount;
@@ -366,7 +375,12 @@ pub(super) fn traded_codes(st: &Store, account: &str) -> BTreeMap<String, String
 
 pub(super) fn view(st: &Store, account: &str, quotes: &BTreeMap<String, Quote>) -> StockView {
     let Ok(r) = replay(st, account, None) else { return StockView::default() };
-    let mut v = StockView { realized: r2(r.realized), dividends: r2(r.dividends), rebates: r2(r.rebates), ..Default::default() };
+    let mut v = StockView {
+        realized: r2(r.realized),
+        dividends: r2(r.dividends),
+        rebates: r2(r.rebates),
+        ..Default::default()
+    };
     for (code, p) in r.pos.into_iter().filter(|(_, p)| p.shares > 0.0) {
         let q = quotes.get(&code);
         let price = q.map(|q| q.price).filter(|x| *x > 0.0);
@@ -422,7 +436,12 @@ pub(super) fn view(st: &Store, account: &str, quotes: &BTreeMap<String, Quote>) 
 /// 某天的市值(走勢圖): 那天的收盤價, 沒有就用成本
 pub(super) fn value_on(st: &Store, account: &str, date: &str, price: &dyn Fn(&str, &str) -> Option<f64>) -> f64 {
     let Ok(r) = replay(st, account, Some(date)) else { return 0.0 };
-    r.pos.iter().filter(|(_, p)| p.shares > 0.0).map(|(c, p)| price(c, date).map(|x| x * p.shares).unwrap_or(p.cost)).sum::<f64>().round()
+    r.pos
+        .iter()
+        .filter(|(_, p)| p.shares > 0.0)
+        .map(|(c, p)| price(c, date).map(|x| x * p.shares).unwrap_or(p.cost))
+        .sum::<f64>()
+        .round()
 }
 
 pub(super) fn trade_views(st: &Store, account: &str) -> Vec<TradeView> {
@@ -484,13 +503,35 @@ mod tests {
             icon: 0,
             stock: None,
         };
-        let stk = Account { id: "stk".into(), kind: "stock".into(), name: "統一".into(), wallets: vec![], stock: Some(StockInfo { settle: "bank".into(), ..Default::default() }), ..bank.clone() };
+        let stk = Account {
+            id: "stk".into(),
+            kind: "stock".into(),
+            name: "統一".into(),
+            wallets: vec![],
+            stock: Some(StockInfo { settle: "bank".into(), ..Default::default() }),
+            ..bank.clone()
+        };
         Store { accounts: vec![bank, stk], categories: default_categories(), ..Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn add(st: &mut Store, date: &str, code: &str, side: &str, shares: f64, price: f64, fee: f64, tax: f64) -> String {
-        let t = make_trade("stk", &TradeInput { date: date.into(), code: code.into(), side: side.into(), shares, price, fee, tax, ..Default::default() }, String::new(), "manual").unwrap();
+        let t = make_trade(
+            "stk",
+            &TradeInput {
+                date: date.into(),
+                code: code.into(),
+                side: side.into(),
+                shares,
+                price,
+                fee,
+                tax,
+                ..Default::default()
+            },
+            String::new(),
+            "manual",
+        )
+        .unwrap();
         let id = t.id.clone();
         st.trades.push(t);
         sync(st, "stk");
@@ -511,7 +552,22 @@ mod tests {
         // 賣出 630,000 - 897 - 1,890 = 627,213; 損益 627,213 - 528,251.5
         assert!((r.per_trade[&sell] - 98_961.5).abs() < 0.01);
         // 賣超過持有
-        st.trades.push(make_trade("stk", &TradeInput { date: "2026-11-11".into(), code: "2330".into(), side: "sell".into(), shares: 600.0, price: 1.0, ..Default::default() }, String::new(), "manual").unwrap());
+        st.trades.push(
+            make_trade(
+                "stk",
+                &TradeInput {
+                    date: "2026-11-11".into(),
+                    code: "2330".into(),
+                    side: "sell".into(),
+                    shares: 600.0,
+                    price: 1.0,
+                    ..Default::default()
+                },
+                String::new(),
+                "manual",
+            )
+            .unwrap(),
+        );
         assert!(replay(&st, "stk", None).is_err());
     }
 
@@ -520,14 +576,42 @@ mod tests {
         let mut st = store();
         // 舊版留下的: 自動記的交割(刪掉)與連上的銀行截圖(留著, 拿掉連結)
         let seq = next_seq(&st, "bank", "TWD", "2026-11-04");
-        let mut auto = make_txn("bank", TxnInput { date: "2026-11-04".into(), cur: "TWD".into(), amount: -501.0, category: SETTLE.into(), ..Default::default() }, seq, "trade");
+        let mut auto = make_txn(
+            "bank",
+            TxnInput {
+                date: "2026-11-04".into(),
+                cur: "TWD".into(),
+                amount: -501.0,
+                category: SETTLE.into(),
+                ..Default::default()
+            },
+            seq,
+            "trade",
+        );
         auto.link = "stk-stk-2026-11-02".into();
         auto.xfer = "stock".into();
-        let mut scanned = make_txn("bank", TxnInput { date: "2026-11-05".into(), cur: "TWD".into(), amount: -50_071.0, desc: "證券款".into(), category: SETTLE.into(), ..Default::default() }, seq + 1, "scan");
+        let mut scanned = make_txn(
+            "bank",
+            TxnInput {
+                date: "2026-11-05".into(),
+                cur: "TWD".into(),
+                amount: -50_071.0,
+                desc: "證券款".into(),
+                category: SETTLE.into(),
+                ..Default::default()
+            },
+            seq + 1,
+            "scan",
+        );
         scanned.link = "stk-stk-2026-11-03".into();
         scanned.xfer = "stock".into();
         // 別的帳戶的連結不動
-        let mut other = make_txn("bank", TxnInput { date: "2026-11-06".into(), cur: "TWD".into(), amount: 9.0, ..Default::default() }, seq + 2, "trade");
+        let mut other = make_txn(
+            "bank",
+            TxnInput { date: "2026-11-06".into(), cur: "TWD".into(), amount: 9.0, ..Default::default() },
+            seq + 2,
+            "trade",
+        );
         other.link = "stk-zzz-2026-11-06".into();
         other.xfer = "stock".into();
         st.txns = vec![auto, scanned, other];
@@ -538,7 +622,21 @@ mod tests {
         assert_eq!(st.txns[1].link, "stk-zzz-2026-11-06");
         // 買賣、股利、退款都不會記到銀行帳戶
         add(&mut st, "2026-11-10", "0050", "buy", 1000.0, 50.0, 71.0, 0.0);
-        st.trades.push(make_trade("stk", &TradeInput { date: "2026-11-12".into(), code: "0050".into(), side: "cash_div".into(), amount: Some(900.0), ..Default::default() }, String::new(), "manual").unwrap());
+        st.trades.push(
+            make_trade(
+                "stk",
+                &TradeInput {
+                    date: "2026-11-12".into(),
+                    code: "0050".into(),
+                    side: "cash_div".into(),
+                    amount: Some(900.0),
+                    ..Default::default()
+                },
+                String::new(),
+                "manual",
+            )
+            .unwrap(),
+        );
         sync(&mut st, "stk");
         assert_eq!(st.txns.len(), 2);
     }
@@ -546,18 +644,70 @@ mod tests {
     #[test]
     fn dividends_and_init() {
         let mut st = store();
-        let t = make_trade("stk", &TradeInput { date: "2026-10-01".into(), code: "2330".into(), side: "init".into(), shares: 2000.0, price: 0.0, cost: Some(1_200_000.0), ..Default::default() }, String::new(), "manual").unwrap();
+        let t = make_trade(
+            "stk",
+            &TradeInput {
+                date: "2026-10-01".into(),
+                code: "2330".into(),
+                side: "init".into(),
+                shares: 2000.0,
+                price: 0.0,
+                cost: Some(1_200_000.0),
+                ..Default::default()
+            },
+            String::new(),
+            "manual",
+        )
+        .unwrap();
         assert_eq!(t.price, 600.0);
         st.trades.push(t);
-        st.trades.push(make_trade("stk", &TradeInput { date: "2026-10-15".into(), code: "2330".into(), side: "stock_div".into(), shares: 20.0, ..Default::default() }, String::new(), "manual").unwrap());
-        st.trades.push(make_trade("stk", &TradeInput { date: "2026-11-12".into(), code: "2330".into(), side: "cash_div".into(), amount: Some(9000.0), ..Default::default() }, String::new(), "manual").unwrap());
+        st.trades.push(
+            make_trade(
+                "stk",
+                &TradeInput {
+                    date: "2026-10-15".into(),
+                    code: "2330".into(),
+                    side: "stock_div".into(),
+                    shares: 20.0,
+                    ..Default::default()
+                },
+                String::new(),
+                "manual",
+            )
+            .unwrap(),
+        );
+        st.trades.push(
+            make_trade(
+                "stk",
+                &TradeInput {
+                    date: "2026-11-12".into(),
+                    code: "2330".into(),
+                    side: "cash_div".into(),
+                    amount: Some(9000.0),
+                    ..Default::default()
+                },
+                String::new(),
+                "manual",
+            )
+            .unwrap(),
+        );
         sync(&mut st, "stk");
         let r = replay(&st, "stk", None).unwrap();
         assert_eq!(r.pos["2330"].shares, 2020.0);
         assert_eq!(r.dividends, 9000.0);
         assert!(st.txns.is_empty(), "股利不記到銀行帳戶");
         let mut q = BTreeMap::new();
-        q.insert("2330".to_string(), Quote { code: "2330".into(), name: "台積電".into(), price: 1000.0, prev: 990.0, time: "2026-12-03 13:30".into(), market: "tse".into() });
+        q.insert(
+            "2330".to_string(),
+            Quote {
+                code: "2330".into(),
+                name: "台積電".into(),
+                price: 1000.0,
+                prev: 990.0,
+                time: "2026-12-03 13:30".into(),
+                market: "tse".into(),
+            },
+        );
         let v = view(&st, "stk", &q);
         assert_eq!(v.value, 2_020_000.0);
         assert_eq!(v.pnl, 820_000.0);
@@ -566,7 +716,21 @@ mod tests {
         assert_eq!(value_on(&st, "stk", "2026-10-10", &|_, _| Some(700.0)), 1_400_000.0);
         assert_eq!(value_on(&st, "stk", "2026-10-10", &|_, _| None), 1_200_000.0);
         // 手續費退款: 算進已實現損益
-        st.trades.push(make_trade("stk", &TradeInput { date: "2026-12-05".into(), side: "rebate".into(), amount: Some(512.0), note: "11 月".into(), ..Default::default() }, String::new(), "manual").unwrap());
+        st.trades.push(
+            make_trade(
+                "stk",
+                &TradeInput {
+                    date: "2026-12-05".into(),
+                    side: "rebate".into(),
+                    amount: Some(512.0),
+                    note: "11 月".into(),
+                    ..Default::default()
+                },
+                String::new(),
+                "manual",
+            )
+            .unwrap(),
+        );
         sync(&mut st, "stk");
         let v = view(&st, "stk", &q);
         assert_eq!((v.realized, v.rebates), (512.0, 512.0));

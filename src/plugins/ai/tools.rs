@@ -254,11 +254,7 @@ pub fn label(name: &str) -> &'static str {
 }
 
 fn local_time(ts: i64) -> String {
-    chrono::Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
+    chrono::Local.timestamp_opt(ts, 0).single().map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
 }
 
 fn s<'a>(args: &'a Value, k: &str) -> &'a str {
@@ -283,10 +279,9 @@ pub async fn run(deps: &Deps, name: &str, args: &Value) -> Value {
         "weather" => Ok(weather(deps)),
         "list_music" => Ok(list_music(deps, args)),
         "search_notes" => Ok(search_notes(deps, args)),
-        "read_note" => deps
-            .notes
-            .read(s(args, "path"))
-            .map(|(text, _)| json!({ "path": s(args, "path"), "text": text })),
+        "read_note" => {
+            deps.notes.read(s(args, "path")).map(|(text, _)| json!({ "path": s(args, "path"), "text": text }))
+        }
         "save_note" => save_note(deps, args),
         "list_books" => Ok(list_books(deps, args)),
         "rename_music" => deps
@@ -306,15 +301,14 @@ async fn search_mail(deps: &Deps, args: &Value) -> Result<Value, String> {
     let q = s(args, "query").to_string();
     let max = args["max"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
     let want = s(args, "account");
-    let accounts: Vec<String> = deps
-        .mail
-        .accounts()
-        .into_iter()
-        .map(|a| a.name)
-        .filter(|n| want.is_empty() || n == want)
-        .collect();
+    let accounts: Vec<String> =
+        deps.mail.accounts().into_iter().map(|a| a.name).filter(|n| want.is_empty() || n == want).collect();
     if accounts.is_empty() {
-        return Err(if want.is_empty() { "還沒有設定 Gmail 帳號".into() } else { format!("沒有帳號 {want}") });
+        return Err(if want.is_empty() {
+            "還沒有設定 Gmail 帳號".into()
+        } else {
+            format!("沒有帳號 {want}")
+        });
     }
     let mut out = Vec::new();
     for a in accounts {
@@ -420,7 +414,7 @@ pub fn mail_summary(raw: &[u8]) -> Value {
     };
     let mut text = m
         .body_text(0)
-        .map(|t| t.into_owned())
+        .map(std::borrow::Cow::into_owned)
         .filter(|t| !t.trim().is_empty())
         .or_else(|| m.body_html(0).map(|h| mail_parser::html_to_text(&h)))
         .unwrap_or_default();
@@ -428,10 +422,7 @@ pub fn mail_summary(raw: &[u8]) -> Value {
     if cut {
         text = text.chars().take(MAX_BODY).collect::<String>() + "\n…(後面省略)";
     }
-    let attachments: Vec<String> = m
-        .attachments()
-        .filter_map(|a| a.attachment_name().map(str::to_string))
-        .collect();
+    let attachments: Vec<String> = m.attachments().filter_map(|a| a.attachment_name().map(str::to_string)).collect();
     json!({
         "subject": m.subject().unwrap_or(""),
         "from": addr(m.from()),
@@ -480,7 +471,11 @@ fn update_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
 }
 
 fn list_events(deps: &Deps, args: &Value) -> Result<Value, String> {
-    let date = |k: &str| (!s(args, k).is_empty()).then(|| chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD")));
+    let date = |k: &str| {
+        (!s(args, k).is_empty()).then(|| {
+            chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD"))
+        })
+    };
     let from = date("from").transpose()?.unwrap_or_else(|| chrono::Local::now().date_naive());
     let to = date("to").transpose()?.unwrap_or(from + chrono::Duration::days(7));
     if to < from || (to - from).num_days() > 366 {
@@ -504,21 +499,37 @@ fn list_events(deps: &Deps, args: &Value) -> Result<Value, String> {
         .todo
         .list()
         .iter()
-        .filter(|i| !i.done && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str())))
+        .filter(|i| {
+            !i.done && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str()))
+        })
         .map(todo_json)
         .collect();
     Ok(json!({ "from": f, "to": t, "events": events, "todos_due": todos }))
 }
 
 fn search_photos(deps: &Deps, args: &Value) -> Result<Value, String> {
-    let date = |k: &str| (!s(args, k).is_empty()).then(|| chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD")));
+    let date = |k: &str| {
+        (!s(args, k).is_empty()).then(|| {
+            chrono::NaiveDate::parse_from_str(s(args, k), "%Y-%m-%d").map_err(|_| format!("{k} 的格式是 YYYY-MM-DD"))
+        })
+    };
     let from = date("from").transpose()?;
     let to = date("to").transpose()?;
     let max = args["max"].as_u64().unwrap_or(12).clamp(1, 40) as usize;
     let all = deps.photos.ai_search(s(args, "query"), from, to);
     let total = deps.photos.list().len();
     let described = total - deps.photos.ai_missing().len();
-    let enc = |p: &str| p.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    let enc = |p: &str| {
+        p.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect::<String>()
+    };
     let items: Vec<Value> = all
         .iter()
         .take(max)

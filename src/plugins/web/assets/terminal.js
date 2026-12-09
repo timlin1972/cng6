@@ -7,13 +7,6 @@
 "use strict";
 
 const TermApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   // xterm.js 用到才載入(300 KB)
   let loading = null;
   function loadXterm() {
@@ -235,13 +228,16 @@ const TermApp = (() => {
     let lastSize = "";
     function sendSize(force = false) {
       clearTimeout(sizeTimer);
-      sizeTimer = setTimeout(() => {
-        if (sid == null || !term) return;
-        const key = `${term.cols}x${term.rows}`;
-        if (!force && key === lastSize) return;
-        lastSize = key;
-        post(api(`/${sid}/resize`), { cols: term.cols, rows: term.rows }).catch(() => {});
-      }, force ? 0 : 200);
+      sizeTimer = setTimeout(
+        () => {
+          if (sid == null || !term) return;
+          const key = `${term.cols}x${term.rows}`;
+          if (!force && key === lastSize) return;
+          lastSize = key;
+          post(api(`/${sid}/resize`), { cols: term.cols, rows: term.rows }).catch(() => {});
+        },
+        force ? 0 : 200,
+      );
     }
     const ro = new ResizeObserver(() => {
       if (!fit || !screen.offsetWidth) return;

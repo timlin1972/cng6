@@ -62,7 +62,10 @@ pub fn parts(image: &[u8], mime: &str, acc: &Account, today: &str) -> Vec<Value>
         acc.name,
         if acc.bank.is_empty() { String::new() } else { format!("({})", acc.bank) },
     );
-    vec![json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }), json!({ "text": prompt })]
+    vec![
+        json!({ "inlineData": { "mimeType": mime, "data": crate::plugins::ai::b64(image) } }),
+        json!({ "text": prompt }),
+    ]
 }
 
 fn num(v: &Value) -> Option<f64> {
@@ -79,7 +82,12 @@ fn s(v: &Value) -> String {
 }
 
 fn same(t: &Trade, x: &TradeInput) -> bool {
-    t.date == x.date && t.code == x.code && t.side == x.side && (t.shares - x.shares).abs() < 1e-9 && (t.price - x.price).abs() < 1e-6 && (!matches!(t.side.as_str(), "cash_div" | "rebate") || x.amount.is_some_and(|a| (a - t.amount).abs() < 0.5))
+    t.date == x.date
+        && t.code == x.code
+        && t.side == x.side
+        && (t.shares - x.shares).abs() < 1e-9
+        && (t.price - x.price).abs() < 1e-6
+        && (!matches!(t.side.as_str(), "cash_div" | "rebate") || x.amount.is_some_and(|a| (a - t.amount).abs() < 0.5))
 }
 
 pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &Store, today: &str) -> StockScan {
@@ -96,7 +104,9 @@ pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &
         if side != "buy" && side != "sell" {
             continue;
         }
-        let (Some(shares), Some(price)) = (num(&x["shares"]).map(f64::abs), num(&x["price"]).map(f64::abs)) else { continue };
+        let (Some(shares), Some(price)) = (num(&x["shares"]).map(f64::abs), num(&x["price"]).map(f64::abs)) else {
+            continue;
+        };
         if shares <= 0.0 || shares.fract() != 0.0 || price <= 0.0 {
             continue;
         }
@@ -122,11 +132,25 @@ pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &
         let Some(date) = fix_date(&s(&x["date"])) else { continue };
         let Ok(code) = stock::norm_code(&s(&x["code"])) else { continue };
         if let Some(cash) = num(&x["cash"]).map(f64::abs).filter(|c| *c > 0.0) {
-            let input = TradeInput { date: date.clone(), code: code.clone(), name: s(&x["name"]), side: "cash_div".into(), amount: Some(cash), ..Default::default() };
+            let input = TradeInput {
+                date: date.clone(),
+                code: code.clone(),
+                name: s(&x["name"]),
+                side: "cash_div".into(),
+                amount: Some(cash),
+                ..Default::default()
+            };
             trades.push(input_item(input, false, acc, st));
         }
         if let Some(sh) = num(&x["shares"]).map(f64::abs).filter(|c| *c > 0.0 && c.fract() == 0.0) {
-            let input = TradeInput { date, code, name: s(&x["name"]), side: "stock_div".into(), shares: sh, ..Default::default() };
+            let input = TradeInput {
+                date,
+                code,
+                name: s(&x["name"]),
+                side: "stock_div".into(),
+                shares: sh,
+                ..Default::default()
+            };
             trades.push(input_item(input, false, acc, st));
         }
     }
@@ -135,7 +159,13 @@ pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &
         let Some(date) = fix_date(&s(&x["date"])) else { continue };
         let Some(amount) = num(&x["amount"]).map(f64::abs).filter(|a| *a > 0.0) else { continue };
         let period = s(&x["period"]);
-        let input = TradeInput { date, side: "rebate".into(), amount: Some(amount), note: if period.is_empty() { String::new() } else { format!("{period} 手續費") }, ..Default::default() };
+        let input = TradeInput {
+            date,
+            side: "rebate".into(),
+            amount: Some(amount),
+            note: if period.is_empty() { String::new() } else { format!("{period} 手續費") },
+            ..Default::default()
+        };
         trades.push(input_item(input, false, acc, st));
     }
     // 舊的在前
@@ -157,7 +187,11 @@ pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &
         });
     }
     let note = if trades.is_empty() && holdings.is_empty() {
-        if v["not_stock"].as_bool() == Some(true) { "這張看起來不是成交、庫存或股利的畫面".into() } else { "截圖上沒有讀到成交、庫存或股利".into() }
+        if v["not_stock"].as_bool() == Some(true) {
+            "這張看起來不是成交、庫存或股利的畫面".into()
+        } else {
+            "截圖上沒有讀到成交、庫存或股利".into()
+        }
     } else {
         String::new()
     };
@@ -191,7 +225,23 @@ mod tests {
             stock: Some(StockInfo { discount: 0.28, ..Default::default() }),
         };
         let mut st = Store { accounts: vec![acc.clone()], categories: default_categories(), ..Default::default() };
-        st.trades.push(stock::make_trade("s", &TradeInput { date: "2026-11-02".into(), code: "2330".into(), side: "buy".into(), shares: 1000.0, price: 1000.0, fee: 399.0, ..Default::default() }, "台積電".into(), "scan").unwrap());
+        st.trades.push(
+            stock::make_trade(
+                "s",
+                &TradeInput {
+                    date: "2026-11-02".into(),
+                    code: "2330".into(),
+                    side: "buy".into(),
+                    shares: 1000.0,
+                    price: 1000.0,
+                    fee: 399.0,
+                    ..Default::default()
+                },
+                "台積電".into(),
+                "scan",
+            )
+            .unwrap(),
+        );
         let v = json!({
             "trades": [
                 {"date": "2026-11-02", "code": "2330", "name": "台積電", "side": "buy", "shares": "1,000", "price": "1,000", "fee": 399, "tax": null, "amount": "1,000,399"},

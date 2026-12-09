@@ -50,9 +50,7 @@ fn bad(msg: impl Into<String>) -> Response {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Box<Response>> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|_| Box::new(err(StatusCode::INTERNAL_SERVER_ERROR, "內部錯誤")))
+    tokio::task::spawn_blocking(f).await.map_err(|_| Box::new(err(StatusCode::INTERNAL_SERVER_ERROR, "內部錯誤")))
 }
 
 #[derive(Deserialize)]
@@ -94,11 +92,7 @@ pub async fn roots(State(st): State<FilesState>) -> Response {
         .shared
         .roots()
         .into_iter()
-        .map(|r| RootInfo {
-            ok: r.path.is_dir(),
-            name: r.name,
-            path: r.path.display().to_string(),
-        })
+        .map(|r| RootInfo { ok: r.path.is_dir(), name: r.name, path: r.path.display().to_string() })
         .collect();
     Json(roots).into_response()
 }
@@ -114,11 +108,7 @@ pub async fn list(State(st): State<FilesState>, Query(q): Query<Loc>) -> Respons
         Err(r) => return *r,
     };
     match blocking(move || fsops::list(&dir)).await {
-        Ok(Ok(entries)) => (
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(Listing { entries }),
-        )
-            .into_response(),
+        Ok(Ok(entries)) => ([(header::CACHE_CONTROL, "no-store")], Json(Listing { entries })).into_response(),
         Ok(Err(e)) => bad(e),
         Err(r) => *r,
     }
@@ -138,12 +128,7 @@ pub async fn usage(State(st): State<FilesState>, Query(q): Query<Loc>) -> Respon
         Err(r) => return *r,
     };
     match blocking(move || fsops::dir_usage(&dir, 200_000)).await {
-        Ok((files, bytes, partial)) => Json(Usage {
-            files,
-            bytes,
-            partial,
-        })
-        .into_response(),
+        Ok((files, bytes, partial)) => Json(Usage { files, bytes, partial }).into_response(),
         Err(r) => *r,
     }
 }
@@ -163,10 +148,8 @@ pub struct RawQuery {
 
 /// Content-Disposition 的檔名(RFC 5987)
 pub(crate) fn disposition(kind: &str, name: &str) -> HeaderValue {
-    let ascii: String = name
-        .chars()
-        .map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' })
-        .collect();
+    let ascii: String =
+        name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
     let mut enc = String::new();
     for b in name.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -187,10 +170,7 @@ pub async fn raw(State(st): State<FilesState>, Query(q): Query<RawQuery>, req: R
     if !path.is_file() {
         return err(StatusCode::NOT_FOUND, "不是檔案");
     }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let download = q.dl.is_some();
     let mut res = match ServeFile::new(&path).oneshot(req).await {
@@ -205,10 +185,7 @@ pub async fn raw(State(st): State<FilesState>, Query(q): Query<RawQuery>, req: R
     } else {
         // 使用者的 HTML / SVG 不能在這個網站的權限下執行 script
         if matches!(ext.as_str(), "html" | "htm" | "xhtml" | "xht" | "svg" | "xml" | "js" | "mjs") {
-            h.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; charset=utf-8"),
-            );
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
         }
         // PDF 要給瀏覽器內建的閱讀器顯示, 其他一律放進 sandbox
         if ext != "pdf" {
@@ -244,11 +221,7 @@ pub async fn read_text(State(st): State<FilesState>, Query(q): Query<Loc>) -> Re
             return Err("這不是文字檔".into());
         }
         let (text, encoding) = txt::decode(&bytes);
-        Ok(TextFile {
-            text,
-            encoding,
-            mtime: mtime(&path),
-        })
+        Ok(TextFile { text, encoding, mtime: mtime(&path) })
     })
     .await;
     match res {
@@ -382,14 +355,7 @@ pub async fn upload(
         let _ = tokio::fs::remove_file(&tmp).await;
         return bad(e.to_string());
     }
-    st.log(
-        &peer,
-        format!(
-            "檔案 上傳 {}/{name} ({} KB)",
-            q.path.trim_end_matches('/'),
-            total / 1024
-        ),
-    );
+    st.log(&peer, format!("檔案 上傳 {}/{name} ({} KB)", q.path.trim_end_matches('/'), total / 1024));
     Json(Uploaded { name }).into_response()
 }
 
@@ -404,47 +370,15 @@ pub struct TrashRef {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
-    Mkdir {
-        root: usize,
-        path: String,
-        name: String,
-    },
-    Newfile {
-        root: usize,
-        path: String,
-        name: String,
-    },
-    Rename {
-        root: usize,
-        path: String,
-        name: String,
-    },
-    Trash {
-        root: usize,
-        paths: Vec<String>,
-    },
-    Copy {
-        root: usize,
-        paths: Vec<String>,
-        to_root: usize,
-        to: String,
-    },
-    Move {
-        root: usize,
-        paths: Vec<String>,
-        to_root: usize,
-        to: String,
-    },
-    Unzip {
-        root: usize,
-        path: String,
-    },
-    Restore {
-        items: Vec<TrashRef>,
-    },
-    Purge {
-        items: Vec<TrashRef>,
-    },
+    Mkdir { root: usize, path: String, name: String },
+    Newfile { root: usize, path: String, name: String },
+    Rename { root: usize, path: String, name: String },
+    Trash { root: usize, paths: Vec<String> },
+    Copy { root: usize, paths: Vec<String>, to_root: usize, to: String },
+    Move { root: usize, paths: Vec<String>, to_root: usize, to: String },
+    Unzip { root: usize, path: String },
+    Restore { items: Vec<TrashRef> },
+    Purge { items: Vec<TrashRef> },
     Empty,
 }
 
@@ -460,9 +394,7 @@ struct OpResult {
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// 執行操作; 回傳 (結果, 要記錄的訊息)
@@ -489,14 +421,10 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
         }
         Op::Newfile { root, path, name } => {
             let p = fsops::child(&dir_of(root, &path)?, &name)?;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&p)
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::AlreadyExists => format!("'{name}' 已經存在"),
-                    _ => format!("無法建立檔案: {e}"),
-                })?;
+            std::fs::OpenOptions::new().write(true).create_new(true).open(&p).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => format!("'{name}' 已經存在"),
+                _ => format!("無法建立檔案: {e}"),
+            })?;
             res.message = format!("已建立 {name}");
             res.name = Some(name.clone());
             format!("檔案 新增檔案 {}/{name}", path.trim_end_matches('/'))
@@ -508,13 +436,7 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
             }
             let dst = fsops::child(p.parent().ok_or("路徑不合法")?, &name)?;
             if dst == p {
-                return Ok((
-                    OpResult {
-                        message: "名稱沒有改變".into(),
-                        ..Default::default()
-                    },
-                    String::new(),
-                ));
+                return Ok((OpResult { message: "名稱沒有改變".into(), ..Default::default() }, String::new()));
             }
             if std::fs::symlink_metadata(&dst).is_ok() {
                 return Err(format!("'{name}' 已經存在"));
@@ -531,7 +453,7 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
                     res.errors.push("不能刪除根目錄".into());
                     continue;
                 }
-                match resolve(root, path).and_then(|p| trash::trash(&p).map(|_| p)) {
+                match resolve(root, path).and_then(|p| trash::trash(&p).map(|()| p)) {
                     Ok(p) => done.push(file_name(&p)),
                     Err(e) => res.errors.push(format!("{path}: {e}")),
                 }
@@ -539,12 +461,7 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
             res.message = format!("已移到回收桶 {} 項", done.len());
             format!("檔案 刪除(移到回收桶) {}", done.join(", "))
         }
-        Op::Copy {
-            root,
-            paths,
-            to_root,
-            to,
-        } => {
+        Op::Copy { root, paths, to_root, to } => {
             let dst_dir = dir_of(to_root, &to)?;
             let mut done = Vec::new();
             for path in &paths {
@@ -564,12 +481,7 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
             res.message = format!("已複製 {} 項", done.len());
             format!("檔案 複製 {} → {}", done.join(", "), display(st, to_root, &to))
         }
-        Op::Move {
-            root,
-            paths,
-            to_root,
-            to,
-        } => {
+        Op::Move { root, paths, to_root, to } => {
             let dst_dir = dir_of(to_root, &to)?;
             let mut done = Vec::new();
             for path in &paths {
@@ -600,11 +512,7 @@ fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
             let zip = resolve(root, &path)?;
             let dir = zip.parent().ok_or("路徑不合法")?;
             let fname = file_name(&zip);
-            let stem = fname
-                .rsplit_once('.')
-                .map(|(s, _)| s)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&fname);
+            let stem = fname.rsplit_once('.').map(|(s, _)| s).filter(|s| !s.is_empty()).unwrap_or(&fname);
             let name = fsops::unique_name(dir, stem);
             let dest = dir.join(&name);
             match fsops::extract_zip(&zip, &dest) {
@@ -666,11 +574,7 @@ fn display(st: &FilesState, root: usize, path: &str) -> String {
     format!("{name}:/{}", path.trim_matches('/'))
 }
 
-pub async fn op(
-    State(st): State<FilesState>,
-    Extension(peer): Extension<Peer>,
-    Json(op): Json<Op>,
-) -> Response {
+pub async fn op(State(st): State<FilesState>, Extension(peer): Extension<Peer>, Json(op): Json<Op>) -> Response {
     let st2 = st.clone();
     match blocking(move || run_op(&st2, op)).await {
         Ok(Ok((res, log))) => {

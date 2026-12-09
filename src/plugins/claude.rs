@@ -44,20 +44,8 @@ pub struct Usage {
 impl Usage {
     /// 給外部看的版本: 已經重置的視窗當成 0%
     pub fn view(&self, now: i64) -> Usage {
-        let fix = |w: Option<Window>| {
-            w.map(|w| {
-                if now >= w.resets_at {
-                    Window { used: 0.0, ..w }
-                } else {
-                    w
-                }
-            })
-        };
-        Usage {
-            five_hour: fix(self.five_hour),
-            seven_day: fix(self.seven_day),
-            updated_at: self.updated_at,
-        }
+        let fix = |w: Option<Window>| w.map(|w| if now >= w.resets_at { Window { used: 0.0, ..w } } else { w });
+        Usage { five_hour: fix(self.five_hour), seven_day: fix(self.seven_day), updated_at: self.updated_at }
     }
 }
 
@@ -68,10 +56,7 @@ fn window(v: &Value) -> Option<Window> {
     if resets_at > 1e11 {
         resets_at /= 1000.0;
     }
-    Some(Window {
-        used: used.clamp(0.0, 100.0),
-        resets_at: resets_at as i64,
-    })
+    Some(Window { used: used.clamp(0.0, 100.0), resets_at: resets_at as i64 })
 }
 
 /// 從 statusLine 的 JSON 取出兩個視窗; 都沒有時回傳 None
@@ -92,10 +77,7 @@ pub struct Shared(Arc<RwLock<Usage>>);
 impl Shared {
     /// 讀取上次存的用量(重新啟動後按鍵不會空白)
     pub fn new() -> Self {
-        let usage = std::fs::read_to_string(FILE)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let usage = std::fs::read_to_string(FILE).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         Self(Arc::new(RwLock::new(usage)))
     }
 
@@ -209,11 +191,9 @@ impl Plugin for Claude {
                 }
                 for (name, w) in [("5 小時", u.five_hour), ("每週", u.seven_day)] {
                     match w {
-                        Some(w) => ctx.info(format!(
-                            "  {name}: {:.0}%, {} 後重置",
-                            w.used,
-                            fmt_left(w.resets_at - now)
-                        )),
+                        Some(w) => {
+                            ctx.info(format!("  {name}: {:.0}%, {} 後重置", w.used, fmt_left(w.resets_at - now)));
+                        }
                         None => ctx.info(format!("  {name}: 沒有資料")),
                     }
                 }

@@ -26,7 +26,6 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde::Serialize;
 use tokio::sync::mpsc::UnboundedSender;
 
-
 use crate::plugin::{Ctx, Event, PanelRect, Plugin, complete_from_help, panel_block, parse_usize};
 use crate::plugins::{books, music, wallpaper};
 use crate::remote;
@@ -138,10 +137,7 @@ impl Shared {
         let mut nodes: Vec<NodeView> = st
             .nodes
             .values()
-            .map(|n| NodeView {
-                stale: n.online && !n.me && now - n.last_seen > limit,
-                node: n.clone(),
-            })
+            .map(|n| NodeView { stale: n.online && !n.me && now - n.last_seen > limit, node: n.clone() })
             .collect();
         nodes.sort_by_key(|v| (!v.node.me, v.node.role != "server", v.node.name.clone()));
         Snapshot {
@@ -354,12 +350,7 @@ impl Plugin for Cluster {
     }
 
     fn default_rect(&self) -> PanelRect {
-        PanelRect {
-            x1: 50,
-            y1: 0,
-            x2: 100,
-            y2: 50,
-        }
+        PanelRect { x1: 50, y1: 0, x2: 100, y2: 50 }
     }
 
     fn handle_command(&mut self, args: &[&str], ctx: &mut Ctx) {
@@ -407,10 +398,7 @@ impl Plugin for Cluster {
                     ctx.error("這台自己的指令直接執行就好");
                     return;
                 }
-                let _ = self.tx.send(Cmd::Run {
-                    to: to.to_string(),
-                    line: cmd.join(" "),
-                });
+                let _ = self.tx.send(Cmd::Run { to: to.to_string(), line: cmd.join(" ") });
                 ctx.info(format!("cluster: 在 {to} 執行: {}", cmd.join(" ")));
             }
             ["clip"] => {
@@ -464,10 +452,7 @@ impl Plugin for Cluster {
 
     fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
         let snap = self.shared.snapshot();
-        let mut lines = vec![Line::from(Span::styled(
-            header(&snap),
-            Style::default().fg(Color::Cyan),
-        ))];
+        let mut lines = vec![Line::from(Span::styled(header(&snap), Style::default().fg(Color::Cyan)))];
         if let Some(e) = &snap.error {
             lines.push(Line::from(Span::styled(format!("錯誤: {e}"), Style::default().fg(Color::Red))));
         }
@@ -492,15 +477,17 @@ impl Plugin for Cluster {
                     i.temp.map(|t| format!("  {t:.0}°C")).unwrap_or_default(),
                     human_duration(i.uptime as i64),
                     // cng6 這個程式跑了多久
-                    if i.started > 0 { format!("  run {}", human_duration(snap.now - i.started)) } else { String::new() },
+                    if i.started > 0 {
+                        format!("  run {}", human_duration(snap.now - i.started))
+                    } else {
+                        String::new()
+                    },
                 )));
             }
             lines.push(Line::from(spans));
         }
         frame.render_widget(
-            Paragraph::new(lines)
-                .wrap(Wrap { trim: false })
-                .block(panel_block("Cluster", focused)),
+            Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel_block("Cluster", focused)),
             area,
         );
     }
@@ -573,13 +560,31 @@ fn detail_lines(v: &NodeView, now: i64) -> Vec<String> {
     let mut out = vec![format!("{} [{}] {st}", v.node.name, v.node.role)];
     if let Some(i) = &v.node.info {
         out.push(format!("  系統   {} · {} ({})", i.os, i.kernel, i.arch));
-        out.push(format!("  CPU    {} x{} · {:.0}% · load {:.2} {:.2} {:.2}", i.cpu, i.cores, i.cpu_usage, i.load[0], i.load[1], i.load[2]));
-        out.push(format!("  記憶體 {} / {} ({:.0}%)", human_bytes(i.mem_used), human_bytes(i.mem_total), pct(i.mem_used, i.mem_total)));
-        out.push(format!("  磁碟   {} / {} ({:.0}%)", human_bytes(i.disk_used), human_bytes(i.disk_total), pct(i.disk_used, i.disk_total)));
+        out.push(format!(
+            "  CPU    {} x{} · {:.0}% · load {:.2} {:.2} {:.2}",
+            i.cpu, i.cores, i.cpu_usage, i.load[0], i.load[1], i.load[2]
+        ));
+        out.push(format!(
+            "  記憶體 {} / {} ({:.0}%)",
+            human_bytes(i.mem_used),
+            human_bytes(i.mem_total),
+            pct(i.mem_used, i.mem_total)
+        ));
+        out.push(format!(
+            "  磁碟   {} / {} ({:.0}%)",
+            human_bytes(i.disk_used),
+            human_bytes(i.disk_total),
+            pct(i.disk_used, i.disk_total)
+        ));
         if let Some(t) = i.temp {
             out.push(format!("  溫度   {t:.1}°C"));
         }
-        out.push(format!("  開機   {} · cng6 {} (執行 {})", human_duration(i.uptime as i64), i.version, human_duration(now - i.started)));
+        out.push(format!(
+            "  開機   {} · cng6 {} (執行 {})",
+            human_duration(i.uptime as i64),
+            i.version,
+            human_duration(now - i.started)
+        ));
         if !i.ips.is_empty() {
             out.push(format!("  IP     {}", i.ips.join(", ")));
         }

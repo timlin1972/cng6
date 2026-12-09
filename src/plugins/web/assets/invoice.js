@@ -7,12 +7,6 @@
 "use strict";
 
 const InvoiceApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const money = (n) => Number(n || 0).toLocaleString("en-US");
   const fmtNo = (n) => `${n.slice(0, 2)}-${n.slice(2)}`;
   const md = (s) => {
@@ -87,14 +81,8 @@ const InvoiceApp = (() => {
       return d;
     }
 
-    let toastTimer = null;
     function toast(text, ok = true, ms = 2600) {
-      const t = $(".iv-toast");
-      t.textContent = text;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+      flash($(".iv-toast"), text, ok, ms);
     }
 
     async function startScan(full) {
@@ -152,14 +140,22 @@ const InvoiceApp = (() => {
       if (won.length) parts.push(`🎉 中獎 ${won.length} 張, 共 ${money(won.reduce((s, i) => s + (i.prize_amount || 0), 0))} 元還沒領`);
       parts.push(`共 ${data.items.length} 張發票`);
       if (data.unknown.length) parts.push(`${data.unknown.length} 封找不到號碼`);
-      if (!p.running && p.last) parts.push(`上次檢查 ${new Date(p.last * 1000).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`);
+      if (!p.running && p.last)
+        parts.push(
+          `上次檢查 ${new Date(p.last * 1000).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`,
+        );
       sum.textContent = parts.join(" · ");
       sum.classList.toggle("bad", !!p.error);
       if (p.error) sum.textContent += ` · 錯誤: ${p.error}`;
       const f = $(".iv-filters");
       f.replaceChildren(
         ...FILTERS.map(([k, label]) => {
-          const n = k === "all" ? data.items.length : k === "unknown" ? data.unknown.length : data.items.filter((i) => i.status === k || (k === "pending" && i.status === "waiting")).length;
+          const n =
+            k === "all"
+              ? data.items.length
+              : k === "unknown"
+                ? data.unknown.length
+                : data.items.filter((i) => i.status === k || (k === "pending" && i.status === "waiting")).length;
           const b = h("button", "iv-chip", `${label}${n ? ` ${n}` : ""}`);
           b.classList.toggle("on", filter === k);
           b.onclick = () => {

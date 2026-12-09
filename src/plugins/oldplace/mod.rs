@@ -243,7 +243,15 @@ pub fn parse(q: &str, hint: &str, v: &Value) -> Entry {
             shapes: Vec::new(),
         };
         if spot.kind == "region" {
-            spot.areas = s["areas"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|a| clean(a, 40)).filter(|a| !a.is_empty()).take(MAX_AREAS).collect();
+            spot.areas = s["areas"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.as_str())
+                .map(|a| clean(a, 40))
+                .filter(|a| !a.is_empty())
+                .take(MAX_AREAS)
+                .collect();
         }
         if spot.kind == "river" {
             spot.river = text(s, "river", 30);
@@ -276,7 +284,16 @@ pub fn parse(q: &str, hint: &str, v: &Value) -> Entry {
         .filter(|r| !r.is_empty() && r != q)
         .take(6)
         .collect();
-    Entry { id: new_id(), q: q.to_string(), hint: hint.to_string(), summary: text(v, "summary", 1000), spots, related, warn: String::new(), ts: now() }
+    Entry {
+        id: new_id(),
+        q: q.to_string(),
+        hint: hint.to_string(),
+        summary: text(v, "summary", 1000),
+        spots,
+        related,
+        warn: String::new(),
+        ts: now(),
+    }
 }
 
 impl Shared {
@@ -293,7 +310,8 @@ impl Shared {
 
     fn reload(&self) {
         let path = self.0.file.lock().unwrap().clone();
-        let list: Vec<Entry> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let list: Vec<Entry> =
+            std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         *self.0.entries.lock().unwrap() = list;
         self.bump();
     }
@@ -326,7 +344,10 @@ impl Shared {
         if q.chars().count() > MAX_QUERY || hint.chars().count() > MAX_HINT {
             return Err(format!("地名最多 {MAX_QUERY} 字, 補充最多 {MAX_HINT} 字"));
         }
-        let same = |e: &Entry| crate::zhfold::fold(&e.q) == crate::zhfold::fold(&q) && crate::zhfold::fold(&e.hint) == crate::zhfold::fold(&hint);
+        let same = |e: &Entry| {
+            crate::zhfold::fold(&e.q) == crate::zhfold::fold(&q)
+                && crate::zhfold::fold(&e.hint) == crate::zhfold::fold(&hint)
+        };
         if !force {
             let mut list = self.0.entries.lock().unwrap();
             if let Some(i) = list.iter().position(same) {
@@ -431,7 +452,8 @@ impl Plugin for Oldplace {
                     ctx.info("  還沒有查過(到網頁的「古地名」查詢)");
                 }
                 for e in list {
-                    let first = e.spots.first().map(|s| format!("{} {}", s.era, s.modern)).unwrap_or_else(|| "(查不到)".into());
+                    let first =
+                        e.spots.first().map(|s| format!("{} {}", s.era, s.modern)).unwrap_or_else(|| "(查不到)".into());
                     ctx.info(format!("  {}  {first}", e.q));
                 }
             }
@@ -453,7 +475,11 @@ impl Plugin for Oldplace {
 
     fn web_card(&self) -> Option<Card> {
         let list = self.shared.list();
-        Some(Card::new().summary(if list.is_empty() { "還沒有查過".to_string() } else { format!("查過 {} 個", list.len()) }))
+        Some(Card::new().summary(if list.is_empty() {
+            "還沒有查過".to_string()
+        } else {
+            format!("查過 {} 個", list.len())
+        }))
     }
 
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}

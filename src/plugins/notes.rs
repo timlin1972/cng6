@@ -100,8 +100,7 @@ fn max_size(path: &str) -> usize {
 }
 
 fn is_note(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(s, e)| !s.is_empty() && EXTS.contains(&e.to_ascii_lowercase().as_str()))
+    name.rsplit_once('.').is_some_and(|(s, e)| !s.is_empty() && EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// 「共用/…」: 共用資料夾裡的路徑
@@ -145,10 +144,9 @@ fn strip_images(text: &str) -> String {
     let mut rest = text;
     while let Some(i) = rest.find("![") {
         let after = &rest[i + 2..];
-        let end = after
-            .find("](")
-            .filter(|&j| !after[..j].contains('\n'))
-            .and_then(|j| after[j + 2..].find(')').filter(|&k| !after[j + 2..j + 2 + k].contains('\n')).map(|k| j + 2 + k + 1));
+        let end = after.find("](").filter(|&j| !after[..j].contains('\n')).and_then(|j| {
+            after[j + 2..].find(')').filter(|&k| !after[j + 2..j + 2 + k].contains('\n')).map(|k| j + 2 + k + 1)
+        });
         match end {
             Some(e) => {
                 out.push_str(&rest[..i]);
@@ -229,10 +227,8 @@ fn replace_links(text: &str, olds: &[String], new: &str, new_path: &str) -> Stri
 /// 符合的地方前後一段文字(找不到時是開頭)
 fn snippet(text: &str, words: &[String]) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let folded: Vec<char> = chars
-        .iter()
-        .map(|c| crate::zhfold::fold(&c.to_string()).chars().next().unwrap_or(*c))
-        .collect();
+    let folded: Vec<char> =
+        chars.iter().map(|c| crate::zhfold::fold(&c.to_string()).chars().next().unwrap_or(*c)).collect();
     let pos = words.iter().find_map(|w| {
         let w: Vec<char> = w.chars().collect();
         (!w.is_empty() && w.len() <= folded.len())
@@ -254,10 +250,7 @@ fn snippet(text: &str, words: &[String]) -> String {
 
 impl Shared {
     pub fn new() -> Self {
-        Self {
-            dir: Arc::new(RwLock::new(DEFAULT_DIR.into())),
-            shared: SharedDir::new(),
-        }
+        Self { dir: Arc::new(RwLock::new(DEFAULT_DIR.into())), shared: SharedDir::new() }
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -364,7 +357,8 @@ impl Shared {
         let f = self.dir().join(PIN_FILE);
         let tmp = self.dir().join(".pinned.json.tmp");
         std::fs::create_dir_all(self.dir()).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, serde_json::to_string_pretty(pins).unwrap_or_default()).map_err(|e| format!("無法儲存釘選: {e}"))?;
+        std::fs::write(&tmp, serde_json::to_string_pretty(pins).unwrap_or_default())
+            .map_err(|e| format!("無法儲存釘選: {e}"))?;
         std::fs::rename(&tmp, &f).map_err(|e| format!("無法儲存釘選: {e}"))
     }
 
@@ -428,7 +422,8 @@ impl Shared {
         if data.len() > MAX_IMAGE {
             return Err("圖片太大(最多 20 MB)".into());
         }
-        let prefix = if shared_rest(note).is_some() { format!("{SHARED}/{ATTACH_DIR}") } else { ATTACH_DIR.to_string() };
+        let prefix =
+            if shared_rest(note).is_some() { format!("{SHARED}/{ATTACH_DIR}") } else { ATTACH_DIR.to_string() };
         let dir = self.abs(&prefix);
         std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾: {e}"))?;
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
@@ -708,7 +703,8 @@ impl Plugin for Notes {
         } else {
             format!("{} 個筆記", list.len())
         });
-        let rows: Vec<(String, String)> = list.iter().take(5).map(|n| (n.title.clone(), n.preview.chars().take(30).collect())).collect();
+        let rows: Vec<(String, String)> =
+            list.iter().take(5).map(|n| (n.title.clone(), n.preview.chars().take(30).collect())).collect();
         if !rows.is_empty() {
             card = card.table(rows);
         }

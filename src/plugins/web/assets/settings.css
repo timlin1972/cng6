@@ -187,15 +187,6 @@
   height: 22px;
 }
 
-.i-appearance { background: linear-gradient(180deg, #5e5ce6, #3634a3); }
-.i-wallpaper { background: linear-gradient(180deg, #64d2ff, #30b0c7); }
-.i-cli { background: linear-gradient(180deg, #3a3a3c, #1c1c1e); }
-.i-message { background: linear-gradient(180deg, #5ac8fa, #0a84ff); }
-.i-system { background: linear-gradient(180deg, #34c759, #248a3d); }
-.i-web { background: linear-gradient(180deg, #bf5af2, #8e44ad); }
-.i-panel { background: linear-gradient(180deg, #ff9f0a, #e07800); }
-.i-other { background: linear-gradient(180deg, #98989d, #6e6e73); }
-
 /* ---- 內容 ---- */
 .set-main {
   flex: 1;
@@ -682,10 +673,8 @@
 /* 預設桌布的縮圖: 和桌面相同的漸層 */
 .wp-thumb.wp-default {
   background:
-    radial-gradient(ellipse at 20% 15%, #6a5acd 0%, transparent 55%),
-    radial-gradient(ellipse at 85% 30%, #ff7eb3 0%, transparent 50%),
-    radial-gradient(ellipse at 60% 95%, #1fa2ff 0%, transparent 55%),
-    linear-gradient(135deg, #24243e 0%, #302b63 50%, #0f0c29 100%);
+    radial-gradient(ellipse at 20% 15%, #6a5acd 0%, transparent 55%), radial-gradient(ellipse at 85% 30%, #ff7eb3 0%, transparent 50%),
+    radial-gradient(ellipse at 60% 95%, #1fa2ff 0%, transparent 55%), linear-gradient(135deg, #24243e 0%, #302b63 50%, #0f0c29 100%);
 }
 
 .wp-tile:hover .wp-thumb {

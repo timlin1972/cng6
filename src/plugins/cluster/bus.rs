@@ -53,9 +53,7 @@ const CHUNK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// 可以轉過來的路徑(cluster 自己的 API 不行, 避免繞圈)
 fn allowed(path: &str) -> bool {
-    ["/api/", "/files/", "/books/", "/music/", "/wallpapers/"]
-        .iter()
-        .any(|p| path.starts_with(p))
+    ["/api/", "/files/", "/books/", "/music/", "/wallpapers/"].iter().any(|p| path.starts_with(p))
         && (!path.starts_with("/api/cluster") || path == "/api/cluster/send")
 }
 
@@ -77,18 +75,11 @@ const PASS_RES: &[&str] = &[
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Kind {
     /// 請求開始
-    Req {
-        method: String,
-        uri: String,
-        headers: Vec<(String, String)>,
-    },
+    Req { method: String, uri: String, headers: Vec<(String, String)> },
     /// 請求內容的一段
     Body,
     /// 回應開始
-    Res {
-        status: u16,
-        headers: Vec<(String, String)>,
-    },
+    Res { status: u16, headers: Vec<(String, String)> },
     /// 回應內容的一段
     Rbody,
     /// 收到第 seq 段(含)以前的了
@@ -149,16 +140,7 @@ pub struct Conn {
 
 impl Conn {
     pub fn new(client: AsyncClient, cipher: Arc<Cipher>, group: String, me: String) -> Self {
-        Self {
-            client,
-            cipher,
-            group,
-            me,
-            pacer: Arc::new(Mutex::new(Pacer {
-                tokens: BURST,
-                last: Instant::now(),
-            })),
-        }
+        Self { client, cipher, group, me, pacer: Arc::new(Mutex::new(Pacer { tokens: BURST, last: Instant::now() })) }
     }
 
     /// 等到可以送出 n bytes
@@ -185,10 +167,7 @@ impl Conn {
         }
         let topic = self.cipher.inbox_topic(&self.group, to);
         let payload = self.cipher.seal(&topic, &encode(h, data));
-        self.client
-            .publish(topic, QoS::AtLeastOnce, false, payload)
-            .await
-            .map_err(|e| e.to_string())
+        self.client.publish(topic, QoS::AtLeastOnce, false, payload).await.map_err(|e| e.to_string())
     }
 
     /// 不等待的送出(在同步的程式裡用, 只用在沒有資料的小訊息)
@@ -199,15 +178,7 @@ impl Conn {
     }
 
     fn header(&self, to: &str, id: &str, seq: u32, more: bool, kind: Kind) -> Header {
-        Header {
-            from: self.me.clone(),
-            to: to.to_string(),
-            id: id.to_string(),
-            ts: now(),
-            seq,
-            more,
-            kind,
-        }
+        Header { from: self.me.clone(), to: to.to_string(), id: id.to_string(), ts: now(), seq, more, kind }
     }
 }
 
@@ -237,18 +208,7 @@ impl<'a> Outgoing<'a> {
     /// head: 這段內容的開頭(請求的 Req 或回應的 Res)。broker 可能丟掉它,
     /// 對方一段都還沒確認時, 重送會連開頭一起送
     fn new(conn: &'a Conn, to: &'a str, id: &'a str, kind: Kind, fb: UnboundedReceiver<Fb>, head: Header) -> Self {
-        Self {
-            conn,
-            to,
-            id,
-            kind,
-            fb,
-            head,
-            buf: VecDeque::new(),
-            next: 1,
-            acked: 0,
-            resends: 0,
-        }
+        Self { conn, to, id, kind, fb, head, buf: VecDeque::new(), next: 1, acked: 0, resends: 0 }
     }
 
     async fn send_one(&self, seq: u32, more: bool, data: &[u8]) -> Result<(), String> {
@@ -270,11 +230,7 @@ impl<'a> Outgoing<'a> {
 
     async fn wait(&mut self) -> Result<(), String> {
         let unacked: usize = self.buf.iter().map(|(_, _, d)| d.len()).sum();
-        let after = if unacked <= SMALL {
-            (RESEND_SMALL * (self.resends + 1)).min(RESEND_AFTER)
-        } else {
-            RESEND_AFTER
-        };
+        let after = if unacked <= SMALL { (RESEND_SMALL * (self.resends + 1)).min(RESEND_AFTER) } else { RESEND_AFTER };
         match tokio::time::timeout(after, self.fb.recv()).await {
             Ok(Some(Fb::Ack(s))) => self.ack(s),
             Ok(Some(Fb::Nack(s))) => {
@@ -398,13 +354,7 @@ impl Bus {
         self.pending.lock().unwrap().insert(id.clone(), tx);
         let fb_key = format!("{to}:{id}");
         let fb = self.feedback_channel(&fb_key);
-        let guard = Pending {
-            bus: self.clone(),
-            conn: conn.clone(),
-            to: to.to_string(),
-            id: id.clone(),
-            done: false,
-        };
+        let guard = Pending { bus: self.clone(), conn: conn.clone(), to: to.to_string(), id: id.clone(), done: false };
 
         let (parts, body) = req.into_parts();
         let headers = parts
@@ -459,8 +409,7 @@ impl Bus {
             Kind::Err { msg } => return Err(msg),
             _ => return Err("回應格式錯誤".into()),
         };
-        let mut res = Response::builder()
-            .status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
+        let mut res = Response::builder().status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY));
         for (k, v) in headers {
             if let (Ok(k), Ok(v)) = (HeaderName::try_from(k), HeaderValue::try_from(v)) {
                 res = res.header(k, v);
@@ -524,14 +473,7 @@ impl Bus {
                     seen.insert(key.clone(), t);
                 }
                 let (tx, rx) = unbounded_channel();
-                self.serving.lock().unwrap().insert(
-                    key.clone(),
-                    Incoming {
-                        tx,
-                        next: 1,
-                        nacked: 0,
-                    },
-                );
+                self.serving.lock().unwrap().insert(key.clone(), Incoming { tx, next: 1, nacked: 0 });
                 let early = self.early.lock().unwrap().remove(&key);
                 let bus = self.clone();
                 let (from, id) = (h.from.clone(), h.id.clone());
@@ -554,23 +496,14 @@ impl Bus {
                 self.feedback.lock().unwrap().remove(&key);
             }
             Kind::Ack | Kind::Nack => {
-                let fb = if matches!(h.kind, Kind::Ack) {
-                    Fb::Ack(h.seq)
-                } else {
-                    Fb::Nack(h.seq)
-                };
+                let fb = if matches!(h.kind, Kind::Ack) { Fb::Ack(h.seq) } else { Fb::Nack(h.seq) };
                 if let Some(tx) = self.feedback.lock().unwrap().get(&key) {
                     let _ = tx.send(fb);
                 }
             }
             kind @ (Kind::Res { .. } | Kind::Rbody | Kind::Err { .. }) => {
                 if let Some(tx) = self.pending.lock().unwrap().get(&h.id) {
-                    let _ = tx.send(Piece {
-                        seq: h.seq,
-                        more: h.more,
-                        kind,
-                        data,
-                    });
+                    let _ = tx.send(Piece { seq: h.seq, more: h.more, kind, data });
                 }
             }
         }
@@ -626,8 +559,7 @@ impl Bus {
         if !h.more {
             serving.remove(key);
         }
-        }
-
+    }
 
     #[allow(clippy::too_many_arguments)]
     async fn serve(
@@ -651,9 +583,7 @@ impl Bus {
             let _ = conn.send(&from, &err(0, "這台還沒準備好網頁 API".into()), &[]).await;
             return;
         };
-        let mut req = Request::builder()
-            .method(Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET))
-            .uri(&uri);
+        let mut req = Request::builder().method(Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET)).uri(&uri);
         for (k, v) in &headers {
             if PASS_REQ.contains(&k.to_ascii_lowercase().as_str()) {
                 req = req.header(k.as_str(), v.as_str());
@@ -664,8 +594,7 @@ impl Bus {
             let _ = conn.send(&from, &err(0, "請求格式錯誤".into()), &[]).await;
             return;
         };
-        req.extensions_mut()
-            .insert(Peer(PeerAddr::Cluster(from.clone())));
+        req.extensions_mut().insert(Peer(PeerAddr::Cluster(from.clone())));
         // Router 不會失敗(錯誤型別是 Infallible)
         let res = match router.oneshot(req).await {
             Ok(r) => r,
@@ -682,16 +611,10 @@ impl Bus {
             &id,
             0,
             true,
-            Kind::Res {
-                status: parts.status.as_u16(),
-                headers: pass_headers(&parts.headers),
-            },
+            Kind::Res { status: parts.status.as_u16(), headers: pass_headers(&parts.headers) },
         );
         let fb = self.feedback_channel(&key);
-        let _cleanup = Cleanup {
-            bus: self.clone(),
-            key: key.clone(),
-        };
+        let _cleanup = Cleanup { bus: self.clone(), key: key.clone() };
         if conn.send(&from, &start, &[]).await.is_err() {
             return;
         }
@@ -732,12 +655,7 @@ impl Bus {
 fn test_drop(h: &Header) -> bool {
     static EVERY: OnceLock<u64> = OnceLock::new();
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let every = *EVERY.get_or_init(|| {
-        std::env::var("CNG6_TEST_DROP")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-    });
+    let every = *EVERY.get_or_init(|| std::env::var("CNG6_TEST_DROP").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
     if every > 0
         && matches!(h.kind, Kind::Body | Kind::Rbody)
         && (COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1).is_multiple_of(every)
@@ -747,12 +665,8 @@ fn test_drop(h: &Header) -> bool {
     // CNG6_TEST_DROP_HEAD=N: 丟掉每第 N 個開頭(Req / Res)
     static HEAD_EVERY: OnceLock<u64> = OnceLock::new();
     static HEAD_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let every = *HEAD_EVERY.get_or_init(|| {
-        std::env::var("CNG6_TEST_DROP_HEAD")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-    });
+    let every =
+        *HEAD_EVERY.get_or_init(|| std::env::var("CNG6_TEST_DROP_HEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
     every > 0
         && matches!(h.kind, Kind::Req { .. } | Kind::Res { .. })
         && (HEAD_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1).is_multiple_of(every)
@@ -797,11 +711,7 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         self.bus.pending.lock().unwrap().remove(&self.id);
-        self.bus
-            .feedback
-            .lock()
-            .unwrap()
-            .remove(&format!("{}:{}", self.to, self.id));
+        self.bus.feedback.lock().unwrap().remove(&format!("{}:{}", self.to, self.id));
         if !self.done {
             let h = self.conn.header(&self.to, &self.id, 0, false, Kind::Cancel);
             self.conn.try_send(&self.to, &h);
@@ -884,15 +794,8 @@ mod tests {
 
     #[test]
     fn frame_roundtrip() {
-        let h = Header {
-            from: "a".into(),
-            to: "b".into(),
-            id: "1".into(),
-            ts: 5,
-            seq: 2,
-            more: true,
-            kind: Kind::Rbody,
-        };
+        let h =
+            Header { from: "a".into(), to: "b".into(), id: "1".into(), ts: 5, seq: 2, more: true, kind: Kind::Rbody };
         let (h2, data) = decode(&encode(&h, b"xyz")).unwrap();
         assert_eq!((h2.from.as_str(), h2.seq, h2.more), ("a", 2, true));
         assert!(matches!(h2.kind, Kind::Rbody));

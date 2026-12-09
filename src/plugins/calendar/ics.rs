@@ -114,11 +114,14 @@ fn parse_rrule(v: &str) -> Option<Rrule> {
                     "MONTHLY" => Freq::Monthly,
                     "YEARLY" => Freq::Yearly,
                     _ => return None,
-                })
+                });
             }
             "INTERVAL" => r.interval = val.parse().ok().filter(|&n| n > 0)?,
             "COUNT" => r.count = val.parse().ok(),
-            "UNTIL" => r.until = parse_dt("", val).map(|(t, all_day)| if all_day { t + Duration::days(1) - Duration::seconds(1) } else { t }),
+            "UNTIL" => {
+                r.until = parse_dt("", val)
+                    .map(|(t, all_day)| if all_day { t + Duration::days(1) - Duration::seconds(1) } else { t });
+            }
             "BYDAY" => r.by_day = val.split(',').filter_map(weekday_num).collect(),
             _ => {}
         }
@@ -238,11 +241,13 @@ pub fn occurrences(ev: &IcsEvent, from: NaiveDate, to: NaiveDate) -> Vec<NaiveDa
         let more = match r.freq {
             Freq::Daily => push(start + Duration::days(k * step), &mut out),
             Freq::Weekly => {
-                let days = if r.by_day.is_empty() { vec![start.weekday().number_from_monday()] } else { r.by_day.clone() };
-                let monday = start - Duration::days(start.weekday().num_days_from_monday() as i64) + Duration::weeks(k * step);
+                let days =
+                    if r.by_day.is_empty() { vec![start.weekday().number_from_monday()] } else { r.by_day.clone() };
+                let monday =
+                    start - Duration::days(start.weekday().num_days_from_monday() as i64) + Duration::weeks(k * step);
                 let mut ok = true;
                 let mut days = days;
-                days.sort();
+                days.sort_unstable();
                 for d in days {
                     if !push(monday + Duration::days(d as i64 - 1), &mut out) {
                         ok = false;
@@ -298,15 +303,27 @@ mod tests {
         assert_eq!(occurrences(&evs[0], d("2026-12-01"), d("2026-12-31")).len(), 1);
         assert!(occurrences(&evs[0], d("2026-12-26"), d("2026-12-31")).is_empty());
         // 每週二、四共 4 次, 12/3 跳過
-        let days: Vec<String> = occurrences(&evs[1], d("2026-11-01"), d("2027-01-31")).iter().map(|t| t.date().to_string()).collect();
+        let days: Vec<String> =
+            occurrences(&evs[1], d("2026-11-01"), d("2027-01-31")).iter().map(|t| t.date().to_string()).collect();
         // (時區: 測試機器的本地時間, 這裡只比日期)
         assert_eq!(days.len(), 3, "{days:?}");
         let r = parse_rrule("FREQ=MONTHLY;INTERVAL=2;UNTIL=20270401").unwrap();
-        let e = IcsEvent { rrule: Some(r), start: d("2026-01-31").and_hms_opt(9, 0, 0).unwrap(), end: None, ..evs[0].clone() };
-        let days: Vec<String> = occurrences(&e, d("2026-01-01"), d("2027-12-31")).iter().map(|t| t.date().to_string()).collect();
+        let e = IcsEvent {
+            rrule: Some(r),
+            start: d("2026-01-31").and_hms_opt(9, 0, 0).unwrap(),
+            end: None,
+            ..evs[0].clone()
+        };
+        let days: Vec<String> =
+            occurrences(&e, d("2026-01-01"), d("2027-12-31")).iter().map(|t| t.date().to_string()).collect();
         // 31 號: 沒有 31 號的月份跳過
         assert_eq!(days, ["2026-01-31", "2026-03-31", "2026-05-31", "2026-07-31", "2027-01-31", "2027-03-31"]);
-        let y = IcsEvent { rrule: parse_rrule("FREQ=YEARLY"), start: d("2020-03-05").and_hms_opt(0, 0, 0).unwrap(), end: None, ..evs[0].clone() };
+        let y = IcsEvent {
+            rrule: parse_rrule("FREQ=YEARLY"),
+            start: d("2020-03-05").and_hms_opt(0, 0, 0).unwrap(),
+            end: None,
+            ..evs[0].clone()
+        };
         assert_eq!(occurrences(&y, d("2026-01-01"), d("2026-12-31")).len(), 1);
     }
 }

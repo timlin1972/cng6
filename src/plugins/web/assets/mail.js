@@ -6,16 +6,9 @@
 "use strict";
 
 const MailApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const enc = encodeURIComponent;
   const qs = (o) => new URLSearchParams(o).toString();
-  const svg = (d) =>
-    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const ICON = {
     back: svg(`<path d="M15 5l-7 7 7 7"/>`),
     refresh: svg(`<path d="M20 11a8 8 0 0 0-14.9-3.9"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3.9"/><path d="M20 20v-4h-4"/>`),
@@ -256,9 +249,7 @@ const MailApp = (() => {
     }
 
     function renderAccounts() {
-      acctSel.replaceChildren(
-        ...accounts.map((a) => new Option(`${a.name}${a.unread ? ` (${a.unread})` : ""}`, a.name)),
-      );
+      acctSel.replaceChildren(...accounts.map((a) => new Option(`${a.name}${a.unread ? ` (${a.unread})` : ""}`, a.name)));
       acctSel.hidden = accounts.length < 2;
       if (acct) acctSel.value = acct;
       const a = accounts.find((x) => x.name === acct);
@@ -342,7 +333,11 @@ const MailApp = (() => {
     folderSel.onchange = () => {
       const v = folderSel.value;
       if (v.startsWith("l:")) choose(null, v.slice(2));
-      else choose(FOLDERS.find((f) => `f:${f.key}` === v), null);
+      else
+        choose(
+          FOLDERS.find((f) => `f:${f.key}` === v),
+          null,
+        );
     };
 
     function choose(f, l) {
@@ -738,17 +733,20 @@ const MailApp = (() => {
       const inTrash = folder.special === "trash" && !label;
       const out = !m.inbox && !inTrash;
       bar.append(
-        out || inTrash
-          ? toolButton(ICON.inbox, "移到收件匣", () => act(m, "inbox"))
-          : toolButton(ICON.archive, "封存", () => act(m, "archive")),
+        out || inTrash ? toolButton(ICON.inbox, "移到收件匣", () => act(m, "inbox")) : toolButton(ICON.archive, "封存", () => act(m, "archive")),
         inTrash ? h("span") : toolButton(ICON.trash, "刪除", () => act(m, "trash")),
         toolButton(ICON.unread, "標為未讀", () => act(m, "unread")),
-        toolButton(ICON.star, m.starred ? "取消星號" : "加上星號", async (e) => {
-          m.starred = !m.starred;
-          e.currentTarget.classList.toggle("on", m.starred);
-          itemsEl.querySelector(`.ml-row[data-id="${m.id}"] .ml-star`)?.classList.toggle("on", m.starred);
-          await op([m.id], m.starred ? "star" : "unstar");
-        }, m.starred ? "on ml-starbtn" : "ml-starbtn"),
+        toolButton(
+          ICON.star,
+          m.starred ? "取消星號" : "加上星號",
+          async (e) => {
+            m.starred = !m.starred;
+            e.currentTarget.classList.toggle("on", m.starred);
+            itemsEl.querySelector(`.ml-row[data-id="${m.id}"] .ml-star`)?.classList.toggle("on", m.starred);
+            await op([m.id], m.starred ? "star" : "unstar");
+          },
+          m.starred ? "on ml-starbtn" : "ml-starbtn",
+        ),
       );
       const a = accounts.find((x) => x.name === acct);
       const gmail = h("a", "ml-btn");
@@ -942,7 +940,7 @@ const MailApp = (() => {
     // 在附件預覽裡問 PDF 的密碼; 勾「記住」才會存在這台(發票掃描也會用到)
     function askPassword(body, wrong, canRemember, savedWrong) {
       return new Promise((resolve, reject) => {
-          body.querySelector(".ml-pw")?.remove();
+        body.querySelector(".ml-pw")?.remove();
         const f = h("form", "ml-pw");
         f.innerHTML = `
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
@@ -1270,7 +1268,10 @@ const MailApp = (() => {
         box.append(h("h4", "", "手機列表滑動"));
         const sw = h("div", "ml-swipe-set");
         const names = { none: "不動作", archive: "封存", trash: "刪除", read: "已讀 / 未讀", star: "星號" };
-        for (const [k, title] of [["left", "往左滑"], ["right", "往右滑"]]) {
+        for (const [k, title] of [
+          ["left", "往左滑"],
+          ["right", "往右滑"],
+        ]) {
           const lab = h("label", "", title);
           const sel = document.createElement("select");
           for (const [v, n] of Object.entries(names)) sel.append(new Option(n, v));
@@ -1342,24 +1343,19 @@ const MailApp = (() => {
     $(".ml-accounts").onclick = openAccounts;
 
     // ---- 其他 ----
-    let toastTimer = null;
     function toast(text, ok = true) {
       let t = root.querySelector(".ml-toast");
       if (!t) {
         t = h("div", "ml-toast");
         root.append(t);
       }
-      t.textContent = text;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+      flash(t, text, ok, 2400);
     }
 
     searchBox.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         search = searchBox.value.trim();
-          closeReader();
+        closeReader();
         loadList();
       }
     });

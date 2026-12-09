@@ -8,13 +8,6 @@
 "use strict";
 
 const AiApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   const ICON = {
     plus: `<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
     send: `<svg viewBox="0 0 24 24"><path d="M5 12l14-7-5 15-3-6-6-2z"/></svg>`,
@@ -63,7 +56,12 @@ const AiApp = (() => {
     const out = [];
     let i = 0;
     const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
-    const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+    const cells = (l) =>
+      l
+        .trim()
+        .replace(/^\||\|$/g, "")
+        .split("|")
+        .map((c) => inline(c.trim()));
     while (i < lines.length) {
       const l = lines[i];
       let m;
@@ -72,7 +70,9 @@ const AiApp = (() => {
         i++;
         while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
         i++;
-        out.push(`<div class="ai-code"><div class="ai-code-head"><span>${esc(m[1] || "")}</span><button class="ai-copy" type="button">複製</button></div><pre><code>${esc(buf.join("\n"))}</code></pre></div>`);
+        out.push(
+          `<div class="ai-code"><div class="ai-code-head"><span>${esc(m[1] || "")}</span><button class="ai-copy" type="button">複製</button></div><pre><code>${esc(buf.join("\n"))}</code></pre></div>`,
+        );
         continue;
       }
       if (/^\s*$/.test(l)) {
@@ -95,9 +95,11 @@ const AiApp = (() => {
         i += 2;
         const rows = [];
         while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
-        out.push(`<div class="ai-table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows
-          .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`)
-          .join("")}</tbody></table></div>`);
+        out.push(
+          `<div class="ai-table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows
+            .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`)
+            .join("")}</tbody></table></div>`,
+        );
         continue;
       }
       if (/^\s*>/.test(l)) {
@@ -460,16 +462,20 @@ const AiApp = (() => {
         if (!mobile) input.focus();
         return;
       }
-      unfollow = follow(id, (c) => {
-        if (current !== id) return;
-        view = c;
-        renderChat();
-      }, (e) => {
-        if (/找不到/.test(e.message)) {
-          openChat(null);
-          return false;
-        }
-      });
+      unfollow = follow(
+        id,
+        (c) => {
+          if (current !== id) return;
+          view = c;
+          renderChat();
+        },
+        (e) => {
+          if (/找不到/.test(e.message)) {
+            openChat(null);
+            return false;
+          }
+        },
+      );
     }
 
     function updateSend() {
@@ -723,7 +729,12 @@ const AiApp = (() => {
 
     // ---- 定時任務 ----
     const TEMPLATES = [
-      { name: "早安摘要", time: "07:30", days: "", prompt: "整理今天的重點給我: 今天的行程、今天到期或過期的待辦、今天的天氣(要不要帶傘)、最近一天重要的未讀郵件。用條列, 簡短。" },
+      {
+        name: "早安摘要",
+        time: "07:30",
+        days: "",
+        prompt: "整理今天的重點給我: 今天的行程、今天到期或過期的待辦、今天的天氣(要不要帶傘)、最近一天重要的未讀郵件。用條列, 簡短。",
+      },
       { name: "下班前提醒", time: "17:30", days: "1,2,3,4,5", prompt: "看一下明天的行程和明天到期的待辦, 提醒我今天下班前要準備什麼。" },
       { name: "每週回顧", time: "20:00", days: "7", prompt: "回顧這週: 完成了哪些待辦、還有哪些沒完成的待辦, 下週有哪些行程。最後給我下週的三個重點建議。" },
     ];
@@ -766,10 +777,11 @@ const AiApp = (() => {
             b.onclick = fn;
             acts.append(b);
           };
-          if (t.chat) add("看結果", () => {
-            overlay.hidden = true;
-            openChat(t.chat);
-          });
+          if (t.chat)
+            add("看結果", () => {
+              overlay.hidden = true;
+              openChat(t.chat);
+            });
           add("立即執行", async () => {
             try {
               const d = await req(`/api/ai/tasks/${t.id}/run`, { method: "POST" });
@@ -790,15 +802,19 @@ const AiApp = (() => {
             }
           });
           add("編輯", () => paintForm(t));
-          add("刪除", async () => {
-            if (!confirm(`刪除定時任務「${t.name}」?`)) return;
-            try {
-              await req(`/api/ai/tasks/${t.id}`, { method: "DELETE" });
-              paintList();
-            } catch (e) {
-              toast(e.message, false);
-            }
-          }, "danger");
+          add(
+            "刪除",
+            async () => {
+              if (!confirm(`刪除定時任務「${t.name}」?`)) return;
+              try {
+                await req(`/api/ai/tasks/${t.id}`, { method: "DELETE" });
+                paintList();
+              } catch (e) {
+                toast(e.message, false);
+              }
+            },
+            "danger",
+          );
           row.append(txt, acts);
           list.append(row);
         }
@@ -850,10 +866,11 @@ const AiApp = (() => {
           week.hidden = v !== "custom";
           if (v !== "custom") setDays(v ? v.split(",").map(Number) : []);
         };
-        if (!t) q(".ai-t-tpl").onchange = () => {
-          const x = TEMPLATES[q(".ai-t-tpl").value];
-          if (x) fill(x);
-        };
+        if (!t)
+          q(".ai-t-tpl").onchange = () => {
+            const x = TEMPLATES[q(".ai-t-tpl").value];
+            if (x) fill(x);
+          };
         q(".ai-cancel").onclick = paintList;
         form.onsubmit = async (e) => {
           e.preventDefault();

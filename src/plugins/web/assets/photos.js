@@ -13,12 +13,6 @@
 "use strict";
 
 const PhotosApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const enc = encodeURIComponent;
   const thumbUrl = (p, size) => `/photos/thumb?path=${enc(p.path)}&size=${size}&v=${p.mtime}`;
   const fileUrl = (p) => `/photos/file?path=${enc(p.path)}`;
@@ -163,14 +157,8 @@ const PhotosApp = (() => {
     let selecting = false;
     const selected = new Set();
 
-    let toastTimer = null;
     function toast(msg, ok = true) {
-      const t = $(".ph-toast");
-      t.textContent = msg;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 3000);
+      flash($(".ph-toast"), msg, ok, 3000);
     }
 
     async function load(force = false) {
@@ -331,10 +319,10 @@ const PhotosApp = (() => {
         const msg = searchEl.value.trim()
           ? "找不到符合的照片"
           : open
-          ? open.kind === "user"
-            ? "這個相簿還沒有照片。到「照片」按「選取」, 選好後按「加入相簿」"
-            : "沒有照片"
-          : `${root.dataset.dir || "photos"} 資料夾裡還沒有照片(支援 JPG、PNG、WebP、GIF、HEIC 與 MOV、MP4 影片)。按「上傳」加入照片`;
+            ? open.kind === "user"
+              ? "這個相簿還沒有照片。到「照片」按「選取」, 選好後按「加入相簿」"
+              : "沒有照片"
+            : `${root.dataset.dir || "photos"} 資料夾裡還沒有照片(支援 JPG、PNG、WebP、GIF、HEIC 與 MOV、MP4 影片)。按「上傳」加入照片`;
         body.append(h("div", "ph-empty", msg));
         return;
       }
@@ -764,8 +752,12 @@ const PhotosApp = (() => {
         if (d.deleted) {
           // 重新讀一次(失敗的還會在; 相簿裡的也拿掉了)
           const [r2, ra] = await Promise.all([
-            fetch("/api/photos", { cache: "no-store" }).then((x) => x.json()).catch(() => null),
-            fetch("/api/photos/albums", { cache: "no-store" }).then((x) => x.json()).catch(() => null),
+            fetch("/api/photos", { cache: "no-store" })
+              .then((x) => x.json())
+              .catch(() => null),
+            fetch("/api/photos/albums", { cache: "no-store" })
+              .then((x) => x.json())
+              .catch(() => null),
           ]);
           items = r2 ? r2.items : items.filter((p) => !paths.includes(p.path));
           lastKey = JSON.stringify(items.map((p) => [p.path, p.mtime]));

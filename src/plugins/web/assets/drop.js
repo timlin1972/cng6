@@ -9,12 +9,6 @@
 "use strict";
 
 const DropApp = (() => {
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
   const DEV_KEY = "cng6.drop.dev";
   const NAME_KEY = "cng6.drop.name";
   const ICON = {
@@ -122,14 +116,8 @@ const DropApp = (() => {
     let endpoint = "";
     if (window.CNG6Push && CNG6Push.endpoint) CNG6Push.endpoint().then((e) => (endpoint = e));
 
-    let toastTimer = null;
     function toast(msg, ok = true) {
-      const t = $(".dp-toast");
-      t.textContent = msg;
-      t.dataset.ok = ok;
-      t.classList.add("show");
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+      flash($(".dp-toast"), msg, ok, 2400);
     }
     const paintMe = () => ($(".dp-me").textContent = `這台: ${me.name} ✎`);
     paintMe();
@@ -161,7 +149,15 @@ const DropApp = (() => {
     function render() {
       list.replaceChildren();
       if (!items.length) {
-        list.append(h("div", "dp-empty", mobile ? "還沒有內容。輸入文字, 或按左下的迴紋針傳檔案; 在其他 App 按「分享」也可以傳到這裡" : "還沒有內容。輸入文字、貼上圖片(Ctrl+V)或把檔案拖進來, 其他裝置打開「互傳」就收得到"));
+        list.append(
+          h(
+            "div",
+            "dp-empty",
+            mobile
+              ? "還沒有內容。輸入文字, 或按左下的迴紋針傳檔案; 在其他 App 按「分享」也可以傳到這裡"
+              : "還沒有內容。輸入文字、貼上圖片(Ctrl+V)或把檔案拖進來, 其他裝置打開「互傳」就收得到",
+          ),
+        );
         return;
       }
       let lastDay = "";
@@ -295,7 +291,20 @@ const DropApp = (() => {
         x.upload.onprogress = (e) => {
           if (e.lengthComputable) onProgress(e.loaded);
         };
-        x.onload = () => (x.status >= 200 && x.status < 300 ? ok() : fail(new Error((() => { try { return JSON.parse(x.responseText).error; } catch { return x.responseText || `HTTP ${x.status}`; } })())));
+        x.onload = () =>
+          x.status >= 200 && x.status < 300
+            ? ok()
+            : fail(
+                new Error(
+                  (() => {
+                    try {
+                      return JSON.parse(x.responseText).error;
+                    } catch {
+                      return x.responseText || `HTTP ${x.status}`;
+                    }
+                  })(),
+                ),
+              );
         x.onerror = () => fail(new Error("連線中斷"));
         x.onabort = () => fail(new Error("已取消"));
         x.send(f);
@@ -356,7 +365,17 @@ const DropApp = (() => {
       const files = [...(e.clipboardData ? e.clipboardData.files : [])];
       if (!files.length) return;
       e.preventDefault();
-      sendFiles(files.map((f) => (f.name && f.name !== "image.png" ? f : new File([f], `貼上的圖片 ${new Date().toLocaleString("zh-TW", { hour12: false }).replace(/[/:]/g, "-")}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type }))));
+      sendFiles(
+        files.map((f) =>
+          f.name && f.name !== "image.png"
+            ? f
+            : new File(
+                [f],
+                `貼上的圖片 ${new Date().toLocaleString("zh-TW", { hour12: false }).replace(/[/:]/g, "-")}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`,
+                { type: f.type },
+              ),
+        ),
+      );
     });
     // 拖檔案進來
     let depth = 0;

@@ -13,9 +13,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::webui::WebMeta;
 
-use crate::plugin::{
-    Action, Ctx, Event, PanelRect, Plugin, SettingRow, complete_from_help, panel_block,
-};
+use crate::plugin::{Action, Ctx, Event, PanelRect, Plugin, SettingRow, complete_from_help, panel_block};
 
 pub struct SettingsPanel {
     rows: Vec<SettingRow>,
@@ -27,12 +25,7 @@ pub struct SettingsPanel {
 
 impl SettingsPanel {
     pub fn new() -> Self {
-        Self {
-            rows: Vec::new(),
-            selected: 0,
-            offset: 0,
-            editing: None,
-        }
+        Self { rows: Vec::new(), selected: 0, offset: 0, editing: None }
     }
 
     fn find(&self, key: &str) -> Option<&SettingRow> {
@@ -70,26 +63,14 @@ impl Plugin for SettingsPanel {
     }
 
     fn default_rect(&self) -> PanelRect {
-        PanelRect {
-            x1: 50,
-            y1: 0,
-            x2: 100,
-            y2: 50,
-        }
+        PanelRect { x1: 50, y1: 0, x2: 100, y2: 50 }
     }
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["get" | "set" | "reset"] => self
-                .rows
-                .iter()
-                .map(|r| (r.key.clone(), r.desc.clone()))
-                .collect(),
+            ["get" | "set" | "reset"] => self.rows.iter().map(|r| (r.key.clone(), r.desc.clone())).collect(),
             ["set", key, ..] => match self.find(key) {
-                Some(r) => vec![(
-                    "<value>".into(),
-                    format!("目前: {}  預設: {}", r.value, r.default),
-                )],
+                Some(r) => vec![("<value>".into(), format!("目前: {}  預設: {}", r.value, r.default))],
                 None => Vec::new(),
             },
             _ => complete_from_help(&self.help(), args),
@@ -210,11 +191,7 @@ impl Plugin for SettingsPanel {
             .map(|(i, r)| {
                 let changed = r.value != r.default;
                 let pad = " ".repeat(key_w - r.key.width());
-                let value_style = if changed {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                };
+                let value_style = if changed { Style::default().fg(Color::Yellow) } else { Style::default() };
                 let mut line = Line::from(vec![
                     Span::styled(format!("{}{pad}", r.key), Style::default().fg(Color::Cyan)),
                     Span::raw("  "),
@@ -228,10 +205,7 @@ impl Plugin for SettingsPanel {
             })
             .collect();
         if self.rows.is_empty() {
-            lines.push(Line::styled(
-                "(沒有設定)",
-                Style::default().fg(Color::DarkGray),
-            ));
+            lines.push(Line::styled("(沒有設定)", Style::default().fg(Color::DarkGray)));
         }
         while lines.len() < list_h {
             lines.push(Line::default());
@@ -255,10 +229,7 @@ impl Plugin for SettingsPanel {
                 frame.set_cursor_position((cx.min(inner.right().saturating_sub(1)), cy));
             }
         } else if let Some(r) = selected.filter(|_| focused) {
-            lines.push(Line::styled(
-                r.desc.clone(),
-                Style::default().fg(Color::DarkGray),
-            ));
+            lines.push(Line::styled(r.desc.clone(), Style::default().fg(Color::DarkGray)));
             lines.push(Line::styled(
                 format!("預設: {}   Enter 編輯  r 恢復預設  ? 說明", r.default),
                 Style::default().fg(Color::DarkGray),

@@ -62,7 +62,7 @@ pub fn parse_time(s: &str) -> Result<String, String> {
 /// 星期幾: 「每天」「平日」「週末」「週一三五」「一,三」或數字陣列
 pub fn parse_days(v: &serde_json::Value) -> Result<Vec<u32>, String> {
     let mut days: Vec<u32> = match v {
-        serde_json::Value::Array(a) => a.iter().filter_map(|x| x.as_u64()).map(|x| x as u32).collect(),
+        serde_json::Value::Array(a) => a.iter().filter_map(serde_json::Value::as_u64).map(|x| x as u32).collect(),
         serde_json::Value::String(s) => {
             let s = s.trim().replace(['週', '周', '星', '期', '禮', '拜', '每', ',', '，', '、', ' '], "");
             match s.as_str() {
@@ -85,7 +85,7 @@ pub fn parse_days(v: &serde_json::Value) -> Result<Vec<u32>, String> {
     if days.iter().any(|d| !(1..=7).contains(d)) {
         return Err("星期幾要是 1~7".into());
     }
-    days.sort();
+    days.sort_unstable();
     days.dedup();
     if days.len() == 7 {
         days.clear();

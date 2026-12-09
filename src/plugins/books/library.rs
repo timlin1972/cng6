@@ -53,8 +53,7 @@ pub fn is_safe_name(name: &str) -> bool {
 const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"];
 
 fn is_image(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(_, e)| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
+    name.rsplit_once('.').is_some_and(|(_, e)| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// 自然排序: "p2.jpg" < "p10.jpg"
@@ -184,28 +183,12 @@ impl Library {
                     return fallback(Content::Converting { error: err });
                 }
                 match epub::parse(&epath) {
-                    Ok(EpubInfo {
-                        title,
-                        author,
-                        direction,
-                        chapters,
-                        toc,
-                        cover,
-                        ..
-                    }) => Parsed {
+                    Ok(EpubInfo { title, author, direction, chapters, toc, cover, .. }) => Parsed {
                         mtime,
-                        title: if title.is_empty() {
-                            stem(file).to_string()
-                        } else {
-                            title
-                        },
+                        title: if title.is_empty() { stem(file).to_string() } else { title },
                         author,
                         cover,
-                        content: Content::Epub {
-                            direction,
-                            chapters,
-                            toc,
-                        },
+                        content: Content::Epub { direction, chapters, toc },
                         txt: None,
                         pages: Vec::new(),
                     },
@@ -345,10 +328,7 @@ impl Library {
 
     /// 用 Calibre 轉成 EPUB(會花一點時間, 在背景 thread 執行)
     pub fn convert(&self, dir: &Path, file: &str) -> Result<(), String> {
-        self.converting
-            .lock()
-            .unwrap()
-            .insert(file.to_string(), None);
+        self.converting.lock().unwrap().insert(file.to_string(), None);
         let out = Self::converted_path(dir, file);
         let result = (|| {
             std::fs::create_dir_all(dir.join(CACHE_DIR)).map_err(|e| e.to_string())?;

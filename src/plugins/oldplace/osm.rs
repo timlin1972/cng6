@@ -43,7 +43,7 @@ fn wait_turn() {
     if let Some(t) = *last {
         let since = t.elapsed();
         if since < GAP {
-            std::thread::sleep(GAP - since);
+            std::thread::sleep(GAP.saturating_sub(since));
         }
     }
     *last = Some(Instant::now());
@@ -73,7 +73,7 @@ fn search(q: &str, threshold: f64) -> Result<Vec<Value>, String> {
 fn center(r: &Value) -> Option<(f64, f64)> {
     let b = r["boundingbox"].as_array()?;
     let f = |i: usize| b.get(i).and_then(|x| x.as_str()).and_then(|x| x.parse::<f64>().ok());
-    Some(((f(0)? + f(1)?) / 2.0, (f(2)? + f(3)?) / 2.0))
+    Some((f64::midpoint(f(0)?, f(1)?), f64::midpoint(f(2)?, f(3)?)))
 }
 
 /// 從搜尋結果挑一個: 種類對、離 `near` 夠近、不要太大

@@ -34,15 +34,11 @@ impl fmt::Display for Device {
 ///
 /// 平板(Android 平板、iPadOS)通常會被判斷為 PC, 符合「大畫面」的分類。
 pub fn detect_device(query: Option<&str>, ch_mobile: Option<&str>, user_agent: &str) -> Device {
-    let forced =
-        query
-            .into_iter()
-            .flat_map(|q| q.split('&'))
-            .find_map(|kv| match kv.split_once('=') {
-                Some(("device", "pc")) => Some(Device::Pc),
-                Some(("device", "mobile")) => Some(Device::Mobile),
-                _ => None,
-            });
+    let forced = query.into_iter().flat_map(|q| q.split('&')).find_map(|kv| match kv.split_once('=') {
+        Some(("device", "pc")) => Some(Device::Pc),
+        Some(("device", "mobile")) => Some(Device::Mobile),
+        _ => None,
+    });
     if let Some(d) = forced {
         return d;
     }
@@ -51,11 +47,7 @@ pub fn detect_device(query: Option<&str>, ch_mobile: Option<&str>, user_agent: &
         Some("?0") => return Device::Pc,
         _ => {}
     }
-    if user_agent.contains("Mobi") {
-        Device::Mobile
-    } else {
-        Device::Pc
-    }
+    if user_agent.contains("Mobi") { Device::Mobile } else { Device::Pc }
 }
 
 /// PC 版桌面(Dock + 視窗), 編譯時嵌入程式
@@ -63,6 +55,7 @@ const DESKTOP_HTML: &str = include_str!("assets/desktop.html");
 const DESKTOP_CSS: &str = include_str!("assets/desktop.css");
 const DESKTOP_JS: &str = include_str!("assets/desktop.js");
 const APPS_CSS: &str = include_str!("assets/apps.css");
+const COMMON_JS: &str = include_str!("assets/common.js");
 const APPS_JS: &str = include_str!("assets/apps.js");
 /// 手機版
 const MOBILE_HTML: &str = include_str!("assets/mobile.html");
@@ -70,7 +63,14 @@ const MOBILE_CSS: &str = include_str!("assets/mobile.css");
 const MOBILE_JS: &str = include_str!("assets/mobile.js");
 /// 音樂(PC 與手機共用)
 const MUSIC_CSS: &str = include_str!("assets/music.css");
-const MUSIC_JS: &str = include_str!("assets/music.js");
+// 音樂: 播放器、歌詞在前面, 畫面(music.js)在最後
+const MUSIC_JS: &str = concat!(
+    include_str!("assets/music-player.js"),
+    "\n",
+    include_str!("assets/music-lyrics.js"),
+    "\n",
+    include_str!("assets/music.js")
+);
 /// 天氣(PC 與手機共用)
 const WEATHER_CSS: &str = include_str!("assets/weather.css");
 const WEATHER_JS: &str = include_str!("assets/weather.js");
@@ -98,12 +98,57 @@ const NOTES_CSS: &str = concat!(include_str!("assets/notes.css"), "\n", include_
 const CALENDAR_CSS: &str = include_str!("assets/calendar.css");
 const DROP_CSS: &str = include_str!("assets/drop.css");
 const DROP_JS: &str = include_str!("assets/drop.js");
-const ASSETS_CSS: &str = include_str!("assets/assets.css");
-const ASSETS_JS: &str = include_str!("assets/assets.js");
+// 資產的 CSS 照原本的順序接起來(後面的規則會蓋過前面的, 順序不能換)
+const ASSETS_CSS: &str = concat!(
+    include_str!("assets/assets.css"),
+    "\n",
+    include_str!("assets/assets-import.css"),
+    "\n",
+    include_str!("assets/assets-mobile.css"),
+    "\n",
+    include_str!("assets/assets-report.css"),
+    "\n",
+    include_str!("assets/assets-accounts.css"),
+    "\n",
+    include_str!("assets/assets-stock.css")
+);
+// 資產: 共用工具在最前面, 主程式(assets.js)在最後, 中間是拆出去的各個畫面
+const ASSETS_JS: &str = concat!(
+    include_str!("assets/assets-util.js"),
+    "\n",
+    include_str!("assets/assets-crop.js"),
+    "\n",
+    include_str!("assets/assets-import.js"),
+    "\n",
+    include_str!("assets/assets-stock.js"),
+    "\n",
+    include_str!("assets/assets-report.js"),
+    "\n",
+    include_str!("assets/assets.js")
+);
 const OLDPLACE_CSS: &str = include_str!("assets/oldplace.css");
 const OLDPLACE_JS: &str = include_str!("assets/oldplace.js");
 const CALENDAR_JS: &str = include_str!("assets/calendar.js");
-const NOTES_JS: &str = concat!(include_str!("assets/notes-board.js"), "\n", include_str!("assets/notes.js"));
+// 筆記: 白板的資料模型在最前面, 白板拆出去的各部分, 白板主程式, 最後是筆記
+const NOTES_JS: &str = concat!(
+    include_str!("assets/notes-board-model.js"),
+    "\n",
+    include_str!("assets/notes-board-layers.js"),
+    "\n",
+    include_str!("assets/notes-board-clip.js"),
+    "\n",
+    include_str!("assets/notes-board-text.js"),
+    "\n",
+    include_str!("assets/notes-board-images.js"),
+    "\n",
+    include_str!("assets/notes-board-snap.js"),
+    "\n",
+    include_str!("assets/notes-board-export.js"),
+    "\n",
+    include_str!("assets/notes-board.js"),
+    "\n",
+    include_str!("assets/notes.js")
+);
 /// 相簿(PC 與手機共用)
 const PHOTOS_CSS: &str = include_str!("assets/photos.css");
 const PHOTOS_JS: &str = include_str!("assets/photos.js");
@@ -125,10 +170,10 @@ const SHELL_JS: &str = include_str!("assets/shell.js");
 const SETTINGS_CSS: &str = include_str!("assets/settings.css");
 const SETTINGS_JS: &str = include_str!("assets/settings.js");
 
-/// apps.js 前面加上 ZhFold(繁簡不分的搜尋), 各 App 都可以用
+/// apps.js 前面加上 ZhFold(繁簡不分的搜尋)和共用小工具(common.js), 各 App 都可以用
 fn apps_js() -> &'static str {
     static JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    JS.get_or_init(|| format!("{}\n{APPS_JS}", crate::zhfold::js()))
+    JS.get_or_init(|| format!("{}\n{COMMON_JS}\n{APPS_JS}", crate::zhfold::js()))
 }
 
 /// 依裝置產生頁面
@@ -273,10 +318,7 @@ pub fn assets_version() -> &'static str {
 }
 
 fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -285,8 +327,10 @@ mod tests {
 
     const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
     const ANDROID: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
-    const ANDROID_TABLET: &str = "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
-    const WINDOWS: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    const ANDROID_TABLET: &str =
+        "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    const WINDOWS: &str =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
     #[test]
     fn base64_encode() {
@@ -308,17 +352,8 @@ mod tests {
         assert_eq!(detect_device(None, Some("?1"), WINDOWS), Device::Mobile);
         assert_eq!(detect_device(None, Some("?0"), ANDROID), Device::Pc);
         // 網址參數優先於全部
-        assert_eq!(
-            detect_device(Some("a=1&device=pc"), Some("?1"), IPHONE),
-            Device::Pc
-        );
-        assert_eq!(
-            detect_device(Some("device=mobile"), None, WINDOWS),
-            Device::Mobile
-        );
-        assert_eq!(
-            detect_device(Some("device=xx"), None, IPHONE),
-            Device::Mobile
-        );
+        assert_eq!(detect_device(Some("a=1&device=pc"), Some("?1"), IPHONE), Device::Pc);
+        assert_eq!(detect_device(Some("device=mobile"), None, WINDOWS), Device::Mobile);
+        assert_eq!(detect_device(Some("device=xx"), None, IPHONE), Device::Mobile);
     }
 }

@@ -1,0 +1,3 @@
+# cargo fmt 的設定: 一行最多 120 字, 短的東西盡量放同一行(和原本的寫法接近)
+max_width = 120
+use_small_heuristics = "Max"

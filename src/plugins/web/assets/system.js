@@ -33,14 +33,6 @@ const SystemApp = (() => {
   }
   const fmtClock = (t) => new Date(t).toLocaleTimeString("zh-TW", { hour12: false });
 
-  // 標籤是外部資料, 一律用 textContent
-  function h(tag, cls, text) {
-    const el = document.createElement(tag);
-    if (cls) el.className = cls;
-    if (text != null) el.textContent = text;
-    return el;
-  }
-
   const css = (el, name) => getComputedStyle(el).getPropertyValue(name).trim();
 
   // 狀態: 依門檻回傳 good / warning / critical
@@ -89,14 +81,7 @@ const SystemApp = (() => {
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 0; i < n - 1; i++) {
       const d = dx[i] / 3;
-      ctx.bezierCurveTo(
-        pts[i][0] + d,
-        pts[i][1] + t[i] * d,
-        pts[i + 1][0] - d,
-        pts[i + 1][1] - t[i + 1] * d,
-        pts[i + 1][0],
-        pts[i + 1][1],
-      );
+      ctx.bezierCurveTo(pts[i][0] + d, pts[i][1] + t[i] * d, pts[i + 1][0] - d, pts[i + 1][1] - t[i + 1] * d, pts[i + 1][0], pts[i + 1][1]);
     }
   }
 
@@ -721,7 +706,10 @@ const SystemApp = (() => {
       // CPU
       nowStat(cCpu.now, [{ value: `${last.cpu.toFixed(1)}%`, label: "目前" }]);
       chCpu.setData(t, [samples.map((s) => s.cpu)]);
-      heat.setData(t, Array.from({ length: info.cores }, (_, c) => samples.map((s) => s.cores[c] ?? 0)));
+      heat.setData(
+        t,
+        Array.from({ length: info.cores }, (_, c) => samples.map((s) => s.cores[c] ?? 0)),
+      );
 
       // 記憶體
       const swapPct = (s) => (s.swap_total ? (s.swap_used / s.swap_total) * 100 : 0);
@@ -765,7 +753,10 @@ const SystemApp = (() => {
         cLoad.now,
         last.load.map((v, i) => ({ color: `--sys-s${i + 1}`, value: v.toFixed(2) })),
       );
-      chLoad.setData(t, [0, 1, 2].map((k) => samples.map((s) => s.load[k])));
+      chLoad.setData(
+        t,
+        [0, 1, 2].map((k) => samples.map((s) => s.load[k])),
+      );
 
       // 網路
       pickNet(last);
@@ -791,7 +782,11 @@ const SystemApp = (() => {
         const st = status(p, 85, 95);
         const row = h("div", "sys-disk");
         const top = h("div", "sys-disk-top");
-        top.append(h("span", "sys-disk-mount", d.mount), h("span", "sys-disk-val", `${fmtGiB(d.used)} / ${fmtGiB(d.total)} GiB`), h("b", null, `${p.toFixed(0)}%`));
+        top.append(
+          h("span", "sys-disk-mount", d.mount),
+          h("span", "sys-disk-val", `${fmtGiB(d.used)} / ${fmtGiB(d.total)} GiB`),
+          h("b", null, `${p.toFixed(0)}%`),
+        );
         const meter = h("div", "sys-meter");
         meter.dataset.status = st;
         const fill = h("div", "sys-meter-fill");

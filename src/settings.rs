@@ -17,10 +17,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            values: BTreeMap::new(),
-        }
+        Self { path: path.into(), values: BTreeMap::new() }
     }
 
     pub fn path(&self) -> String {
@@ -68,11 +65,7 @@ impl Settings {
             }
         }
         // 目前沒有對應定義的設定(例如 plugin 被移除)也保留下來
-        let unknown: Vec<_> = self
-            .values
-            .iter()
-            .filter(|(k, _)| !defs.iter().any(|(d, _, _)| d == *k))
-            .collect();
+        let unknown: Vec<_> = self.values.iter().filter(|(k, _)| !defs.iter().any(|(d, _, _)| d == *k)).collect();
         if !unknown.is_empty() {
             out.push_str("\n# 未知的設定\n");
             for (k, v) in unknown {
@@ -123,10 +116,7 @@ mod tests {
              bad line\n",
         );
         assert_eq!(v.get("system.interval").map(String::as_str), Some("2"));
-        assert_eq!(
-            v.get("panel.message.rect").map(String::as_str),
-            Some("0 50 100 100")
-        );
+        assert_eq!(v.get("panel.message.rect").map(String::as_str), Some("0 50 100 100"));
         assert!(!v.contains_key("panel.system.rect"));
         assert_eq!(w.len(), 1);
     }

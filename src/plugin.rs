@@ -32,12 +32,7 @@ pub struct PanelRect {
 }
 
 impl PanelRect {
-    pub const FULL: Self = Self {
-        x1: 0,
-        y1: 0,
-        x2: 100,
-        y2: 100,
-    };
+    pub const FULL: Self = Self { x1: 0, y1: 0, x2: 100, y2: 100 };
 
     pub fn new(x1: u16, y1: u16, x2: u16, y2: u16) -> Result<Self, String> {
         if x2 > 100 || y2 > 100 {
@@ -54,10 +49,7 @@ impl PanelRect {
         let [x1, y1, x2, y2] = args else {
             return Err("需要 4 個數字: x1 y1 x2 y2".into());
         };
-        let n = |s: &str| {
-            s.parse::<u16>()
-                .map_err(|_| format!("'{s}' 不是 0~100 的整數"))
-        };
+        let n = |s: &str| s.parse::<u16>().map_err(|_| format!("'{s}' 不是 0~100 的整數"));
         Self::new(n(x1)?, n(y1)?, n(x2)?, n(y2)?)
     }
 
@@ -303,15 +295,9 @@ pub fn panel_block(title: impl Into<String>, focused: bool) -> Block<'static> {
         block
             .title(format!("{title}● "))
             .border_type(BorderType::Thick)
-            .border_style(
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            )
+            .border_style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
     } else {
-        block
-            .title(title)
-            .border_style(Style::default().fg(Color::Cyan))
+        block.title(title).border_style(Style::default().fg(Color::Cyan))
     }
 }
 

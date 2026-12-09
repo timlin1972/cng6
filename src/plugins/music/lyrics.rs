@@ -42,7 +42,23 @@ fn clean(s: &str) -> String {
         }
     }
     // 去掉雜字(只比對整個詞, 不分大小寫)
-    const NOISE: &[&str] = &["official", "music", "video", "lyric", "lyrics", "mv", "hd", "4k", "audio", "官方完整版", "官方", "完整版", "動態歌詞", "歌詞版", "高音質"];
+    const NOISE: &[&str] = &[
+        "official",
+        "music",
+        "video",
+        "lyric",
+        "lyrics",
+        "mv",
+        "hd",
+        "4k",
+        "audio",
+        "官方完整版",
+        "官方",
+        "完整版",
+        "動態歌詞",
+        "歌詞版",
+        "高音質",
+    ];
     out.split_whitespace()
         .filter(|w| !NOISE.iter().any(|n| w.eq_ignore_ascii_case(n)))
         .collect::<Vec<_>>()
@@ -106,7 +122,11 @@ pub fn candidates(title: &str, artist: &str, file_stem: &str) -> Vec<(String, St
         let outside = clean(name);
         for b in bracketed(name) {
             let first = b.split_whitespace().next().unwrap_or("").to_string();
-            let who = if artist.trim().is_empty() { outside.split_whitespace().next().unwrap_or("").to_string() } else { clean(artist) };
+            let who = if artist.trim().is_empty() {
+                outside.split_whitespace().next().unwrap_or("").to_string()
+            } else {
+                clean(artist)
+            };
             push(who.clone(), first);
             push(who, b);
         }
@@ -119,7 +139,8 @@ pub fn candidates(title: &str, artist: &str, file_stem: &str) -> Vec<(String, St
 fn is_simplified(s: &str) -> bool {
     // 繁體轉成簡體後不變, 而且裡面有常見的簡體字形 → 大概是簡體
     let folded = crate::zhfold::fold(s);
-    folded == s.to_lowercase() && s.chars().any(|c| "们这说时会来为对还过后个国们爱让听见么东车马门问间头脸声边从无风长书电话里谁".contains(c))
+    folded == s.to_lowercase()
+        && s.chars().any(|c| "们这说时会来为对还过后个国们爱让听见么东车马门问间头脸声边从无风长书电话里谁".contains(c))
 }
 
 /// 從結果裡挑最好的(有時間軸、長度相近、歌名對得上)
@@ -147,11 +168,7 @@ pub fn pick(hits: &[Hit], title: &str, duration: f64, need_title: bool) -> Optio
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .user_agent(UA)
-        .build()
-        .new_agent()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).user_agent(UA).build().new_agent()
 }
 
 fn search(agent: &ureq::Agent, query: &[(&str, &str)]) -> Result<Vec<Hit>, String> {

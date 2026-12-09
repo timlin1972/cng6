@@ -27,20 +27,14 @@ pub struct Zone {
 
 impl Zone {
     fn parse(s: &str) -> Result<Self, String> {
-        let (name, tz) = s
-            .rsplit_once('@')
-            .ok_or_else(|| format!("'{s}' 格式應為 名稱@時區"))?;
+        let (name, tz) = s.rsplit_once('@').ok_or_else(|| format!("'{s}' 格式應為 名稱@時區"))?;
         let name = name.trim();
         let tz = tz.trim();
         if name.is_empty() || name.contains([';', '@']) {
             return Err(format!("'{s}' 名稱不合法"));
         }
-        tz.parse::<Tz>()
-            .map_err(|_| format!("'{tz}' 不是時區名稱"))?;
-        Ok(Self {
-            name: name.to_string(),
-            tz: tz.to_string(),
-        })
+        tz.parse::<Tz>().map_err(|_| format!("'{tz}' 不是時區名稱"))?;
+        Ok(Self { name: name.to_string(), tz: tz.to_string() })
     }
 
     fn tz(&self) -> Tz {
@@ -49,26 +43,16 @@ impl Zone {
 }
 
 fn parse_zones(s: &str) -> Result<Vec<Zone>, String> {
-    s.split(';')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(Zone::parse)
-        .collect()
+    s.split(';').map(str::trim).filter(|p| !p.is_empty()).map(Zone::parse).collect()
 }
 
 fn zones_setting(list: &[Zone]) -> String {
-    list.iter()
-        .map(|z| format!("{}@{}", z.name, z.tz))
-        .collect::<Vec<_>>()
-        .join(";")
+    list.iter().map(|z| format!("{}@{}", z.name, z.tz)).collect::<Vec<_>>().join(";")
 }
 
 /// 這台機器的時區(/etc/timezone), 讀不到時用 UTC
 pub fn local_tz() -> Tz {
-    std::fs::read_to_string("/etc/timezone")
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(Tz::UTC)
+    std::fs::read_to_string("/etc/timezone").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(Tz::UTC)
 }
 
 /// 依經緯度查時區: 台灣直接用 Asia/Taipei, 其他用 Open-Meteo
@@ -80,10 +64,7 @@ fn timezone_at(lat: f64, lon: f64) -> Result<String, String> {
     struct R {
         timezone: String,
     }
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .build()
-        .new_agent();
+    let agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().new_agent();
     let r: R = agent
         .get("https://api.open-meteo.com/v1/forecast")
         .query("latitude", lat.to_string())
@@ -104,35 +85,17 @@ fn find_zone(query: &str) -> Result<(Zone, String), String> {
         && let Ok(tz) = query.parse::<Tz>()
     {
         let name = query.rsplit('/').next().unwrap_or(query).replace('_', " ");
-        return Ok((
-            Zone {
-                name,
-                tz: tz.name().to_string(),
-            },
-            "時區名稱".into(),
-        ));
+        return Ok((Zone { name, tz: tz.name().to_string() }, "時區名稱".into()));
     }
     let found = geo::find_location(query)?;
     let tz = timezone_at(found.loc.lat, found.loc.lon)?;
-    Ok((
-        Zone {
-            name: found.loc.name,
-            tz,
-        },
-        found.place,
-    ))
+    Ok((Zone { name: found.loc.name, tz }, found.place))
 }
 
 /// 和本地的時差(分鐘)
 fn diff_minutes(now: DateTime<Utc>, tz: Tz, local: Tz) -> i32 {
-    let a = tz
-        .offset_from_utc_datetime(&now.naive_utc())
-        .fix()
-        .local_minus_utc();
-    let b = local
-        .offset_from_utc_datetime(&now.naive_utc())
-        .fix()
-        .local_minus_utc();
+    let a = tz.offset_from_utc_datetime(&now.naive_utc()).fix().local_minus_utc();
+    let b = local.offset_from_utc_datetime(&now.naive_utc()).fix().local_minus_utc();
     (a - b) / 60
 }
 
@@ -142,22 +105,14 @@ fn fmt_diff(min: i32) -> String {
     }
     let sign = if min > 0 { "+" } else { "-" };
     let m = min.abs();
-    if m % 60 == 0 {
-        format!("{sign}{} 小時", m / 60)
-    } else {
-        format!("{sign}{}:{:02}", m / 60, m % 60)
-    }
+    if m % 60 == 0 { format!("{sign}{} 小時", m / 60) } else { format!("{sign}{}:{:02}", m / 60, m % 60) }
 }
 
 const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 /// 「明天」「昨天」或空字串(和本地日期比較)
 fn day_word(t: &DateTime<Tz>, local: &DateTime<Tz>) -> &'static str {
-    match t
-        .date_naive()
-        .signed_duration_since(local.date_naive())
-        .num_days()
-    {
+    match t.date_naive().signed_duration_since(local.date_naive()).num_days() {
         1 => "明天",
         -1 => "昨天",
         _ => "",
@@ -176,11 +131,7 @@ fn line(name: &str, tz: Tz, now: DateTime<Utc>, local: Tz) -> String {
         t.day(),
         WEEK[t.weekday().num_days_from_monday() as usize],
         fmt_diff(diff_minutes(now, tz, local)),
-        if day.is_empty() {
-            String::new()
-        } else {
-            format!("  {day}")
-        }
+        if day.is_empty() { String::new() } else { format!("  {day}") }
     )
 }
 
@@ -210,19 +161,11 @@ pub struct WorldClock {
 impl WorldClock {
     pub fn new(shared: Shared) -> Self {
         let (found_tx, found_rx) = mpsc::channel();
-        Self {
-            shared,
-            zones: Vec::new(),
-            found_tx,
-            found_rx,
-        }
+        Self { shared, zones: Vec::new(), found_tx, found_rx }
     }
 
     fn save(&self, list: &[Zone], ctx: &mut Ctx) {
-        ctx.push(Action::SetSetting(
-            "worldclock.zones".into(),
-            zones_setting(list),
-        ));
+        ctx.push(Action::SetSetting("worldclock.zones".into(), zones_setting(list)));
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -246,14 +189,8 @@ impl Plugin for WorldClock {
     fn help(&self) -> Vec<(&str, &str)> {
         vec![
             ("now", "各城市現在的時間"),
-            (
-                "at <HH:MM> [city]",
-                "換算: 本地(或某城市) HH:MM 時, 各城市是幾點",
-            ),
-            (
-                "add <city>",
-                "加入城市(台灣: xx市xx區, 國外: 英文), 或時區名稱如 Europe/London",
-            ),
+            ("at <HH:MM> [city]", "換算: 本地(或某城市) HH:MM 時, 各城市是幾點"),
+            ("add <city>", "加入城市(台灣: xx市xx區, 國外: 英文), 或時區名稱如 Europe/London"),
             ("remove <city>", "移除城市"),
             ("first <city>", "移到最前面"),
         ]
@@ -261,21 +198,13 @@ impl Plugin for WorldClock {
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["remove" | "first"] | ["at", _] => self
-                .zones
-                .iter()
-                .map(|z| (z.name.clone(), z.tz.clone()))
-                .collect(),
+            ["remove" | "first"] | ["at", _] => self.zones.iter().map(|z| (z.name.clone(), z.tz.clone())).collect(),
             _ => complete_from_help(&self.help(), args),
         }
     }
 
     fn settings(&self) -> Vec<(&str, &str, String)> {
-        vec![(
-            "zones",
-            "城市, 格式 名稱@時區, 多個用 ; 分隔 (建議用 worldclock add 加入)",
-            String::new(),
-        )]
+        vec![("zones", "城市, 格式 名稱@時區, 多個用 ; 分隔 (建議用 worldclock add 加入)", String::new())]
     }
 
     fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -295,17 +224,12 @@ impl Plugin for WorldClock {
         match args {
             [] | ["now"] => {
                 let now = Utc::now();
-                ctx.info(format!(
-                    "  {}",
-                    line(&format!("本地 ({})", local.name()), local, now, local)
-                ));
+                ctx.info(format!("  {}", line(&format!("本地 ({})", local.name()), local, now, local)));
                 for z in &self.zones {
                     ctx.info(format!("  {}", line(&z.name, z.tz(), now, local)));
                 }
                 if self.zones.is_empty() {
-                    ctx.info(
-                        "  還沒有城市, 用 worldclock add <城市> 加入, 例如 worldclock add Tokyo",
-                    );
+                    ctx.info("  還沒有城市, 用 worldclock add <城市> 加入, 例如 worldclock add Tokyo");
                 }
             }
             ["at", time, rest @ ..] => {
@@ -406,10 +330,11 @@ impl Plugin for WorldClock {
         let now = Utc::now();
         let l = now.with_timezone(&local);
         if self.zones.is_empty() {
-            return Some(Card::new().summary("還沒有設定城市").text(
-                "用 worldclock add <城市> 加入, 或在世界時間畫面按「＋ 城市」",
-                None,
-            ));
+            return Some(
+                Card::new()
+                    .summary("還沒有設定城市")
+                    .text("用 worldclock add <城市> 加入, 或在世界時間畫面按「＋ 城市」", None),
+            );
         }
         let summary = self
             .zones
@@ -421,26 +346,15 @@ impl Plugin for WorldClock {
         let mut card = Card::new()
             .summary(summary)
             .stat("本地", l.format("%H:%M").to_string(), None, None)
-            .hint(format!(
-                "{}/{} (週{})",
-                l.month(),
-                l.day(),
-                WEEK[l.weekday().num_days_from_monday() as usize]
-            ));
+            .hint(format!("{}/{} (週{})", l.month(), l.day(), WEEK[l.weekday().num_days_from_monday() as usize]));
         for z in &self.zones {
             let t = now.with_timezone(&z.tz());
             let day = day_word(&t, &l);
-            card = card
-                .stat(z.name.clone(), t.format("%H:%M").to_string(), None, None)
-                .hint(format!(
-                    "{}{}",
-                    fmt_diff(diff_minutes(now, z.tz(), local)),
-                    if day.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · {day}")
-                    }
-                ));
+            card = card.stat(z.name.clone(), t.format("%H:%M").to_string(), None, None).hint(format!(
+                "{}{}",
+                fmt_diff(diff_minutes(now, z.tz(), local)),
+                if day.is_empty() { String::new() } else { format!(" · {day}") }
+            ));
         }
         Some(card)
     }
@@ -456,10 +370,7 @@ mod tests {
     fn zones_roundtrip() {
         let z = parse_zones("Tokyo@Asia/Tokyo; Eindhoven@Europe/Amsterdam").unwrap();
         assert_eq!(z.len(), 2);
-        assert_eq!(
-            zones_setting(&z),
-            "Tokyo@Asia/Tokyo;Eindhoven@Europe/Amsterdam"
-        );
+        assert_eq!(zones_setting(&z), "Tokyo@Asia/Tokyo;Eindhoven@Europe/Amsterdam");
         assert!(parse_zones("").unwrap().is_empty());
         assert!(parse_zones("X@Not/AZone").is_err());
     }

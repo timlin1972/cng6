@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 const BASE: &str = "https://www.haodoo.net/";
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
 /// 索引多久重抓一次
-const INDEX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+const INDEX_TTL: Duration = Duration::from_hours(168);
 /// EPUB 大小上限
 const MAX_EPUB: u64 = 200 * 1024 * 1024;
 
@@ -62,11 +62,7 @@ pub struct Volume {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent(UA)
-        .build()
-        .new_agent()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).user_agent(UA).build().new_agent()
 }
 
 fn get_page(agent: &ureq::Agent, m: &str, p: &str) -> Result<String, String> {
@@ -86,9 +82,7 @@ fn get_page(agent: &ureq::Agent, m: &str, p: &str) -> Result<String, String> {
 /// 網頁的主要內容(去掉選單、側欄)
 fn main_content(html: &str) -> &str {
     let start = html.find("Main content").unwrap_or(0);
-    let end = html[start..]
-        .find("bottom link")
-        .map_or(html.len(), |e| start + e);
+    let end = html[start..].find("bottom link").map_or(html.len(), |e| start + e);
     &html[start..end]
 }
 
@@ -103,18 +97,11 @@ fn strip_tags(s: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .trim()
-        .to_string()
+    out.replace("&nbsp;", " ").replace("&amp;", "&").trim().to_string()
 }
 
 fn trim_brackets(s: &str) -> String {
-    s.trim()
-        .trim_start_matches(['【', '《'])
-        .trim_end_matches(['】', '》'])
-        .trim()
-        .to_string()
+    s.trim().trim_start_matches(['【', '《']).trim_end_matches(['】', '》']).trim().to_string()
 }
 
 /// 解析分類頁的書單
@@ -197,10 +184,7 @@ fn crawl() -> Result<Index, String> {
                 s.spawn(move || crawl_category(&agent, c))
             })
             .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_else(|_| Err("內部錯誤".into())))
-            .collect()
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("內部錯誤".into()))).collect()
     });
     let mut books: Vec<Entry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -217,10 +201,7 @@ fn crawl() -> Result<Index, String> {
     }
     Ok(Index {
         updated: chrono::Utc::now().timestamp().max(0) as u64,
-        categories: CATEGORIES
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect(),
+        categories: CATEGORIES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
         books,
     })
 }
@@ -235,9 +216,7 @@ pub fn index(books_dir: &Path, refresh: bool) -> Result<Index, String> {
         .is_some_and(|age| age < INDEX_TTL);
     if !refresh
         && fresh
-        && let Some(idx) = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
+        && let Some(idx) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Index>(&b).ok())
     {
         return Ok(idx);
     }
@@ -255,10 +234,7 @@ pub fn index(books_dir: &Path, refresh: bool) -> Result<Index, String> {
             Ok(idx)
         }
         // 抓不到就用舊的快取
-        Err(e) => std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
-            .ok_or(e),
+        Err(e) => std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Index>(&b).ok()).ok_or(e),
     }
 }
 
@@ -297,37 +273,29 @@ pub fn volumes(m: &str, id: &str) -> Result<Vec<Volume>, String> {
             })
             .unwrap_or_default();
         // 新上架的書頁只有「從好讀二代下載 EPUB」, 但檔案一樣放在 /PDB/, 代號和 updb 相同
-        let epub = js_arg(seg, "DownloadEpub").or_else(|| {
-            seg.contains("haodoo.org/?product=")
-                .then(|| js_arg(seg, "DownloadUpdb"))
-                .flatten()
-        });
+        let epub = js_arg(seg, "DownloadEpub")
+            .or_else(|| seg.contains("haodoo.org/?product=").then(|| js_arg(seg, "DownloadUpdb")).flatten());
         let vepub = js_arg(seg, "DownloadVEpub");
         if epub.is_none() && vepub.is_none() {
             continue;
         }
-        out.push(Volume {
-            title,
-            author,
-            epub,
-            vepub,
-        });
+        out.push(Volume { title, author, epub, vepub });
     }
     Ok(out)
 }
 
 /// 檔名裡不能用的字換掉
 fn safe_file_name(s: &str) -> String {
-    let s: String = s
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let s: String =
+        s.chars()
+            .map(|c| {
+                if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
     let s = s.trim().trim_start_matches('.').to_string();
     if s.is_empty() { "好讀".into() } else { s }
 }
@@ -362,12 +330,10 @@ pub fn download(books_dir: &Path, code: &str, title: &str, vertical: bool) -> Re
         .find(|n| !books_dir.join(n).exists())
         .unwrap();
     let tmp = books_dir.join(format!(".{name}.downloading"));
-    std::fs::write(&tmp, &data)
-        .and_then(|()| std::fs::rename(&tmp, books_dir.join(&name)))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("無法寫入: {e}")
-        })?;
+    std::fs::write(&tmp, &data).and_then(|()| std::fs::rename(&tmp, books_dir.join(&name))).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("無法寫入: {e}")
+    })?;
     Ok(name)
 }
 
@@ -385,10 +351,8 @@ mod tests {
 bottom link <a href="?M=book&P=9">【y】</a>"#;
         let mut out = Vec::new();
         parse_list(list, "martial", &mut out);
-        let got: Vec<_> = out
-            .iter()
-            .map(|e| (e.m.as_str(), e.id.as_str(), e.title.as_str(), e.author.as_str()))
-            .collect();
+        let got: Vec<_> =
+            out.iter().map(|e| (e.m.as_str(), e.id.as_str(), e.title.as_str(), e.author.as_str())).collect();
         assert_eq!(
             got,
             [

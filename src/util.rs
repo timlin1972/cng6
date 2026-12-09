@@ -36,7 +36,7 @@ fn write_with(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
         opts.mode(0o600);
     }
     let _ = private;
-    let result = opts.open(&tmp).and_then(|mut f| f.write_all(data)).and_then(|_| std::fs::rename(&tmp, path));
+    let result = opts.open(&tmp).and_then(|mut f| f.write_all(data)).and_then(|()| std::fs::rename(&tmp, path));
     result.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("無法寫入 {}: {e}", path.display())
