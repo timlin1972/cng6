@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "cng6"
-version = "2.17.0"
+version = "2.17.1"
 dependencies = [
  "async-imap",
  "axum",

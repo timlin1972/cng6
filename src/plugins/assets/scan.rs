@@ -77,7 +77,21 @@ pub fn unlock_pdf(data: &[u8], password: &str) -> Unlock {
     if !data.windows(8).any(|w| w == b"/Encrypt") {
         return Unlock::Plain;
     }
-    let mut doc = match lopdf::Document::load_mem_with_options(data, lopdf::LoadOptions::with_password(password)) {
+    let load = |data: &[u8], reconstruct: bool| {
+        let mut o = lopdf::LoadOptions::with_password(password);
+        o.force_reconstruct = reconstruct;
+        lopdf::Document::load_mem_with_options(data, o)
+    };
+    let mut r = load(data, false);
+    // 有些產生器(例如玉山銀行的對帳單)用 AES-256 時 /Perms 寫「metadata 不加密」卻沒寫 /EncryptMetadata,
+    // lopdf 會因為對不上就當成密碼錯; 補上 /EncryptMetadata false 再試(插入了位元組, 所以要重建 xref)
+    if matches!(r, Err(lopdf::Error::Decryption(lopdf::encryption::DecryptionError::IncorrectPassword)))
+        && let Some(fixed) = add_encrypt_metadata_false(data)
+        && let Ok(d) = load(&fixed, true)
+    {
+        r = Ok(d);
+    }
+    let mut doc = match r {
         Ok(d) => d,
         Err(lopdf::Error::InvalidPassword) => return Unlock::NeedPassword { wrong: !password.is_empty() },
         Err(lopdf::Error::Decryption(lopdf::encryption::DecryptionError::IncorrectPassword)) => {
@@ -99,6 +113,42 @@ pub fn unlock_pdf(data: &[u8], password: &str) -> Unlock {
         Ok(()) => Unlock::Opened(out),
         Err(e) => Unlock::Failed(format!("PDF 解開後存不了: {e}")),
     }
+}
+
+/// 在 trailer 指到的加密字典裡加上 `/EncryptMetadata false`; 已經有了或找不到時回傳 None
+fn add_encrypt_metadata_false(data: &[u8]) -> Option<Vec<u8>> {
+    let find_last = |hay: &[u8], pat: &[u8]| hay.windows(pat.len()).rposition(|w| w == pat);
+    // trailer(或 xref stream 字典)裡的 /Encrypt N G R
+    let at = find_last(data, b"/Encrypt")? + 8;
+    let rest = std::str::from_utf8(&data[at..data.len().min(at + 32)]).unwrap_or_else(|e| std::str::from_utf8(&data[at..at + e.valid_up_to()]).unwrap_or(""));
+    let mut it = rest.split_whitespace();
+    let (n, g) = (it.next()?.parse::<u32>().ok()?, it.next()?.parse::<u16>().ok()?);
+    if !it.next()?.starts_with('R') {
+        return None;
+    }
+    // 那個物件: "N G obj" 前面不能是數字
+    let head = format!("{n} {g} obj");
+    let mut obj = None;
+    let mut from = 0;
+    while let Some(i) = data[from..].windows(head.len()).position(|w| w == head.as_bytes()) {
+        let i = from + i;
+        if i == 0 || !data[i - 1].is_ascii_digit() {
+            obj = Some(i);
+        }
+        from = i + 1;
+    }
+    let obj = obj?;
+    let end = obj + data[obj..].windows(6).position(|w| w == b"endobj")?;
+    let dict = &data[obj..end];
+    if dict.windows(16).any(|w| w == b"/EncryptMetadata") {
+        return None;
+    }
+    let open = obj + dict.windows(2).position(|w| w == b"<<")? + 2;
+    let mut out = Vec::with_capacity(data.len() + 24);
+    out.extend_from_slice(&data[..open]);
+    out.extend_from_slice(b"/EncryptMetadata false ");
+    out.extend_from_slice(&data[open..]);
+    Some(out)
 }
 
 pub fn hash(data: &[u8]) -> String {
@@ -318,7 +368,8 @@ mod tests {
         }
     }
 
-    /// 一頁、內容是 "Hello 123" 的 PDF; `ver` 是加密方式(2 = RC4 128, 4 = AES-128), 0 不加密
+    /// 一頁、內容是 "Hello 123" 的 PDF; `ver` 是加密方式(2 = RC4 128, 4 = AES-128, 5 = AES-256 R6,
+    /// 55 = AES-256 但 /Perms 說 metadata 不加密、字典裡卻沒有 /EncryptMetadata), 0 不加密
     fn sample_pdf(ver: u8, owner: &str, user: &str) -> Vec<u8> {
         use lopdf::{dictionary, Document, EncryptionState, EncryptionVersion, Object, Permissions, Stream};
         let mut doc = Document::with_version("1.5");
@@ -330,7 +381,22 @@ mod tests {
         doc.trailer.set("Root", catalog);
         doc.trailer.set("ID", vec![Object::string_literal(b"0123456789abcdef".to_vec()), Object::string_literal(b"0123456789abcdef".to_vec())]);
         if ver != 0 {
+            let key = [7u8; 32];
             let v = match ver {
+                5 | 55 => {
+                    use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+                    let f: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes256CryptFilter);
+                    EncryptionVersion::V5 {
+                        encrypt_metadata: ver == 5,
+                        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), f)]),
+                        file_encryption_key: &key,
+                        stream_filter: b"StdCF".to_vec(),
+                        string_filter: b"StdCF".to_vec(),
+                        owner_password: owner,
+                        user_password: user,
+                        permissions: Permissions::all(),
+                    }
+                }
                 2 => EncryptionVersion::V2 { document: &doc, owner_password: owner, user_password: user, key_length: 128, permissions: Permissions::all() },
                 _ => {
                     use lopdf::encryption::crypt_filters::{Aes128CryptFilter, CryptFilter};
@@ -349,6 +415,10 @@ mod tests {
             };
             let state = EncryptionState::try_from(v).unwrap();
             doc.encrypt(&state).unwrap();
+            if ver == 55 {
+                let id = doc.trailer.get(b"Encrypt").unwrap().as_reference().unwrap();
+                doc.get_object_mut(id).unwrap().as_dict_mut().unwrap().remove(b"EncryptMetadata");
+            }
         }
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
@@ -363,7 +433,7 @@ mod tests {
     #[test]
     fn unlocks_pdf() {
         assert_eq!(unlock_pdf(&sample_pdf(0, "", ""), ""), Unlock::Plain);
-        for ver in [2, 4] {
+        for ver in [2, 4, 5, 55] {
             let pdf = sample_pdf(ver, "owner-pw", "A123456789");
             assert!(!pdf.windows(9).any(|w| w == b"Hello 123"), "加密後看不到原文");
             assert_eq!(unlock_pdf(&pdf, ""), Unlock::NeedPassword { wrong: false });
