@@ -151,7 +151,54 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 170px minmax(240px, 340px) 1fr;
+  --ml-side-w: 170px;
+  --ml-list-w: 340px;
+  /* 列表欄不能把內容欄擠到小於 280px */
+  --ml-list-real: min(var(--ml-list-w), calc(100% - var(--ml-side-w) - 280px));
+  grid-template-columns: var(--ml-side-w) var(--ml-list-real) minmax(0, 1fr);
+}
+
+.ml-list {
+  grid-column: 2;
+}
+
+.ml-read {
+  grid-column: 3;
+}
+
+/* 欄之間的分隔線(看到的線是欄的 border, 這是比較寬、好抓的透明區) */
+.ml-split {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.ml-split:hover,
+.ml-dragging .ml-split:active {
+  background: color-mix(in srgb, var(--ml-accent, #3b82f6) 35%, transparent);
+}
+
+.ml-split-side {
+  left: var(--ml-side-w);
+}
+
+.ml-split-list {
+  left: calc(var(--ml-side-w) + var(--ml-list-real));
+}
+
+/* 拖的時候: 不要選到文字, 信件內容的 iframe 不要吃掉滑鼠 */
+.ml-dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.ml-dragging iframe {
+  pointer-events: none;
 }
 
 .ml-side {
@@ -177,8 +224,7 @@
   text-align: left;
 }
 
-.ml-fold span:first-child,
-.ml-label {
+.ml-fold > span:not(.ml-badge) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -203,6 +249,47 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 18px;
+}
+
+.ml-fold svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ml-text-2, currentColor);
+}
+
+.ml-fold.on svg {
+  color: var(--ml-accent);
+}
+
+/* 側欄拉窄: 只剩圖示, 未讀數變成右上角的小點 */
+.ml-side-mini .ml-side {
+  padding: 8px 4px;
+}
+
+.ml-side-mini .ml-fold {
+  position: relative;
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.ml-side-mini .ml-fold > span:not(.ml-badge),
+.ml-side-mini .ml-side-title {
+  display: none;
+}
+
+.ml-side-mini .ml-side-title + .ml-fold {
+  margin-top: 8px;
+  border-top: 1px solid var(--ml-line);
+}
+
+.ml-side-mini .ml-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
 }
 
 .ml-side-title {
@@ -1005,10 +1092,11 @@
 /* ---- 窄的時候 ---- */
 @container (max-width: 860px) {
   .ml-body {
-    grid-template-columns: minmax(240px, 320px) 1fr;
+    --ml-side-w: 0px !important;
   }
 
-  .ml-side {
+  .ml-side,
+  .ml-split-side {
     display: none;
   }
 
@@ -1025,6 +1113,15 @@
 @container (max-width: 620px) {
   .ml-body {
     grid-template-columns: 1fr;
+  }
+
+  .ml-split {
+    display: none;
+  }
+
+  .ml-list,
+  .ml-read {
+    grid-column: 1;
   }
 
   .ml-list {

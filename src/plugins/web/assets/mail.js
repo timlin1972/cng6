@@ -28,19 +28,26 @@ const MailApp = (() => {
     ext: svg(`<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>`),
     clip: svg(`<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>`),
     user: svg(`<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>`),
+    // 資料夾
+    important: svg(`<path d="M4 6h11l5 6-5 6H4l4-6z"/>`),
+    sent: svg(`<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>`),
+    draft: svg(`<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>`),
+    allmail: svg(`<rect x="6" y="7" width="15" height="12" rx="1.5"/><path d="M6 9l7.5 5L21 9"/><path d="M3 15V5a1 1 0 0 1 1-1h13"/>`),
+    junk: svg(`<path d="M8.5 3h7L21 8.5v7L15.5 21h-7L3 15.5v-7z"/><path d="M12 7.5v5.5M12 16.5v.01"/>`),
+    label: svg(`<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.3"/>`),
   };
   // 固定的資料夾: q 是 Gmail 搜尋條件(在「所有郵件」裡找), special 表示要直接開那個資料夾
   const FOLDERS = [
-    { key: "inbox", title: "收件匣", q: "in:inbox" },
-    { key: "starred", title: "已加星號", q: "is:starred" },
-    { key: "important", title: "重要郵件", q: "is:important" },
-    { key: "sent", title: "寄件備份", q: "in:sent" },
-    { key: "drafts", title: "草稿", q: "in:drafts" },
+    { key: "inbox", icon: "inbox", title: "收件匣", q: "in:inbox" },
+    { key: "starred", icon: "star", title: "已加星號", q: "is:starred" },
+    { key: "important", icon: "important", title: "重要郵件", q: "is:important" },
+    { key: "sent", icon: "sent", title: "寄件備份", q: "in:sent" },
+    { key: "drafts", icon: "draft", title: "草稿", q: "in:drafts" },
     // 封存: 不在收件匣的信(寄出的、草稿除外; 所有郵件本來就不含垃圾郵件和垃圾桶)
-    { key: "archive", title: "封存", q: "-in:inbox -in:sent -in:drafts -in:chats" },
-    { key: "all", title: "所有郵件", q: "" },
-    { key: "junk", title: "垃圾郵件", special: "junk" },
-    { key: "trash", title: "垃圾桶", special: "trash" },
+    { key: "archive", icon: "archive", title: "封存", q: "-in:inbox -in:sent -in:drafts -in:chats" },
+    { key: "all", icon: "allmail", title: "所有郵件", q: "" },
+    { key: "junk", icon: "junk", title: "垃圾郵件", special: "junk" },
+    { key: "trash", icon: "trash", title: "垃圾桶", special: "trash" },
   ];
 
   // 頭像: 公司寄的信用公司圖示(Pi 代抓), 個人信箱用名字的第一個字
@@ -117,6 +124,8 @@ const MailApp = (() => {
         <nav class="ml-side"></nav>
         <section class="ml-list"><div class="ml-items"></div></section>
         <section class="ml-read"></section>
+        <div class="ml-split ml-split-side" title="拖曳調整寬度, 雙擊恢復"></div>
+        <div class="ml-split ml-split-list" title="拖曳調整寬度, 雙擊恢復"></div>
       </div>
       <div class="ml-overlay" hidden></div>`;
     el.replaceChildren(root);
@@ -129,6 +138,62 @@ const MailApp = (() => {
     const itemsEl = $(".ml-items");
     const reader = $(".ml-read");
     const overlay = $(".ml-overlay");
+    setupSplits();
+
+    /** 三欄之間的分隔線可以左右拉; 寬度記在這台瀏覽器 */
+    function setupSplits() {
+      const body = $(".ml-body");
+      const KEY = "cng6.mail.cols";
+      const DEF = { side: 170, list: 340 };
+      let w = { ...DEF };
+      try {
+        Object.assign(w, JSON.parse(localStorage.getItem(KEY) || "{}"));
+      } catch {}
+      const apply = () => {
+        body.style.setProperty("--ml-side-w", `${w.side}px`);
+        body.style.setProperty("--ml-list-w", `${w.list}px`);
+        // 拉得很窄時只顯示圖示
+        root.classList.toggle("ml-side-mini", w.side < 110);
+      };
+      const save = () => localStorage.setItem(KEY, JSON.stringify(w));
+      apply();
+      for (const [cls, k, min, max] of [
+        [".ml-split-side", "side", 52, 360],
+        [".ml-split-list", "list", 220, 900],
+      ]) {
+        const bar = $(cls);
+        bar.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          bar.setPointerCapture(e.pointerId);
+          const x0 = e.clientX;
+          // 實際的寬度(欄太窄被壓縮時從看到的寬度開始拉)
+          const start = (k === "side" ? side : $(".ml-list")).getBoundingClientRect().width;
+          const sideW = side.offsetParent ? side.getBoundingClientRect().width : 0;
+          const room = body.getBoundingClientRect().width - (k === "list" ? sideW : w.list) - 280;
+          root.classList.add("ml-dragging");
+          const move = (ev) => {
+            w[k] = Math.round(Math.max(min, Math.min(max, room, start + ev.clientX - x0)));
+            apply();
+          };
+          const up = () => {
+            root.classList.remove("ml-dragging");
+            bar.removeEventListener("pointermove", move);
+            bar.removeEventListener("pointerup", up);
+            bar.removeEventListener("pointercancel", up);
+            save();
+          };
+          bar.addEventListener("pointermove", move);
+          bar.addEventListener("pointerup", up);
+          bar.addEventListener("pointercancel", up);
+        });
+        bar.addEventListener("dblclick", () => {
+          w[k] = DEF[k];
+          apply();
+          save();
+        });
+      }
+    }
 
     async function req(url, opts) {
       const r = await fetch(url, opts);
@@ -235,6 +300,8 @@ const MailApp = (() => {
       for (const f of FOLDERS) {
         if (f.special && !specialName(f.special)) continue;
         const b = h("button", "ml-fold");
+        b.title = f.title;
+        b.insertAdjacentHTML("beforeend", ICON[f.icon]);
         b.append(h("span", "", f.title));
         if (f.key === "inbox" && unread) b.append(h("span", "ml-badge", String(unread)));
         b.classList.toggle("on", !label && folder.key === f.key);
@@ -248,8 +315,10 @@ const MailApp = (() => {
         const grp = document.createElement("optgroup");
         grp.label = "標籤";
         for (const l of ul) {
-          const b = h("button", "ml-fold ml-label", l.display || l.name);
+          const b = h("button", "ml-fold");
           b.title = l.display || l.name;
+          b.insertAdjacentHTML("beforeend", ICON.label);
+          b.append(h("span", "ml-label", l.display || l.name));
           b.classList.toggle("on", label === l.name);
           b.onclick = () => choose(null, l.name);
           side.append(b);
