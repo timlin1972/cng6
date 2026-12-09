@@ -14,6 +14,9 @@
 try {
   const t = localStorage.getItem("cng6.theme");
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  // 風格(Ubuntu / macOS / Windows / Android / iOS); 沒設定是預設
+  const s = localStorage.getItem("cng6.skin");
+  if (s) document.documentElement.dataset.skin = s;
 } catch {}
 </script>
 <style>

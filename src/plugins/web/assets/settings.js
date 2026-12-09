@@ -521,6 +521,82 @@ const SettingsApp = (() => {
       card.appendChild(note);
       s.appendChild(card);
       pane.appendChild(s);
+      if (window.Desktop?.getSkin) pane.appendChild(skinPicker());
+      if (window.DesktopIcons) pane.appendChild(desktopPrefs());
+    }
+
+    /** 桌面風格(這個瀏覽器): 縮圖畫出各風格的選單列、Dock、視窗按鈕的位置 */
+    const SKINS = [
+      { id: "default", name: "預設" },
+      { id: "macos", name: "macOS" },
+      { id: "windows", name: "Windows 11" },
+      { id: "ubuntu", name: "Ubuntu" },
+      { id: "android", name: "Android" },
+      { id: "ios", name: "iOS" },
+    ];
+    function skinPicker() {
+      const s = h("section", "set-section");
+      const sh = h("div", "set-section-head");
+      sh.appendChild(h("h2", null, "風格"));
+      s.appendChild(sh);
+      const card = h("div", "set-card set-theme-card");
+      const now = Desktop.getSkin();
+      const opts = h("div", "set-themes set-skins");
+      opts.setAttribute("role", "radiogroup");
+      opts.setAttribute("aria-label", "風格");
+      for (const k of SKINS) {
+        const b = h("button", `set-theme ${k.id === now ? "on" : ""}`);
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(k.id === now));
+        const thumb = h("span", `set-thumb sk sk-${k.id}`);
+        thumb.innerHTML = `<span class="sk-top"></span><span class="sk-win"><span class="sk-bar"><i></i><i></i><i></i></span></span><span class="sk-dock"><i></i><i></i><i></i><i></i></span>`;
+        b.append(thumb, h("span", "set-theme-name", k.name));
+        b.addEventListener("click", () => {
+          Desktop.setSkin(k.id);
+          render();
+        });
+        opts.appendChild(b);
+      }
+      card.appendChild(opts);
+      card.appendChild(h("div", "set-theme-note", "只套用在這個瀏覽器的電腦版桌面, 手機版不變。淺色 / 深色照上面的設定。"));
+      s.appendChild(card);
+      return s;
+    }
+
+    /** 桌面(這個瀏覽器): 要不要顯示資源回收桶 */
+    function desktopPrefs() {
+      const s = h("section", "set-section");
+      const sh = h("div", "set-section-head");
+      sh.appendChild(h("h2", null, "桌面"));
+      s.appendChild(sh);
+      const card = h("div", "set-card");
+      const r = h("div", "set-row");
+      const text = h("div", "set-text");
+      const sub = h("div", "set-sub");
+      sub.append(h("span", "set-hint", "桌面左上角的資源回收桶圖示; 只套用在這個瀏覽器"));
+      text.append(h("div", "set-title", "顯示資源回收桶"), sub);
+      const label = h("label", "set-switch");
+      const box = h("input");
+      box.type = "checkbox";
+      box.setAttribute("aria-label", "顯示資源回收桶");
+      try {
+        box.checked = localStorage.getItem(DesktopIcons.TRASH_KEY) !== "0";
+      } catch {
+        box.checked = true;
+      }
+      box.addEventListener("change", () => {
+        try {
+          localStorage.setItem(DesktopIcons.TRASH_KEY, box.checked ? "1" : "0");
+        } catch {}
+        window.dispatchEvent(new Event("cng6-desktop-prefs"));
+      });
+      label.append(box, h("span", "track"));
+      const ctl = h("div", "set-ctl");
+      ctl.append(label);
+      r.append(text, ctl);
+      card.append(r);
+      s.append(card);
+      return s;
     }
 
     // 從選單列切換外觀時, 同步更新

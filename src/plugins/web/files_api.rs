@@ -1,6 +1,7 @@
 //! 檔案管理員的網頁 API。路徑一律是 `root`(第幾個根目錄)+ `path`(相對路徑)。
 //!
 //! - `GET  /api/files/roots`              → 根目錄
+//! - `GET  /api/files/desktop`            → 桌面資料夾(`library/Desktop`, 沒有時建立)在哪個根目錄的哪裡
 //! - `GET  /api/files/list?root&path`     → 資料夾內容
 //! - `GET  /api/files/usage?root&path`    → 資料夾的檔案數與大小
 //! - `GET  /api/files/text?root&path`     → 讀文字檔(編輯用)
@@ -95,6 +96,46 @@ pub async fn roots(State(st): State<FilesState>) -> Response {
         .map(|r| RootInfo { ok: r.path.is_dir(), name: r.name, path: r.path.display().to_string() })
         .collect();
     Json(roots).into_response()
+}
+
+/// 網頁桌面上的圖示放在這裡(和其他 app 的使用者內容一樣在 `library/` 底下)
+const DESKTOP_DIR: &str = crate::library_path!("Desktop");
+
+#[derive(Serialize)]
+struct DesktopLoc {
+    root: usize,
+    path: String,
+}
+
+/// 桌面資料夾換算成「第幾個根目錄 + 相對路徑」, 網頁就能用一般的檔案 API 操作
+pub async fn desktop(State(st): State<FilesState>) -> Response {
+    if let Err(e) = std::fs::create_dir_all(DESKTOP_DIR) {
+        return bad(format!("無法建立桌面資料夾: {e}"));
+    }
+    let Ok(abs) = std::fs::canonicalize(DESKTOP_DIR) else {
+        return bad("找不到桌面資料夾");
+    };
+    match desktop_loc(&abs, &st.shared.roots()) {
+        Some(loc) => Json(loc).into_response(),
+        None => err(
+            StatusCode::NOT_FOUND,
+            format!("桌面資料夾 {} 不在檔案 App 的根目錄裡(設定 files.roots)", abs.display()),
+        ),
+    }
+}
+
+/// 包含 `abs` 的根目錄裡最深的那個(例如同時有 ~ 和 ~/cng6 時用後者)
+fn desktop_loc(abs: &Path, roots: &[fsops::Root]) -> Option<DesktopLoc> {
+    roots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let base = r.path.canonicalize().ok()?;
+            let rel = abs.strip_prefix(&base).ok()?;
+            Some((base.components().count(), DesktopLoc { root: i, path: rel.to_string_lossy().into_owned() }))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, loc)| loc)
 }
 
 #[derive(Serialize)]
@@ -690,5 +731,22 @@ mod tests {
             v.to_str().unwrap(),
             "attachment; filename=\"__ 1.pdf\"; filename*=UTF-8''%E5%A0%B1%E5%91%8A%201.pdf"
         );
+    }
+
+    #[test]
+    fn desktop_in_deepest_root() {
+        let tmp = std::env::temp_dir().join(format!("cng6-desk-{}", std::process::id()));
+        let desk = tmp.join("cng6/library/Desktop");
+        std::fs::create_dir_all(&desk).unwrap();
+        let abs = desk.canonicalize().unwrap();
+        let root = |p: &Path| fsops::Root { name: "x".into(), path: p.to_path_buf() };
+        let other = std::env::temp_dir().join(format!("cng6-desk-other-{}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        // 第 0 個不包含; 第 1 個(上層)和第 2 個(cng6)都包含, 用比較深的
+        let loc = desktop_loc(&abs, &[root(&other), root(&tmp), root(&tmp.join("cng6"))]).unwrap();
+        assert_eq!((loc.root, loc.path.as_str()), (2, "library/Desktop"));
+        assert!(desktop_loc(&abs, &[root(&other)]).is_none());
+        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&other);
     }
 }

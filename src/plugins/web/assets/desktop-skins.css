@@ -1,0 +1,881 @@
+/* cng6 PC 版桌面的風格: <html data-skin="ubuntu|macos|windows|android|ios">, 沒有設定是預設樣式
+ *
+ * 只模仿版面配置與質感(工作列位置、視窗按鈕、圓角、顏色、字型), 不使用各家的 logo、桌布、圖示等素材。
+ * 只用在 PC 版(desktop.html); 手機版不受影響。
+ * 淺色 / 深色: 每個風格先寫淺色, 深色寫兩次(跟著系統 / 強制深色), 和 desktop.css 一樣。
+ */
+
+/* ======================================================================
+ * 共用: 視窗按鈕改成圓點(macOS、iOS)
+ * ====================================================================== */
+:root[data-skin="macos"] .titlebar .buttons,
+:root[data-skin="ios"] .titlebar .buttons {
+  order: -1;
+  gap: 8px;
+  align-items: center;
+  padding: 0 4px 0 13px;
+}
+
+:root[data-skin="macos"] .titlebar button,
+:root[data-skin="ios"] .titlebar button {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+/* 依序: 關閉、最小化、最大化 */
+:root[data-skin="macos"] .titlebar button.close,
+:root[data-skin="ios"] .titlebar button.close {
+  order: 1;
+  background: #ff5f57;
+}
+
+:root[data-skin="macos"] .titlebar button.min,
+:root[data-skin="ios"] .titlebar button.min {
+  order: 2;
+  background: #febc2e;
+}
+
+:root[data-skin="macos"] .titlebar button.max,
+:root[data-skin="ios"] .titlebar button.max {
+  order: 3;
+  background: #28c840;
+}
+
+:root[data-skin="macos"] .titlebar button svg,
+:root[data-skin="ios"] .titlebar button svg {
+  width: 6px;
+  height: 6px;
+  stroke-width: 1.6;
+  opacity: 0;
+}
+
+/* 滑鼠移到按鈕上才顯示符號 */
+:root[data-skin="macos"] .titlebar .buttons:hover svg,
+:root[data-skin="ios"] .titlebar .buttons:hover svg {
+  opacity: 1;
+}
+
+:root[data-skin="macos"] .titlebar button:hover,
+:root[data-skin="ios"] .titlebar button:hover,
+:root[data-skin="macos"] .titlebar button.close:hover,
+:root[data-skin="ios"] .titlebar button.close:hover {
+  color: rgba(0, 0, 0, 0.6);
+  filter: brightness(0.92);
+}
+
+:root[data-skin="macos"] .titlebar button.close:hover,
+:root[data-skin="ios"] .titlebar button.close:hover {
+  background: #ff5f57;
+}
+
+/* 不在前景的視窗: 灰色圓點 */
+:root[data-skin="macos"] .window.inactive .titlebar button,
+:root[data-skin="ios"] .window.inactive .titlebar button {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* ======================================================================
+ * macOS
+ * ====================================================================== */
+:root[data-skin="macos"] {
+  --menubar-h: 25px;
+  --radius: 12px;
+  --title-h: 30px;
+  --accent: #007aff;
+}
+
+:root[data-skin="macos"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif;
+}
+
+:root[data-skin="macos"] #menubar {
+  gap: 14px;
+  font-size: 13px;
+}
+
+/* 標題置中(右邊留和按鈕一樣寬的空間), 不顯示 App 圖示 */
+:root[data-skin="macos"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="macos"] .titlebar .title {
+  text-align: center;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+:root[data-skin="macos"] .titlebar::after {
+  content: "";
+  flex: none;
+  width: 70px;
+}
+
+:root[data-skin="macos"] .window .titlebar {
+  border-bottom-color: transparent;
+  box-shadow: 0 0.5px 0 var(--win-border);
+}
+
+:root[data-skin="macos"] #dock {
+  border-radius: 18px;
+  padding: 6px 8px 5px;
+}
+
+/* ======================================================================
+ * iOS(iPadOS 的視窗模式): 狀態列、懸浮 Dock、大圓角視窗、頂端的「⋯」
+ * ====================================================================== */
+:root[data-skin="ios"] {
+  --menubar-h: 26px;
+  --radius: 22px;
+  --title-h: 34px;
+  --accent: #007aff;
+  --dock-max: 58px;
+  --dock-gap: 12px;
+  --win-title-bg: var(--win-bg);
+  --win-title-bg-inactive: var(--win-bg);
+}
+
+:root[data-skin="ios"] body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif;
+}
+
+/* 狀態列: 透明, 白字; 時間在最左邊 */
+:root[data-skin="ios"] #menubar {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: #fff;
+  font-weight: 600;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  gap: 12px;
+  padding: 0 22px;
+}
+
+:root[data-skin="ios"] #menubar .brand,
+:root[data-skin="ios"] #menubar .device,
+:root[data-skin="ios"] #menubar .active-app {
+  display: none;
+}
+
+:root[data-skin="ios"] #menubar .clock-wrap {
+  order: -1;
+}
+
+:root[data-skin="ios"] .clock-pop {
+  right: auto;
+  left: 0;
+}
+
+:root[data-skin="ios"] #menubar .cc-bar b.on {
+  text-shadow: none;
+}
+
+/* 視窗: 標題列和內容同一個顏色, 不顯示標題, 中間一個「⋯」 */
+:root[data-skin="ios"] .window {
+  border: 0;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.35),
+    0 0 0 0.5px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-skin="ios"] .window .titlebar {
+  position: relative;
+  border-bottom: 0;
+}
+
+:root[data-skin="ios"] .titlebar .icon,
+:root[data-skin="ios"] .titlebar .title {
+  visibility: hidden;
+}
+
+:root[data-skin="ios"] .titlebar::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 9px;
+  width: 26px;
+  height: 6px;
+  transform: translateX(-50%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--text) 45%, transparent) 2.4px, transparent 2.6px) 0 0 / 10px 6px repeat-x;
+  pointer-events: none;
+}
+
+/* Dock: 毛玻璃大圓角, 沒有分隔線以外的裝飾; 不放大 */
+:root[data-skin="ios"] #dock {
+  padding: 10px 12px 8px;
+  border-radius: 30px;
+  background: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+:root[data-skin="ios"] .dock-item:hover .app-icon {
+  transform: none;
+  filter: brightness(0.92);
+}
+
+:root[data-skin="ios"] .dock-item .app-icon {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+:root[data-skin="ios"] .cc-pop,
+:root[data-skin="ios"] .clock-pop,
+:root[data-skin="ios"] .theme-menu,
+:root[data-skin="ios"] #launcher {
+  border-radius: 18px;
+  text-shadow: none;
+  font-weight: 400;
+}
+
+/* ======================================================================
+ * Windows 11: 下方工作列(圖示置中, 右邊系統匣與兩行時鐘), 沒有上方選單列
+ * ====================================================================== */
+:root[data-skin="windows"] {
+  --menubar-h: 0px;
+  --taskbar-h: 48px;
+  --radius: 8px;
+  --title-h: 32px;
+  --dock-max: 34px;
+  --dock-min: 26px;
+  /* 工作列兩邊(天氣、系統匣)留給其他東西 */
+  --dock-reserve: 760px;
+  --accent: #0067c0;
+  --close-hover: #c42b1c;
+  --win-bg: #f3f3f3;
+  --win-title-bg: #f3f3f3;
+  --win-title-bg-inactive: #f9f9f9;
+  --menu-bg: #f9f9f9;
+  --taskbar-bg: rgba(238, 238, 238, 0.88);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="windows"]:not([data-theme="light"]) {
+    --win-bg: #202020;
+    --win-title-bg: #202020;
+    --win-title-bg-inactive: #2b2b2b;
+    --menu-bg: #2c2c2c;
+    --accent: #4cc2ff;
+    --taskbar-bg: rgba(28, 28, 28, 0.88);
+  }
+}
+
+:root[data-skin="windows"][data-theme="dark"] {
+  --win-bg: #202020;
+  --win-title-bg: #202020;
+  --win-title-bg-inactive: #2b2b2b;
+  --menu-bg: #2c2c2c;
+  --accent: #4cc2ff;
+  --taskbar-bg: rgba(28, 28, 28, 0.88);
+}
+
+:root[data-skin="windows"] body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+/* 選單列變成工作列(在最下面) */
+:root[data-skin="windows"] #menubar {
+  inset: auto 0 0 0;
+  height: var(--taskbar-h);
+  padding: 0 10px;
+  gap: 4px;
+  background: var(--taskbar-bg);
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  backdrop-filter: blur(30px) saturate(150%);
+  -webkit-backdrop-filter: blur(30px) saturate(150%);
+}
+
+:root[data-skin="windows"] #menubar .brand,
+:root[data-skin="windows"] #menubar .device,
+:root[data-skin="windows"] #menubar .active-app {
+  display: none;
+}
+
+/* 天氣在最左邊(像小工具) */
+:root[data-skin="windows"] #menubar .wx-mb {
+  order: -1;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 4px;
+}
+
+/* 系統匣的按鈕: 方形的懸停背景 */
+:root[data-skin="windows"] #menubar .cc-btn,
+:root[data-skin="windows"] #menubar .mb-mail,
+:root[data-skin="windows"] #menubar .gs-menubtn,
+:root[data-skin="windows"] #menubar .theme-btn,
+:root[data-skin="windows"] #menubar .clock {
+  height: 40px;
+  border-radius: 4px;
+  padding: 0 8px;
+}
+
+/* 時鐘兩行: 時間 / 日期(文字是「12月9日 (三) 15:30」, 用寬度擠成兩行) */
+:root[data-skin="windows"] #menubar .clock {
+  max-width: 92px;
+  white-space: normal;
+  line-height: 1.25;
+  text-align: right;
+  font-size: 12px;
+}
+
+:root[data-skin="windows"] #desktop {
+  top: 0;
+  bottom: var(--taskbar-h);
+}
+
+/* 選單列的彈出視窗往上開 */
+:root[data-skin="windows"] .cc-pop,
+:root[data-skin="windows"] .clock-pop,
+:root[data-skin="windows"] .theme-menu {
+  top: auto;
+  bottom: calc(100% + 12px);
+  border-radius: 8px;
+}
+
+/* Dock 變成工作列中間的圖示 */
+:root[data-skin="windows"] #dock {
+  bottom: 0;
+  height: var(--taskbar-h);
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="windows"] .dock-item {
+  width: calc(var(--dock-icon) + 14px);
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+:root[data-skin="windows"] .dock-item:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+:root[data-skin="windows"] .dock-item .app-icon {
+  width: calc(var(--dock-icon) * 0.78);
+  height: calc(var(--dock-icon) * 0.78);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+:root[data-skin="windows"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="windows"] .dock-item:active .app-icon {
+  transform: scale(0.88);
+}
+
+/* 執行中: 下面一條短線; 前景的視窗: 長一點、強調色 */
+:root[data-skin="windows"] .dock-item .dot {
+  bottom: 2px;
+  width: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+  transition: width 0.15s;
+}
+
+/* 「所有 App」(開始): 放第一個, 不用分隔線 */
+:root[data-skin="windows"] .dock-item.dock-all {
+  order: -1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:root[data-skin="windows"] .dock-all-icon {
+  background: linear-gradient(135deg, #3a8ee6, #0067c0);
+}
+
+:root[data-skin="windows"] .dock-item .label {
+  bottom: calc(100% + 10px);
+}
+
+/* 開始功能表: 從工作列往上開 */
+:root[data-skin="windows"] #launcher {
+  bottom: calc(var(--taskbar-h) + 12px);
+  border-radius: 8px;
+}
+
+/* 視窗: Mica 底色, 標題列和內容同色, 細邊框 */
+:root[data-skin="windows"] .window {
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+
+:root[data-skin="windows"] .window .titlebar {
+  border-bottom: 0;
+}
+
+:root[data-skin="windows"] .titlebar .icon {
+  margin: 0 10px 0 14px;
+}
+
+:root[data-skin="windows"] .titlebar .title {
+  font-weight: 400;
+  font-size: 12px;
+}
+
+:root[data-skin="windows"] .titlebar button {
+  width: 46px;
+}
+
+:root[data-skin="windows"] .window .titlebar button.close:hover {
+  border-top-right-radius: var(--radius);
+}
+
+:root[data-skin="windows"] .window.maximized .titlebar button.close:hover {
+  border-radius: 0;
+}
+
+/* 桌面圖示、提示: 工作列不在桌面裡 */
+:root[data-skin="windows"] .dk-icons {
+  bottom: 10px;
+}
+
+:root[data-skin="windows"] .dk-toast {
+  bottom: 18px;
+}
+
+/* ======================================================================
+ * Ubuntu(GNOME): 上方黑色頂端列(時鐘置中), 左邊直的 Dock, 橘色強調
+ * ====================================================================== */
+:root[data-skin="ubuntu"] {
+  --menubar-h: 32px;
+  --dock-side: 64px;
+  --radius: 12px;
+  --title-h: 42px;
+  --dock-max: 44px;
+  --dock-min: 30px;
+  --accent: #e95420;
+  --win-bg: #fafafa;
+  --win-title-bg: #ebebeb;
+  --win-title-bg-inactive: #f4f4f4;
+  --menu-bg: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="ubuntu"]:not([data-theme="light"]) {
+    --win-bg: #2c2c2c;
+    --win-title-bg: #303030;
+    --win-title-bg-inactive: #2a2a2a;
+    --menu-bg: #383838;
+  }
+}
+
+:root[data-skin="ubuntu"][data-theme="dark"] {
+  --win-bg: #2c2c2c;
+  --win-title-bg: #303030;
+  --win-title-bg-inactive: #2a2a2a;
+  --menu-bg: #383838;
+}
+
+:root[data-skin="ubuntu"] body {
+  font-family: Ubuntu, Cantarell, "Noto Sans TC", "Noto Sans CJK TC", sans-serif;
+}
+
+/* 頂端列: 黑底白字, 時鐘在正中間 */
+:root[data-skin="ubuntu"] #menubar {
+  background: #000;
+  color: #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  gap: 10px;
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+:root[data-skin="ubuntu"] #menubar .device {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-skin="ubuntu"] #menubar .clock-wrap {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+:root[data-skin="ubuntu"] .clock-pop {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+:root[data-skin="ubuntu"] #menubar button:hover,
+:root[data-skin="ubuntu"] #menubar .cc-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 99px;
+}
+
+:root[data-skin="ubuntu"] #desktop {
+  left: var(--dock-side);
+}
+
+/* 左邊直的 Dock, 從頂端列下面到底; 「顯示應用程式」在最下面 */
+:root[data-skin="ubuntu"] #dock {
+  top: var(--menubar-h);
+  bottom: 0;
+  left: 0;
+  width: var(--dock-side);
+  max-width: none;
+  transform: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 0;
+  background: rgba(23, 23, 23, 0.82);
+  box-shadow: none;
+}
+
+:root[data-skin="ubuntu"] .dock-item {
+  width: calc(var(--dock-icon) + 12px);
+  height: calc(var(--dock-icon) + 12px);
+  padding: 0;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+:root[data-skin="ubuntu"] .dock-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-skin="ubuntu"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="ubuntu"] .dock-item .app-icon {
+  box-shadow: none;
+}
+
+/* 執行中: 左邊的橘點 */
+:root[data-skin="ubuntu"] .dock-item .dot {
+  bottom: auto;
+  top: 50%;
+  left: 1px;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  background: var(--accent);
+}
+
+:root[data-skin="ubuntu"] .dock-item.dock-all {
+  margin: auto 0 0;
+  padding: 0;
+  border: 0;
+}
+
+:root[data-skin="ubuntu"] .dock-all-icon {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 名稱顯示在右邊 */
+:root[data-skin="ubuntu"] .dock-item .label {
+  bottom: auto;
+  top: 50%;
+  left: calc(100% + 12px);
+  transform: translateY(-50%);
+}
+
+:root[data-skin="ubuntu"] #launcher {
+  left: calc(var(--dock-side) + 12px);
+  bottom: 12px;
+  transform: none;
+  border-radius: 16px;
+}
+
+/* 視窗: 標題置中, 右邊圓形按鈕, 關閉鈕是橘色 */
+:root[data-skin="ubuntu"] .window .titlebar {
+  border-bottom: 0;
+}
+
+:root[data-skin="ubuntu"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="ubuntu"] .titlebar .title {
+  padding-left: 96px;
+  text-align: center;
+  font-weight: 700;
+}
+
+:root[data-skin="ubuntu"] .titlebar .buttons {
+  gap: 10px;
+  align-items: center;
+  padding: 0 10px 0 6px;
+}
+
+:root[data-skin="ubuntu"] .titlebar button {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+:root[data-skin="ubuntu"] .titlebar button:hover {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+:root[data-skin="ubuntu"] .titlebar button svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 1.6;
+}
+
+:root[data-skin="ubuntu"] .titlebar button.close,
+:root[data-skin="ubuntu"] .titlebar button.close:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+:root[data-skin="ubuntu"] .titlebar button.close:hover {
+  filter: brightness(1.1);
+}
+
+:root[data-skin="ubuntu"] .window.inactive .titlebar button.close {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+:root[data-skin="ubuntu"] .dk-icons {
+  bottom: 10px;
+}
+
+:root[data-skin="ubuntu"] .dk-toast {
+  bottom: 18px;
+}
+
+/* ======================================================================
+ * Android(平板的桌面模式, Material 3): 透明狀態列、懸浮的圓角工作列、圓形圖示
+ * ====================================================================== */
+:root[data-skin="android"] {
+  --menubar-h: 28px;
+  --radius: 18px;
+  --title-h: 40px;
+  --dock-max: 46px;
+  --dock-gap: 10px;
+  --accent: #6750a4;
+  --win-bg: #fef7ff;
+  --win-title-bg: #ece6f0;
+  --win-title-bg-inactive: #f3edf7;
+  --menu-bg: #f3edf7;
+  --close-hover: #b3261e;
+  --dock-bg: rgba(243, 237, 247, 0.92);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="android"]:not([data-theme="light"]) {
+    --accent: #d0bcff;
+    --win-bg: #141218;
+    --win-title-bg: #2b2930;
+    --win-title-bg-inactive: #211f26;
+    --menu-bg: #2b2930;
+    --close-hover: #f2b8b5;
+    --dock-bg: rgba(43, 41, 48, 0.92);
+  }
+}
+
+:root[data-skin="android"][data-theme="dark"] {
+  --accent: #d0bcff;
+  --win-bg: #141218;
+  --win-title-bg: #2b2930;
+  --win-title-bg-inactive: #211f26;
+  --menu-bg: #2b2930;
+  --close-hover: #f2b8b5;
+  --dock-bg: rgba(43, 41, 48, 0.92);
+}
+
+:root[data-skin="android"] body {
+  font-family: Roboto, "Google Sans", "Noto Sans TC", "Noto Sans CJK TC", sans-serif;
+}
+
+/* 狀態列: 透明白字, 時間在左邊 */
+:root[data-skin="android"] #menubar {
+  background: linear-gradient(rgba(0, 0, 0, 0.28), transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: #fff;
+  gap: 12px;
+  padding: 0 18px;
+  font-weight: 500;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-skin="android"] #menubar .brand,
+:root[data-skin="android"] #menubar .active-app {
+  display: none;
+}
+
+:root[data-skin="android"] #menubar .device {
+  order: -1;
+  background: transparent;
+  padding: 0;
+}
+
+:root[data-skin="android"] #menubar .clock-wrap {
+  order: -2;
+}
+
+:root[data-skin="android"] .clock-pop {
+  right: auto;
+  left: 0;
+}
+
+:root[data-skin="android"] #menubar .cc-bar b.on {
+  text-shadow: none;
+}
+
+/* 工作列: 懸浮的膠囊, 「所有 App」在最左邊 */
+:root[data-skin="android"] #dock {
+  align-items: center;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--dock-bg);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.18),
+    0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-skin="android"] .dock-item {
+  padding: 0 0 6px;
+}
+
+:root[data-skin="android"] .dock-item .app-icon {
+  border-radius: 50%;
+  box-shadow: none;
+}
+
+:root[data-skin="android"] .dock-item:hover .app-icon {
+  transform: scale(1.08);
+}
+
+:root[data-skin="android"] .dock-item .dot {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+:root[data-skin="android"] .dock-item.dock-all {
+  order: -1;
+  margin: 0 4px 0 0;
+  padding-left: 0;
+  padding-right: calc(var(--dock-icon, 46px) * 0.25);
+  border-left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+:root[data-skin="android"] .dock-all-icon {
+  background: var(--accent);
+}
+
+:root[data-skin="android"] .dock-item .label {
+  border-radius: 8px;
+}
+
+:root[data-skin="android"] #launcher {
+  border-radius: 28px;
+  border: 0;
+}
+
+:root[data-skin="android"] .cc-pop,
+:root[data-skin="android"] .clock-pop,
+:root[data-skin="android"] .theme-menu {
+  border-radius: 16px;
+  text-shadow: none;
+  font-weight: 400;
+}
+
+/* 視窗: 大圓角, 標題列是比較深的色調, 右邊圓形按鈕 */
+:root[data-skin="android"] .window {
+  border: 0;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.15);
+}
+
+:root[data-skin="android"] .window .titlebar {
+  border-bottom: 0;
+}
+
+:root[data-skin="android"] .titlebar .icon {
+  width: 22px;
+  height: 22px;
+  margin: 0 10px 0 14px;
+  border-radius: 50%;
+}
+
+:root[data-skin="android"] .titlebar .title {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+:root[data-skin="android"] .titlebar .buttons {
+  gap: 4px;
+  align-items: center;
+  padding: 0 8px;
+}
+
+:root[data-skin="android"] .titlebar button {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+:root[data-skin="android"] .titlebar button svg {
+  width: 10px;
+  height: 10px;
+  stroke-width: 1.5;
+}
+
+:root[data-skin="android"] .titlebar button.close:hover {
+  background: color-mix(in srgb, var(--close-hover) 18%, transparent);
+  color: var(--close-hover);
+}
+
+/* ======================================================================
+ * 淺色字的狀態列(Ubuntu、Android、iOS): 選單列的圖示跟著字的顏色, 用量量表填色上的數字改深色
+ * ====================================================================== */
+:root[data-skin="ubuntu"] #menubar .gs-menubtn,
+:root[data-skin="ubuntu"] #menubar .theme-btn,
+:root[data-skin="android"] #menubar .gs-menubtn,
+:root[data-skin="android"] #menubar .theme-btn,
+:root[data-skin="ios"] #menubar .gs-menubtn,
+:root[data-skin="ios"] #menubar .theme-btn {
+  color: inherit;
+  opacity: 1;
+}
+
+:root[data-skin="ubuntu"] #menubar .cc-bar b.on,
+:root[data-skin="android"] #menubar .cc-bar b.on,
+:root[data-skin="ios"] #menubar .cc-bar b.on {
+  color: #1c1c1e;
+  text-shadow: none;
+}
+
+:root[data-skin="ubuntu"] #menubar .theme-btn svg,
+:root[data-skin="android"] #menubar .theme-btn svg,
+:root[data-skin="ios"] #menubar .theme-btn svg {
+  stroke: currentColor;
+}
+
+:root[data-skin="ubuntu"] #menubar .theme-btn svg .half,
+:root[data-skin="android"] #menubar .theme-btn svg .half,
+:root[data-skin="ios"] #menubar .theme-btn svg .half {
+  fill: currentColor;
+}

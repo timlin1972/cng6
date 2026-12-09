@@ -231,6 +231,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .with_state(BooksState { shared: state.services.books.clone(), log: state.log.clone() });
     let files = Router::new()
         .route("/api/files/roots", get(files_api::roots))
+        .route("/api/files/desktop", get(files_api::desktop))
         .route("/api/files/list", get(files_api::list))
         .route("/api/files/usage", get(files_api::usage))
         .route("/api/files/text", get(files_api::read_text).put(files_api::save_text))

@@ -106,10 +106,12 @@ function saveGeom() {
 
 // ---- 幾何 ----
 function area() {
-  // 視窗可用範圍: 選單列以下、Dock 以上
+  // 視窗可用範圍: 桌面(選單列以外), 浮在桌面下方的 Dock 也扣掉。
+  // Dock 不在桌面裡(Windows 的工作列、Ubuntu 左邊的 Dock)時桌面本身就已經避開了
   const d = desktop.getBoundingClientRect();
-  const dockTop = dock.getBoundingClientRect().top - d.top;
-  return { w: d.width, h: Math.max(200, dockTop - 6) };
+  const k = dock.getBoundingClientRect();
+  const floating = k.top > d.top + d.height / 2 && k.top < d.bottom && k.left < d.right && k.right > d.left;
+  return { w: d.width, h: Math.max(200, floating ? k.top - d.top - 6 : d.height) };
 }
 
 function rectOf(el) {
@@ -370,6 +372,27 @@ function setTheme(t) {
   window.dispatchEvent(new CustomEvent("cng6-theme", { detail: getTheme() }));
 }
 
+// ---- 風格: 預設 / Ubuntu / macOS / Windows / Android / iOS(只存在這個瀏覽器) ----
+// 樣式在 desktop-skins.css(<html data-skin="...">), 頁面一開始由 desktop.html 套用
+const SKIN_KEY = "cng6.skin";
+const SKINS = ["default", "ubuntu", "macos", "windows", "android", "ios"];
+function getSkin() {
+  return SKINS.includes(document.documentElement.dataset.skin) ? document.documentElement.dataset.skin : "default";
+}
+function setSkin(s) {
+  if (!SKINS.includes(s)) s = "default";
+  if (s === "default") delete document.documentElement.dataset.skin;
+  else document.documentElement.dataset.skin = s;
+  try {
+    if (s === "default") localStorage.removeItem(SKIN_KEY);
+    else localStorage.setItem(SKIN_KEY, s);
+  } catch {}
+  // Dock 的方向、大小和桌面範圍都可能變了
+  buildDock();
+  refit();
+  window.dispatchEvent(new CustomEvent("cng6-skin", { detail: s }));
+}
+
 const themeBtn = document.querySelector(".theme-btn");
 const themeMenu = document.querySelector(".theme-menu");
 function syncThemeMenu() {
@@ -471,11 +494,54 @@ wpDel.addEventListener("click", async () => {
   refreshWallpaper();
 });
 
+// ---- 上一頁: 不離開網站, 改成在最上層的視窗裡回上一步 ----
+// 滑鼠的上一頁鍵、Alt+←、觸控板往回滑都會讓瀏覽器回上一頁(整個桌面就不見了)。
+// 改成按最上層視窗裡「上一頁」的按鈕(App 用 data-edge-back 標出來, 和手機的邊緣返回一樣),
+// 例如檔案 App 回到上一個資料夾、郵件從信回到列表; 沒有可以回的就什麼都不做。
+function windowBack() {
+  const id = topVisible();
+  const w = id && wins.get(id);
+  if (!w) return;
+  // 最後一個正在顯示、可以按的(例如預覽的關閉鈕在資料夾的上一頁之後)
+  const btn = [...w.el.querySelectorAll("[data-edge-back]")].filter((b) => !b.disabled && b.getClientRects().length).pop();
+  btn?.click();
+}
+let lastBack = 0;
+function doBack() {
+  // 滑鼠側鍵擋不下來的瀏覽器會再來一次 popstate, 不要回兩步
+  if (Date.now() - lastBack < 600) return;
+  lastBack = Date.now();
+  windowBack();
+}
+// 滑鼠側鍵: 在 mouseup 擋下瀏覽器的上一頁 / 下一頁(Chrome、Edge 可以)
+window.addEventListener("mouseup", (e) => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  if (e.button === 3) doBack();
+});
+// 其他方式(鍵盤、手勢、擋不下來的瀏覽器): 多放一筆歷史紀錄, 回上一頁時只是回到這一筆, 再補回去。
+// 要在使用者操作時才放(沒有操作就新增的紀錄, 瀏覽器的上一頁會直接跳過)
+let trapped = false;
+function trap() {
+  if (trapped) return;
+  trapped = true;
+  history.pushState({ cng6: "trap" }, "");
+}
+window.addEventListener("pointerdown", trap, true);
+window.addEventListener("keydown", trap, true);
+window.addEventListener("popstate", () => {
+  if (!trapped) return;
+  history.pushState({ cng6: "trap" }, "");
+  doBack();
+});
+
 // ---- 給其他程式用的介面 ----
 window.Desktop = {
   refreshWallpaper,
   getTheme,
   setTheme,
+  getSkin,
+  setSkin,
   /** 開啟(或還原)視窗; focus: false 時不搶走目前視窗的 focus */
   open(id, { focus = true } = {}) {
     const app = APPS.find((a) => a.id === id);
@@ -493,8 +559,8 @@ window.Desktop = {
 // App 太多時: 圖示自動縮小; 縮到最小還放不下, 其餘收進「所有 App」面板。
 // 使用者可以在面板裡選哪些 App 放在 Dock(存在這台瀏覽器)。
 const DOCK_KEY = "cng6.dock.hidden";
-const DOCK_MAX = 52;
-const DOCK_MIN = 38;
+// 圖示大小上下限: 風格可以用 CSS 變數 --dock-max / --dock-min 改(例如 Windows 的工作列比較小)
+const cssPx = (name, def) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || def;
 let dockHidden = new Set();
 try {
   dockHidden = new Set(JSON.parse(localStorage.getItem(DOCK_KEY) || "[]"));
@@ -536,7 +602,11 @@ function dockButton(id, title, iconEl, onClick) {
 /** 決定 Dock 上放哪些 App 與圖示大小 */
 function dockLayout() {
   const want = APPS.filter((a) => !dockHidden.has(a.id) || wins.has(a.id));
-  const avail = window.innerWidth - 28; // Dock 左右留白 + 內距
+  const DOCK_MAX = cssPx("--dock-max", 52);
+  const DOCK_MIN = cssPx("--dock-min", 38);
+  // 直的 Dock(Ubuntu)看高度; --dock-reserve: 同一列上要留給其他東西的空間(Windows 工作列兩邊)
+  const vertical = getComputedStyle(dock).flexDirection === "column";
+  const avail = (vertical ? window.innerHeight - cssPx("--menubar-h", 28) : window.innerWidth) - 28 - cssPx("--dock-reserve", 0);
   const slot = (size) => size * 1.2; // 圖示 + 間距
   const n = want.length + 1; // + 「所有 App」
   const size = Math.max(DOCK_MIN, Math.min(DOCK_MAX, Math.floor(avail / n / 1.2)));
@@ -702,14 +772,15 @@ desktop.addEventListener("pointerdown", (e) => {
   if (e.target === desktop) focusWin(null);
 });
 
-// 瀏覽器大小改變: 最大化的視窗跟著調整, 其他視窗保持在可見範圍
-window.addEventListener("resize", () => {
+// 瀏覽器大小改變(或換風格): 最大化的視窗跟著調整, 其他視窗保持在可見範圍
+function refit() {
   const a = area();
   for (const w of wins.values()) {
     if (w.maximized) place(w.el, { x: 0, y: 0, w: a.w, h: a.h });
     else if (!w.minimized) place(w.el, clamp(rectOf(w.el)));
   }
-});
+}
+window.addEventListener("resize", refit);
 
 // ---- 選單列時鐘 ----
 const clock = document.querySelector("#menubar .clock");

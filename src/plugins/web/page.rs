@@ -52,8 +52,10 @@ pub fn detect_device(query: Option<&str>, ch_mobile: Option<&str>, user_agent: &
 
 /// PC 版桌面(Dock + 視窗), 編譯時嵌入程式
 const DESKTOP_HTML: &str = include_str!("assets/desktop.html");
-const DESKTOP_CSS: &str = include_str!("assets/desktop.css");
-const DESKTOP_JS: &str = include_str!("assets/desktop.js");
+// 桌面的樣式, 後面接各種風格(Ubuntu、Windows…)
+const DESKTOP_CSS: &str = concat!(include_str!("assets/desktop.css"), "\n", include_str!("assets/desktop-skins.css"));
+// 桌面: 視窗、Dock、選單列(desktop.js)和桌面圖示(desktop-icons.js)
+const DESKTOP_JS: &str = concat!(include_str!("assets/desktop.js"), "\n", include_str!("assets/desktop-icons.js"));
 const APPS_CSS: &str = include_str!("assets/apps.css");
 const COMMON_JS: &str = include_str!("assets/common.js");
 const APPS_JS: &str = include_str!("assets/apps.js");

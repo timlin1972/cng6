@@ -843,3 +843,193 @@
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* ---- 風格縮圖: 選單列(sk-top)、視窗(sk-win, 標題列的三個按鈕)、Dock(sk-dock) ---- */
+.set-thumb.sk {
+  background: linear-gradient(135deg, #6a5acd, #ff7eb3 60%, #1fa2ff);
+}
+
+.sk .sk-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.sk .sk-win {
+  position: absolute;
+  left: 22px;
+  top: 15px;
+  width: 70px;
+  height: 40px;
+  border-radius: 4px;
+  background: #f5f5f7;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+.sk .sk-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 3px;
+  height: 9px;
+  padding: 0 4px;
+  background: #e2e2e8;
+}
+
+.sk .sk-bar i {
+  width: 6px;
+  height: 2px;
+  background: #777;
+}
+
+.sk .sk-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  display: flex;
+  gap: 3px;
+  padding: 3px 5px;
+  transform: translateX(-50%);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.sk .sk-dock i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #fff;
+}
+
+/* macOS / iOS: 左邊三個圓點 */
+.sk-macos .sk-bar,
+.sk-ios .sk-bar {
+  justify-content: flex-start;
+}
+
+.sk-macos .sk-bar i,
+.sk-ios .sk-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+
+.sk-macos .sk-bar i:nth-child(1),
+.sk-ios .sk-bar i:nth-child(1) {
+  background: #ff5f57;
+}
+
+.sk-macos .sk-bar i:nth-child(2),
+.sk-ios .sk-bar i:nth-child(2) {
+  background: #febc2e;
+}
+
+.sk-macos .sk-bar i:nth-child(3),
+.sk-ios .sk-bar i:nth-child(3) {
+  background: #28c840;
+}
+
+/* iOS: 透明狀態列、大圓角 */
+.sk-ios .sk-top {
+  background: transparent;
+}
+
+.sk-ios .sk-win {
+  border-radius: 8px;
+}
+
+.sk-ios .sk-bar {
+  background: #f5f5f7;
+}
+
+.sk-ios .sk-dock {
+  border-radius: 7px;
+  padding: 4px 6px;
+}
+
+/* Windows 11: 沒有上方列, 下面整條工作列, 圖示置中 */
+.sk-windows .sk-top {
+  display: none;
+}
+
+.sk-windows .sk-dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  justify-content: center;
+  transform: none;
+  border-radius: 0;
+  padding: 3px 0;
+  background: rgba(240, 240, 240, 0.9);
+}
+
+.sk-windows .sk-dock i {
+  background: #0067c0;
+}
+
+.sk-windows .sk-win {
+  top: 10px;
+  background: #f3f3f3;
+}
+
+.sk-windows .sk-bar {
+  background: #f3f3f3;
+}
+
+/* Ubuntu: 黑色頂端列, 左邊直的 Dock, 橘色關閉鈕 */
+.sk-ubuntu .sk-top {
+  background: #000;
+}
+
+.sk-ubuntu .sk-dock {
+  left: 0;
+  top: 7px;
+  bottom: 0;
+  flex-direction: column;
+  justify-content: flex-start;
+  transform: none;
+  border-radius: 0;
+  padding: 4px 3px;
+  background: rgba(23, 23, 23, 0.85);
+}
+
+.sk-ubuntu .sk-win {
+  left: 30px;
+}
+
+.sk-ubuntu .sk-bar i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #bbb;
+}
+
+.sk-ubuntu .sk-bar i:last-child {
+  background: #e95420;
+}
+
+/* Android: 膠囊工作列、圓形圖示、紫色調 */
+.sk-android .sk-top {
+  background: linear-gradient(rgba(0, 0, 0, 0.3), transparent);
+}
+
+.sk-android .sk-win {
+  border-radius: 7px;
+  background: #fef7ff;
+}
+
+.sk-android .sk-bar {
+  background: #ece6f0;
+}
+
+.sk-android .sk-dock {
+  border-radius: 99px;
+  background: rgba(243, 237, 247, 0.92);
+}
+
+.sk-android .sk-dock i {
+  border-radius: 50%;
+  background: #6750a4;
+}

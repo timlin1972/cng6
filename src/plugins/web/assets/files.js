@@ -135,6 +135,22 @@ const FilesApp = (() => {
   // 複製 / 剪下的內容, 同一個頁面裡的視窗共用
   let clipboard = null; // { mode: "copy" | "cut", root, dir, names }
 
+  // 從外面(桌面圖示)要求打開某個資料夾 / 檔案: 已經開著的視窗馬上處理, 否則等視窗開起來
+  let pendingOpen = null; // { root, path, name } 或 { trash: true }
+  const openers = new Set();
+  function request(p) {
+    pendingOpen = p;
+    if (window.Desktop) Desktop.open("files");
+    const f = openers.values().next().value;
+    if (f) f();
+  }
+  /** 打開檔案 App, 切到 root/path; 有 name 時打開那個檔案 */
+  const openAt = (root, path, name = null) => request({ root, path, name });
+  /** 打開檔案 App 的資源回收桶 */
+  const openTrash = () => request({ trash: true });
+  /** 改了檔案: 通知其他開著的視窗和桌面重新整理(src: 自己, 不用再整理一次) */
+  const changed = (src = null) => window.dispatchEvent(new CustomEvent("cng6-files-changed", { detail: { src } }));
+
   // ======================================================================
   // base: 操作別台時的 API 前綴(例如 /api/cluster/node/pi4), node: 那台的名稱
   function mount(el, { device = "pc", base = "", node = null } = {}) {
@@ -727,6 +743,7 @@ const FilesApp = (() => {
       try {
         const res = await post(`${base}/api/files/op`, body);
         report(res);
+        if (!base) changed(el);
         return res;
       } catch (e) {
         toast(e.message, false);
@@ -1155,6 +1172,7 @@ const FilesApp = (() => {
       if (errors.length) toast(`上傳 ${ok} 個成功; 失敗: ${errors.join("; ")}`, false);
       else toast(`已上傳 ${ok} 個檔案`);
       if (r === root && dir === path && mode === "files") refresh(true);
+      if (ok && !base) changed(el);
     }
     fileInput.addEventListener("change", () => {
       const files = [...fileInput.files];
@@ -1197,6 +1215,8 @@ const FilesApp = (() => {
       const closeBtn = h("button", "fm-ib", null);
       closeBtn.innerHTML = ICON.close;
       closeBtn.title = "關閉 (Esc)";
+      // 上一頁(滑鼠側鍵、手機邊緣滑動): 先關掉預覽
+      closeBtn.dataset.edgeBack = "";
       const t = h("div", "fm-viewer-title", title);
       const actions = h("div", "fm-viewer-actions");
       bar.append(closeBtn, t, actions);
@@ -1607,19 +1627,44 @@ const FilesApp = (() => {
     const onVisible = () => !document.hidden && !overlay && refresh(true);
     document.addEventListener("visibilitychange", onVisible);
 
+    // 外面要求打開的(只有本機的視窗處理, 操作別台的不算)
+    async function takeOpen() {
+      const p = pendingOpen;
+      if (!p) return;
+      pendingOpen = null;
+      // 開著的預覽 / 編輯器先關掉(有沒存的修改時使用者可以取消)
+      if (overlay) {
+        await overlay();
+        if (overlay) return;
+      }
+      if (p.trash) return showTrash();
+      await go(p.root, p.path);
+      const e = p.name && entries.find((x) => x.name === p.name);
+      if (e) {
+        selectOnly(e.name);
+        open(e);
+      }
+    }
+    if (!base) openers.add(takeOpen);
+    const onChanged = (e) => e.detail?.src !== el && !closed && !base && !overlay && refresh(true);
+    window.addEventListener("cng6-files-changed", onChanged);
+
     (async () => {
       await loadRoots();
-      if (roots.length) await go(root, path, { push: false });
+      if (!base && pendingOpen) await takeOpen();
+      else if (roots.length) await go(root, path, { push: false });
       if (!mobile) el.focus();
     })();
 
     return () => {
       closed = true;
+      openers.delete(takeOpen);
+      window.removeEventListener("cng6-files-changed", onChanged);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }
 
-  return { mount };
+  return { mount, openAt, openTrash, changed };
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("files", FilesApp);
