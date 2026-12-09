@@ -360,14 +360,13 @@ function getTheme() {
   }
 }
 function setTheme(t) {
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-  else delete document.documentElement.dataset.theme;
   try {
     if (t === "light" || t === "dark") localStorage.setItem(THEME_KEY, t);
     else localStorage.removeItem(THEME_KEY);
   } catch {
     /* 無法儲存時只在這次有效 */
   }
+  applyScheme();
   syncThemeMenu();
   window.dispatchEvent(new CustomEvent("cng6-theme", { detail: getTheme() }));
 }
@@ -375,7 +374,43 @@ function setTheme(t) {
 // ---- 風格: 預設 / Ubuntu / macOS / Windows / Android / iOS(只存在這個瀏覽器) ----
 // 樣式在 desktop-skins.css(<html data-skin="...">), 頁面一開始由 desktop.html 套用
 const SKIN_KEY = "cng6.skin";
-const SKINS = ["default", "ubuntu", "macos", "windows", "android", "ios"];
+const SKINS = [
+  "default",
+  "ubuntu",
+  "macos",
+  "windows",
+  "android",
+  "ios",
+  "win95",
+  "winxp",
+  "macos9",
+  "aqua",
+  "nextstep",
+  "beos",
+  "amiga",
+  "terminal",
+  "synthwave",
+  "eink",
+];
+// 配色固定的風格: 不管外觀(系統 / 淺色 / 深色)設定, 但不改存起來的設定(換回其他風格時恢復)
+const SKIN_SCHEME = {
+  win95: "light",
+  winxp: "light",
+  macos9: "light",
+  aqua: "light",
+  nextstep: "light",
+  beos: "light",
+  amiga: "light",
+  eink: "light",
+  terminal: "dark",
+  synthwave: "dark",
+};
+/** 實際套用的淺色 / 深色: 風格固定的優先, 否則照外觀設定 */
+function applyScheme() {
+  const t = SKIN_SCHEME[getSkin()] || getTheme();
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
 function getSkin() {
   return SKINS.includes(document.documentElement.dataset.skin) ? document.documentElement.dataset.skin : "default";
 }
@@ -387,6 +422,7 @@ function setSkin(s) {
     if (s === "default") localStorage.removeItem(SKIN_KEY);
     else localStorage.setItem(SKIN_KEY, s);
   } catch {}
+  applyScheme();
   // Dock 的方向、大小和桌面範圍都可能變了
   buildDock();
   refit();

@@ -17,6 +17,9 @@ try {
   // 風格(Ubuntu / macOS / Windows / Android / iOS); 沒設定是預設
   const s = localStorage.getItem("cng6.skin");
   if (s) document.documentElement.dataset.skin = s;
+  // 配色固定的風格(復古的是淺色, 終端機、霓虹是深色): 不管外觀設定(和 desktop.js 的 SKIN_SCHEME 一樣)
+  const fixed = { win95: "light", winxp: "light", macos9: "light", aqua: "light", nextstep: "light", beos: "light", amiga: "light", eink: "light", terminal: "dark", synthwave: "dark" }[s];
+  if (fixed) document.documentElement.dataset.theme = fixed;
 } catch {}
 </script>
 <style>

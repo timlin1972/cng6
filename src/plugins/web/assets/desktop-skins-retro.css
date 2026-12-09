@@ -1,0 +1,2015 @@
+/* cng6 PC 版桌面: 經典系統與特別的風格(接在 desktop-skins.css 後面)
+ *
+ * win95 / winxp / macos9 / aqua / nextstep / beos / amiga / terminal / synthwave / eink
+ * 一樣只模仿版面與質感, 不用 logo 等素材。這些風格的淺色 / 深色是固定的(desktop.js 的 SKIN_SCHEME)。
+ * 有桌布時照樣顯示桌布; 沒有桌布時用各風格的經典底色。
+ */
+
+/* ======================================================================
+ * 共用: 「立體」邊框(Windows 95、NeXTSTEP、Amiga 的按鈕)
+ * ====================================================================== */
+:root[data-skin="win95"],
+:root[data-skin="nextstep"] {
+  --bevel-out: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  --bevel-in: inset -1px -1px #ffffff, inset 1px 1px #0a0a0a, inset -2px -2px #dfdfdf, inset 2px 2px #808080;
+}
+
+/* ======================================================================
+ * Windows 95: 灰色立體視窗、藍色漸層標題列、下方工作列(左下「開始」、右下凹下去的時鐘)
+ * ====================================================================== */
+:root[data-skin="win95"] {
+  --menubar-h: 0px;
+  --taskbar-h: 30px;
+  --radius: 0px;
+  --title-h: 20px;
+  --dock-max: 22px;
+  --dock-min: 18px;
+  --dock-reserve: 560px;
+  --accent: #000080;
+  --text: #000;
+  --text-dim: #444;
+  --win-bg: #c0c0c0;
+  --menu-bg: #c0c0c0;
+  --close-hover: #c0c0c0;
+}
+
+:root[data-skin="win95"],
+:root[data-skin="win95"] body {
+  background: #008080;
+  font-family: "MS Sans Serif", "Microsoft Sans Serif", Tahoma, "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+:root[data-skin="win95"] #menubar {
+  inset: auto 0 0 0;
+  height: var(--taskbar-h);
+  padding: 2px 4px;
+  gap: 4px;
+  background: #c0c0c0;
+  color: #000;
+  box-shadow:
+    inset 0 1px #dfdfdf,
+    inset 0 2px #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="win95"] #menubar .brand,
+:root[data-skin="win95"] #menubar .device,
+:root[data-skin="win95"] #menubar .active-app {
+  display: none;
+}
+
+/* 右下角: 系統匣是凹下去的一塊 */
+:root[data-skin="win95"] #menubar .clock-wrap {
+  margin-left: -4px;
+  padding: 0 6px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  box-shadow:
+    inset -1px -1px #fff,
+    inset 1px 1px #808080;
+}
+
+:root[data-skin="win95"] #menubar button,
+:root[data-skin="win95"] #menubar .cc-btn[aria-expanded="true"] {
+  border-radius: 0;
+}
+
+:root[data-skin="win95"] #menubar button:hover {
+  background: transparent;
+}
+
+:root[data-skin="win95"] #desktop {
+  top: 0;
+  bottom: var(--taskbar-h);
+}
+
+:root[data-skin="win95"] .cc-pop,
+:root[data-skin="win95"] .clock-pop,
+:root[data-skin="win95"] .theme-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
+  border: 0;
+  border-radius: 0;
+  background: #c0c0c0;
+  color: #000;
+  box-shadow: var(--bevel-out);
+}
+
+/* 工作列上的 App: 凸起的方形按鈕, 執行中是按下去的樣子 */
+:root[data-skin="win95"] #dock {
+  left: 2px;
+  bottom: 0;
+  height: var(--taskbar-h);
+  transform: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="win95"] .dock-item {
+  width: calc(var(--dock-icon) + 10px);
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  background: #c0c0c0;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="win95"] .dock-item.running {
+  box-shadow: var(--bevel-in);
+  background: repeating-conic-gradient(#c0c0c0 0 25%, #dfdfdf 0 50%) 0 0 / 2px 2px;
+}
+
+:root[data-skin="win95"] .dock-item .app-icon {
+  width: calc(var(--dock-icon) * 0.8);
+  height: calc(var(--dock-icon) * 0.8);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-skin="win95"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="win95"] .dock-item .dot {
+  display: none;
+}
+
+/* 「開始」按鈕 */
+:root[data-skin="win95"] .dock-item.dock-all {
+  order: -1;
+  width: auto;
+  margin: 0 4px 0 0;
+  padding: 0 6px 0 4px;
+  gap: 4px;
+  flex-direction: row;
+  border: 0;
+  font-weight: 700;
+  color: #000;
+}
+
+:root[data-skin="win95"] .dock-item.dock-all::after {
+  content: "開始";
+  font-size: 12px;
+}
+
+:root[data-skin="win95"] .dock-item .label {
+  bottom: calc(100% + 6px);
+  border-radius: 0;
+  background: #ffffe1;
+  color: #000;
+  border: 1px solid #000;
+  padding: 1px 4px;
+}
+
+/* 開始功能表: 左下角, 左邊一條藍色直條 */
+:root[data-skin="win95"] #launcher {
+  left: 2px;
+  bottom: calc(var(--taskbar-h) + 2px);
+  transform: none;
+  padding: 6px 6px 6px 34px;
+  border: 0;
+  border-radius: 0;
+  background: #c0c0c0;
+  color: #000;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="win95"] #launcher::before {
+  content: "cng6";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  bottom: 3px;
+  width: 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 8px;
+  background: linear-gradient(#000080, #1084d0);
+  color: #c0c0c0;
+  font-weight: 700;
+  font-size: 16px;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+:root[data-skin="win95"] .lp-search,
+:root[data-skin="win95"] .lp-edit {
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  box-shadow: var(--bevel-in);
+}
+
+:root[data-skin="win95"] .lp-edit {
+  background: #c0c0c0;
+  box-shadow: var(--bevel-out);
+}
+
+/* 視窗 */
+:root[data-skin="win95"] .window {
+  padding: 3px;
+  border: 0;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="win95"] .window .titlebar {
+  height: 20px;
+  padding: 0 2px;
+  border: 0;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #fff;
+}
+
+:root[data-skin="win95"] .window.inactive .titlebar {
+  background: linear-gradient(90deg, #808080, #b5b5b5);
+}
+
+:root[data-skin="win95"] .window.inactive .titlebar .title {
+  color: #dfdfdf;
+}
+
+:root[data-skin="win95"] .titlebar .icon {
+  width: 14px;
+  height: 14px;
+  margin: 0 4px 0 1px;
+  border-radius: 0;
+}
+
+:root[data-skin="win95"] .titlebar .title {
+  font-weight: 700;
+}
+
+:root[data-skin="win95"] .titlebar .buttons {
+  align-items: center;
+  gap: 0;
+}
+
+:root[data-skin="win95"] .titlebar button {
+  width: 16px;
+  height: 14px;
+  background: #c0c0c0;
+  color: #000;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="win95"] .titlebar button:hover,
+:root[data-skin="win95"] .titlebar button.close:hover {
+  background: #c0c0c0;
+  color: #000;
+}
+
+:root[data-skin="win95"] .titlebar button:active {
+  box-shadow: var(--bevel-in);
+}
+
+:root[data-skin="win95"] .titlebar button.close {
+  margin-left: 2px;
+}
+
+:root[data-skin="win95"] .titlebar button svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 1.6;
+}
+
+:root[data-skin="win95"] .window .content {
+  border-radius: 0;
+}
+
+:root[data-skin="win95"] .dk-icons {
+  bottom: 8px;
+}
+
+:root[data-skin="win95"] .dk-name {
+  text-shadow: none;
+}
+
+:root[data-skin="win95"] .dk-icon.on .dk-name {
+  background: #000080;
+  outline: 1px dotted #ff0;
+}
+
+:root[data-skin="win95"] .dk-icon.on,
+:root[data-skin="win95"] .dk-icon:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root[data-skin="win95"] .dk-toast {
+  bottom: 40px;
+  border-radius: 0;
+  background: #ffffe1;
+  color: #000;
+  border: 1px solid #000;
+}
+
+:root[data-skin="win95"] .dk-menu {
+  border-radius: 0;
+  background: #c0c0c0;
+  color: #000;
+  box-shadow: var(--bevel-out);
+  backdrop-filter: none;
+}
+
+:root[data-skin="win95"] .dk-menu button {
+  border-radius: 0;
+}
+
+:root[data-skin="win95"] .dk-menu button:hover {
+  background: #000080;
+}
+
+/* ======================================================================
+ * Windows XP: 藍色工作列、綠色「開始」、藍色圓角標題列、紅色關閉鈕
+ * ====================================================================== */
+:root[data-skin="winxp"] {
+  --menubar-h: 0px;
+  --taskbar-h: 32px;
+  --radius: 8px;
+  --title-h: 30px;
+  --dock-max: 24px;
+  --dock-min: 18px;
+  --dock-reserve: 600px;
+  --accent: #316ac5;
+  --text: #000;
+  --text-dim: #555;
+  --win-bg: #ece9d8;
+  --menu-bg: #ffffff;
+}
+
+:root[data-skin="winxp"],
+:root[data-skin="winxp"] body {
+  background: #3a6ea5;
+  font-family: Tahoma, "Trebuchet MS", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+:root[data-skin="winxp"] #menubar {
+  inset: auto 0 0 0;
+  height: var(--taskbar-h);
+  padding: 0 0 0 4px;
+  gap: 4px;
+  color: #fff;
+  background: linear-gradient(#3168d5 0%, #4993e6 6%, #2157d7 12%, #2663e0 50%, #1941a5 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="winxp"] #menubar .brand,
+:root[data-skin="winxp"] #menubar .device,
+:root[data-skin="winxp"] #menubar .active-app {
+  display: none;
+}
+
+:root[data-skin="winxp"] #menubar .spacer {
+  flex: 1;
+}
+
+/* 系統匣: 淺藍色的一塊 */
+:root[data-skin="winxp"] #menubar .clock-wrap {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  margin-left: -4px;
+  background: linear-gradient(#0c59b9 0%, #139ee9 8%, #18b9ff 12%, #0e8de6 50%, #0a6dcd 100%);
+  border-left: 1px solid #092e8a;
+  box-shadow: inset 1px 0 #19b9f3;
+}
+
+:root[data-skin="winxp"] #menubar .theme-btn svg {
+  stroke: #fff;
+}
+
+:root[data-skin="winxp"] #menubar .theme-btn svg .half {
+  fill: #fff;
+}
+
+:root[data-skin="winxp"] #menubar .gs-menubtn {
+  color: #fff;
+}
+
+:root[data-skin="winxp"] #desktop {
+  top: 0;
+  bottom: var(--taskbar-h);
+}
+
+:root[data-skin="winxp"] .cc-pop,
+:root[data-skin="winxp"] .clock-pop,
+:root[data-skin="winxp"] .theme-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  border-radius: 6px;
+}
+
+:root[data-skin="winxp"] #dock {
+  left: 0;
+  bottom: 0;
+  height: var(--taskbar-h);
+  transform: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="winxp"] .dock-item {
+  width: calc(var(--dock-icon) + 14px);
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 3px;
+  background: linear-gradient(#3c81f3, #2a6be8);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+:root[data-skin="winxp"] .dock-item.running {
+  background: linear-gradient(#1e52b7, #1a47a6);
+  box-shadow: inset 1px 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-skin="winxp"] .dock-item:hover {
+  filter: brightness(1.12);
+}
+
+:root[data-skin="winxp"] .dock-item .app-icon {
+  width: calc(var(--dock-icon) * 0.8);
+  height: calc(var(--dock-icon) * 0.8);
+  border-radius: 3px;
+  box-shadow: none;
+}
+
+:root[data-skin="winxp"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="winxp"] .dock-item .dot {
+  display: none;
+}
+
+/* 綠色「開始」 */
+:root[data-skin="winxp"] .dock-item.dock-all {
+  order: -1;
+  width: auto;
+  height: var(--taskbar-h);
+  margin: 0 8px 0 -4px;
+  padding: 0 22px 0 10px;
+  gap: 6px;
+  flex-direction: row;
+  border: 0;
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(#3c9a3c 0%, #5fb85f 10%, #379837 40%, #2b822b 100%);
+  box-shadow: 2px 0 4px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-skin="winxp"] .dock-item.dock-all::after {
+  content: "開始";
+}
+
+:root[data-skin="winxp"] .dock-all-icon {
+  background: transparent;
+}
+
+:root[data-skin="winxp"] #launcher {
+  left: 0;
+  bottom: var(--taskbar-h);
+  transform: none;
+  padding-top: 52px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: #fff;
+  color: #000;
+  box-shadow: 2px -2px 10px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+:root[data-skin="winxp"] #launcher::before {
+  content: "cng6";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 44px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(#1868ce, #0e57c4 70%, #0a3e9e);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* 視窗: 藍色外框、圓角的藍色標題列 */
+:root[data-skin="winxp"] .window {
+  border: 3px solid #0831d9;
+  border-top: 0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-skin="winxp"] .window.inactive {
+  border-color: #7a96df;
+}
+
+:root[data-skin="winxp"] .window .titlebar {
+  margin: 0 -3px;
+  border: 0;
+  background: linear-gradient(#0997ff 0%, #0053ee 8%, #0050ee 40%, #06f 88%, #06f 93%, #005bff 95%, #003dd7 96%, #003dd7);
+  color: #fff;
+  text-shadow: 1px 1px #0f1089;
+}
+
+:root[data-skin="winxp"] .window.inactive .titlebar {
+  background: linear-gradient(#a5b9eb, #7a96df 30%, #7a96df 90%, #6a85d6);
+}
+
+:root[data-skin="winxp"] .window.inactive .titlebar .title {
+  color: #d8e4f8;
+}
+
+:root[data-skin="winxp"] .titlebar .icon {
+  border-radius: 3px;
+}
+
+:root[data-skin="winxp"] .titlebar .title {
+  font-weight: 700;
+  font-size: 13px;
+}
+
+:root[data-skin="winxp"] .titlebar .buttons {
+  align-items: center;
+  gap: 2px;
+  padding-right: 5px;
+}
+
+:root[data-skin="winxp"] .titlebar button {
+  width: 21px;
+  height: 21px;
+  border: 1px solid #fff;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #5b8ef7, #2361e6);
+  color: #fff;
+}
+
+:root[data-skin="winxp"] .titlebar button.close {
+  background: linear-gradient(135deg, #e8805e, #c63b13);
+}
+
+:root[data-skin="winxp"] .titlebar button:hover,
+:root[data-skin="winxp"] .titlebar button.close:hover {
+  filter: brightness(1.15);
+}
+
+:root[data-skin="winxp"] .titlebar button.close:hover {
+  background: linear-gradient(135deg, #e8805e, #c63b13);
+}
+
+:root[data-skin="winxp"] .titlebar button svg {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2;
+}
+
+:root[data-skin="winxp"] .window .content {
+  border-radius: 0;
+}
+
+:root[data-skin="winxp"] .dk-icons {
+  bottom: 8px;
+}
+
+:root[data-skin="winxp"] .dk-toast {
+  bottom: 44px;
+}
+
+/* ======================================================================
+ * 經典 Mac OS(Platinum): 上方白色選單列、標題列有橫條紋、左邊關閉方塊、右邊縮放方塊
+ * ====================================================================== */
+:root[data-skin="macos9"] {
+  --menubar-h: 20px;
+  --radius: 0px;
+  --title-h: 20px;
+  --dock-max: 32px;
+  --dock-min: 22px;
+  --accent: #3366cc;
+  --text: #000;
+  --text-dim: #555;
+  --win-bg: #dddddd;
+  --win-title-bg: #dddddd;
+  --win-title-bg-inactive: #eeeeee;
+  --menu-bg: #eeeeee;
+}
+
+:root[data-skin="macos9"],
+:root[data-skin="macos9"] body {
+  background: #6666cc;
+  font-family: Charcoal, Chicago, "Geneva", "Lucida Grande", "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+:root[data-skin="macos9"] #menubar {
+  background: #eeeeee;
+  color: #000;
+  border-bottom: 1px solid #000;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  gap: 16px;
+  font-weight: 700;
+}
+
+:root[data-skin="macos9"] #menubar .device {
+  background: transparent;
+  padding: 0;
+}
+
+:root[data-skin="macos9"] .cc-pop,
+:root[data-skin="macos9"] .clock-pop,
+:root[data-skin="macos9"] .theme-menu,
+:root[data-skin="macos9"] #launcher,
+:root[data-skin="macos9"] .dk-menu {
+  border: 1px solid #000;
+  border-radius: 0;
+  background: #eeeeee;
+  color: #000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+  backdrop-filter: none;
+}
+
+/* 視窗: 黑色細框、硬陰影 */
+:root[data-skin="macos9"] .window {
+  border: 1px solid #000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+:root[data-skin="macos9"] .window .titlebar {
+  position: relative;
+  border-bottom: 1px solid #000;
+  background:
+    repeating-linear-gradient(#777 0 1px, #fff 1px 2px, transparent 2px 3px) 0 5px / 100% 11px no-repeat,
+    #dddddd;
+  padding: 0 6px;
+  gap: 6px;
+}
+
+:root[data-skin="macos9"] .window.inactive .titlebar {
+  background: #eeeeee;
+}
+
+:root[data-skin="macos9"] .titlebar .icon {
+  display: none;
+}
+
+/* 標題: 置中, 蓋住條紋 */
+:root[data-skin="macos9"] .titlebar .title {
+  flex: 0 1 auto;
+  margin: 0 auto;
+  padding: 0 8px;
+  background: #dddddd;
+  font-weight: 700;
+}
+
+:root[data-skin="macos9"] .window.inactive .titlebar .title {
+  background: #eeeeee;
+}
+
+/* 按鈕各自排: 關閉在最左, 縮放(最大化)與收合(最小化)在最右 */
+:root[data-skin="macos9"] .titlebar .buttons {
+  display: contents;
+}
+
+:root[data-skin="macos9"] .titlebar button {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #000;
+  background: linear-gradient(135deg, #fff, #999);
+  color: transparent;
+}
+
+:root[data-skin="macos9"] .titlebar button.close {
+  order: -1;
+}
+
+:root[data-skin="macos9"] .titlebar button.max {
+  order: 2;
+}
+
+:root[data-skin="macos9"] .titlebar button.min {
+  order: 3;
+}
+
+:root[data-skin="macos9"] .titlebar button:hover,
+:root[data-skin="macos9"] .titlebar button.close:hover {
+  background: linear-gradient(135deg, #999, #fff);
+  color: transparent;
+}
+
+:root[data-skin="macos9"] .titlebar button svg {
+  display: none;
+}
+
+:root[data-skin="macos9"] .window.inactive .titlebar button {
+  visibility: hidden;
+}
+
+/* Dock: 灰色的控制列 */
+:root[data-skin="macos9"] #dock {
+  border: 1px solid #000;
+  border-radius: 0;
+  background: #dddddd;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  backdrop-filter: none;
+  padding: 4px 6px 2px;
+}
+
+:root[data-skin="macos9"] .dock-item .app-icon {
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+:root[data-skin="macos9"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="macos9"] .dock-item .dot {
+  background: #000;
+  border-radius: 0;
+}
+
+:root[data-skin="macos9"] .dock-item.dock-all {
+  border-left-color: #888;
+}
+
+:root[data-skin="macos9"] .dk-name {
+  color: #000;
+  background: #fff;
+  text-shadow: none;
+}
+
+/* ======================================================================
+ * Mac OS X Aqua: 條紋背景、亮晶晶的果凍按鈕、會放大很多的 Dock
+ * ====================================================================== */
+:root[data-skin="aqua"] {
+  --menubar-h: 22px;
+  --radius: 7px;
+  --title-h: 24px;
+  --accent: #3875d7;
+  --text: #000;
+  --text-dim: #555;
+  --win-bg: #ececec;
+  --menu-bg: #f2f2f2;
+  --pinstripe: repeating-linear-gradient(#fff 0 2px, #ebebeb 2px 4px);
+}
+
+:root[data-skin="aqua"],
+:root[data-skin="aqua"] body {
+  background: #2f6ab6;
+  font-family: "Lucida Grande", "Lucida Sans Unicode", Geneva, "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+:root[data-skin="aqua"] #menubar {
+  background: linear-gradient(#fefefe, #e6e6e6);
+  color: #000;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="aqua"] .window {
+  border: 0;
+  box-shadow:
+    0 14px 40px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+
+:root[data-skin="aqua"] .window .titlebar {
+  border-bottom: 1px solid #999;
+  background: var(--pinstripe);
+}
+
+:root[data-skin="aqua"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="aqua"] .titlebar .title {
+  text-align: center;
+  font-weight: 400;
+  font-size: 13px;
+}
+
+:root[data-skin="aqua"] .titlebar::after {
+  content: "";
+  flex: none;
+  width: 64px;
+}
+
+:root[data-skin="aqua"] .titlebar .buttons {
+  order: -1;
+  gap: 7px;
+  align-items: center;
+  padding: 0 4px 0 9px;
+}
+
+/* 果凍按鈕: 放射漸層 + 上方的反光 */
+:root[data-skin="aqua"] .titlebar button {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  color: rgba(0, 0, 0, 0.55);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.4),
+    0 1px 1px rgba(255, 255, 255, 0.8);
+}
+
+:root[data-skin="aqua"] .titlebar button::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 1px;
+  height: 5px;
+  border-radius: 50%;
+  background: linear-gradient(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.1));
+}
+
+:root[data-skin="aqua"] .titlebar button {
+  position: relative;
+}
+
+:root[data-skin="aqua"] .titlebar button.close,
+:root[data-skin="aqua"] .titlebar button.close:hover {
+  order: 1;
+  background: radial-gradient(circle at 50% 75%, #ffb8a8, #e0301e 60%, #a81e10);
+}
+
+:root[data-skin="aqua"] .titlebar button.min {
+  order: 2;
+  background: radial-gradient(circle at 50% 75%, #fff2a8, #e8a90f 60%, #a87406);
+}
+
+:root[data-skin="aqua"] .titlebar button.max {
+  order: 3;
+  background: radial-gradient(circle at 50% 75%, #c8f5a8, #3faa24 60%, #227a12);
+}
+
+:root[data-skin="aqua"] .titlebar button svg {
+  width: 6px;
+  height: 6px;
+  stroke-width: 1.6;
+  opacity: 0;
+}
+
+:root[data-skin="aqua"] .titlebar .buttons:hover svg {
+  opacity: 1;
+}
+
+:root[data-skin="aqua"] .titlebar button:hover {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+:root[data-skin="aqua"] .window.inactive .titlebar button {
+  background: radial-gradient(circle at 50% 75%, #fff, #c8c8c8 60%, #9a9a9a);
+}
+
+/* Dock: 白色半透明的平台, 放很大 */
+:root[data-skin="aqua"] #dock {
+  border-radius: 6px 6px 0 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-bottom: 0;
+  padding: 4px 10px 2px;
+}
+
+:root[data-skin="aqua"] .dock-item:hover .app-icon {
+  transform: scale(1.55) translateY(-12px);
+}
+
+:root[data-skin="aqua"] .dock-item .dot {
+  width: 0;
+  height: 0;
+  border-radius: 0;
+  background: none;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid #000;
+}
+
+:root[data-skin="aqua"] .cc-pop,
+:root[data-skin="aqua"] .clock-pop,
+:root[data-skin="aqua"] .theme-menu,
+:root[data-skin="aqua"] #launcher {
+  border-radius: 6px;
+}
+
+/* ======================================================================
+ * NeXTSTEP: 黑灰單色、黑色標題列、右邊一排方形圖示(像 NeXT 的 Dock)
+ * ====================================================================== */
+:root[data-skin="nextstep"] {
+  --menubar-h: 22px;
+  --dock-side: 66px;
+  --radius: 0px;
+  --title-h: 22px;
+  --dock-max: 46px;
+  --dock-min: 28px;
+  --accent: #555;
+  --text: #000;
+  --text-dim: #333;
+  --win-bg: #aaaaaa;
+  --menu-bg: #aaaaaa;
+}
+
+:root[data-skin="nextstep"],
+:root[data-skin="nextstep"] body {
+  background: #555;
+  font-family: Helvetica, Arial, "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+:root[data-skin="nextstep"] #menubar {
+  background: #aaaaaa;
+  color: #000;
+  box-shadow:
+    inset 0 -1px #000,
+    inset 0 1px #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-weight: 700;
+}
+
+:root[data-skin="nextstep"] #menubar .device {
+  background: transparent;
+}
+
+:root[data-skin="nextstep"] #desktop {
+  right: var(--dock-side);
+}
+
+:root[data-skin="nextstep"] .cc-pop,
+:root[data-skin="nextstep"] .clock-pop,
+:root[data-skin="nextstep"] .theme-menu,
+:root[data-skin="nextstep"] #launcher,
+:root[data-skin="nextstep"] .dk-menu {
+  border: 0;
+  border-radius: 0;
+  background: #aaaaaa;
+  color: #000;
+  box-shadow:
+    var(--bevel-out),
+    3px 3px 0 rgba(0, 0, 0, 0.5);
+  backdrop-filter: none;
+}
+
+:root[data-skin="nextstep"] #launcher {
+  left: auto;
+  right: calc(var(--dock-side) + 10px);
+  bottom: 10px;
+  transform: none;
+}
+
+:root[data-skin="nextstep"] .window {
+  border: 1px solid #000;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.5);
+}
+
+:root[data-skin="nextstep"] .window .titlebar {
+  height: 22px;
+  border: 0;
+  background: #000;
+  color: #fff;
+  padding: 0 4px;
+}
+
+:root[data-skin="nextstep"] .window.inactive .titlebar {
+  background: #555;
+}
+
+:root[data-skin="nextstep"] .window.inactive .titlebar .title {
+  color: #ccc;
+}
+
+:root[data-skin="nextstep"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="nextstep"] .titlebar .title {
+  text-align: center;
+  font-weight: 700;
+}
+
+/* 縮小在左, 關閉在右(沒有最大化鈕, 點兩下標題列一樣可以最大化) */
+:root[data-skin="nextstep"] .titlebar .buttons {
+  display: contents;
+}
+
+:root[data-skin="nextstep"] .titlebar button {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: #aaaaaa;
+  color: #000;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="nextstep"] .titlebar button.min {
+  order: -1;
+}
+
+:root[data-skin="nextstep"] .titlebar button.max {
+  display: none;
+}
+
+:root[data-skin="nextstep"] .titlebar button:hover,
+:root[data-skin="nextstep"] .titlebar button.close:hover {
+  background: #aaaaaa;
+  color: #000;
+}
+
+:root[data-skin="nextstep"] .titlebar button:active {
+  box-shadow: var(--bevel-in);
+}
+
+:root[data-skin="nextstep"] .titlebar button svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 1.8;
+}
+
+:root[data-skin="nextstep"] .window .content {
+  border-radius: 0;
+}
+
+/* 右邊直的一排方塊 */
+:root[data-skin="nextstep"] #dock {
+  top: var(--menubar-h);
+  bottom: 0;
+  left: auto;
+  right: 0;
+  width: var(--dock-side);
+  max-width: none;
+  transform: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="nextstep"] .dock-item {
+  width: var(--dock-side);
+  height: calc(var(--dock-icon) + 18px);
+  padding: 0;
+  justify-content: center;
+  background: #aaaaaa;
+  box-shadow: var(--bevel-out);
+}
+
+:root[data-skin="nextstep"] .dock-item .app-icon {
+  border-radius: 0;
+  box-shadow: 1px 1px 0 #000;
+}
+
+:root[data-skin="nextstep"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+/* 沒在執行: 圖示下面有「⋯」; 執行中不顯示(和 NeXT 相反也沒關係: 這裡用小黑點表示執行中) */
+:root[data-skin="nextstep"] .dock-item .dot {
+  bottom: 3px;
+  background: #000;
+}
+
+:root[data-skin="nextstep"] .dock-item.dock-all {
+  order: -1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:root[data-skin="nextstep"] .dock-item .label {
+  bottom: auto;
+  top: 50%;
+  left: auto;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  border-radius: 0;
+}
+
+:root[data-skin="nextstep"] .dk-name {
+  text-shadow: none;
+  color: #fff;
+}
+
+:root[data-skin="nextstep"] .dk-icons {
+  bottom: 10px;
+}
+
+:root[data-skin="nextstep"] .dk-toast {
+  bottom: 18px;
+}
+
+/* ======================================================================
+ * BeOS: 只佔一部分寬度的黃色標籤式標題列, 右上角的 Deskbar(系統匣 + App 清單)
+ * ====================================================================== */
+:root[data-skin="beos"] {
+  --menubar-h: 0px;
+  --deskbar-w: 170px;
+  --radius: 0px;
+  --title-h: 22px;
+  --dock-max: 18px;
+  --dock-min: 16px;
+  --dock-reserve: 40px;
+  --accent: #ffcb00;
+  --text: #000;
+  --text-dim: #444;
+  --win-bg: #e0e0e0;
+  --menu-bg: #e8e8e8;
+}
+
+:root[data-skin="beos"],
+:root[data-skin="beos"] body {
+  background: #336698;
+  font-family: "Swis721 BT", Verdana, "Noto Sans TC", sans-serif;
+  font-size: 12px;
+}
+
+/* 選單列: 右上角的小面板 */
+:root[data-skin="beos"] #menubar {
+  left: auto;
+  right: 0;
+  width: auto;
+  max-width: 60vw;
+  height: 26px;
+  padding: 0 8px;
+  gap: 8px;
+  background: #e8e8e8;
+  color: #000;
+  border: 1px solid #888;
+  border-top: 0;
+  border-right: 0;
+  box-shadow: inset 1px 1px #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="beos"] #menubar .brand,
+:root[data-skin="beos"] #menubar .device,
+:root[data-skin="beos"] #menubar .active-app,
+:root[data-skin="beos"] #menubar .spacer {
+  display: none;
+}
+
+:root[data-skin="beos"] #desktop {
+  top: 0;
+}
+
+:root[data-skin="beos"] .cc-pop,
+:root[data-skin="beos"] .clock-pop,
+:root[data-skin="beos"] .theme-menu,
+:root[data-skin="beos"] #launcher,
+:root[data-skin="beos"] .dk-menu {
+  border: 1px solid #888;
+  border-radius: 0;
+  background: #e8e8e8;
+  color: #000;
+  box-shadow: 2px 2px 4px rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+}
+
+/* Deskbar: 選單列下面, 一行一個 App(圖示 + 名稱) */
+:root[data-skin="beos"] #dock {
+  top: 26px;
+  bottom: auto;
+  left: auto;
+  right: 0;
+  width: var(--deskbar-w);
+  max-width: none;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  transform: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 2px 0;
+  border: 1px solid #888;
+  border-top: 0;
+  border-right: 0;
+  border-radius: 0;
+  background: #e8e8e8;
+  box-shadow: inset 1px 0 #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="beos"] .dock-item {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 0;
+  color: #000;
+}
+
+:root[data-skin="beos"] .dock-item:hover {
+  background: #c8c8c8;
+}
+
+:root[data-skin="beos"] .dock-item .app-icon {
+  order: -1;
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:root[data-skin="beos"] .dock-item:hover .app-icon {
+  transform: none;
+}
+
+:root[data-skin="beos"] .dock-item .label {
+  position: static;
+  padding: 0;
+  background: none;
+  color: inherit;
+  opacity: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-skin="beos"] .dock-item.running .label {
+  font-weight: 700;
+}
+
+:root[data-skin="beos"] .dock-item .dot {
+  display: none;
+}
+
+:root[data-skin="beos"] .dock-item.dock-all {
+  order: -1;
+  margin: 0 0 2px;
+  padding: 3px 8px;
+  border: 0;
+  border-bottom: 1px solid #aaa;
+}
+
+:root[data-skin="beos"] #launcher {
+  left: auto;
+  right: calc(var(--deskbar-w) + 6px);
+  top: 26px;
+  bottom: auto;
+  transform: none;
+}
+
+/* 視窗: 外框和內容分開畫, 標題列是只有內容寬度的黃色標籤 */
+:root[data-skin="beos"] .window {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-skin="beos"] .window .content {
+  border-radius: 0;
+  background: var(--win-bg);
+  border: 1px solid #555;
+  box-shadow:
+    inset 1px 1px #fff,
+    2px 2px 5px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-skin="beos"] .window .titlebar {
+  align-self: flex-start;
+  max-width: 75%;
+  height: 22px;
+  padding: 0 4px;
+  gap: 4px;
+  border: 1px solid #555;
+  border-bottom: 0;
+  border-radius: 0;
+  background: #ffcb00;
+  box-shadow: inset 1px 1px #fff3a8;
+}
+
+:root[data-skin="beos"] .window.inactive .titlebar {
+  background: #e0e0e0;
+  box-shadow: inset 1px 1px #fff;
+}
+
+:root[data-skin="beos"] .window.maximized .titlebar {
+  max-width: 75%;
+}
+
+:root[data-skin="beos"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="beos"] .titlebar .title {
+  flex: 0 1 auto;
+  padding-right: 14px;
+  font-weight: 700;
+}
+
+/* 關閉在左, 最大化在右; 沒有最小化鈕(可以從 Deskbar 點) */
+:root[data-skin="beos"] .titlebar .buttons {
+  display: contents;
+}
+
+:root[data-skin="beos"] .titlebar button {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #555;
+  background: linear-gradient(135deg, #fff, #ccc);
+  color: transparent;
+}
+
+:root[data-skin="beos"] .titlebar button.close {
+  order: -1;
+}
+
+:root[data-skin="beos"] .titlebar button.max {
+  order: 2;
+}
+
+:root[data-skin="beos"] .titlebar button.min {
+  display: none;
+}
+
+:root[data-skin="beos"] .titlebar button:hover,
+:root[data-skin="beos"] .titlebar button.close:hover {
+  background: linear-gradient(135deg, #ccc, #fff);
+  color: transparent;
+}
+
+:root[data-skin="beos"] .titlebar button svg {
+  display: none;
+}
+
+:root[data-skin="beos"] .dk-name {
+  text-shadow: none;
+  color: #fff;
+}
+
+:root[data-skin="beos"] .dk-icon.on .dk-name {
+  background: #ffcb00;
+  color: #000;
+}
+
+/* ======================================================================
+ * Amiga Workbench: 藍、白、橘、黑四色, 等寬字, 方方正正
+ * ====================================================================== */
+:root[data-skin="amiga"] {
+  --menubar-h: 20px;
+  --radius: 0px;
+  --title-h: 20px;
+  --dock-max: 30px;
+  --dock-min: 22px;
+  --accent: #ff8800;
+  --text: #000;
+  --text-dim: #333;
+  --win-bg: #aaaaaa;
+  --menu-bg: #ffffff;
+  --amiga-blue: #0055aa;
+}
+
+:root[data-skin="amiga"],
+:root[data-skin="amiga"] body {
+  background: #0055aa;
+  font-family: Topaz, "Topaz a500", "Courier New", "Noto Sans Mono CJK TC", monospace;
+  font-size: 12px;
+}
+
+:root[data-skin="amiga"] #menubar {
+  background: #fff;
+  color: var(--amiga-blue);
+  border-bottom: 2px solid #000;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font-weight: 700;
+}
+
+:root[data-skin="amiga"] #menubar .device {
+  background: transparent;
+  color: #000;
+}
+
+:root[data-skin="amiga"] #menubar .theme-btn svg {
+  stroke: var(--amiga-blue);
+}
+
+:root[data-skin="amiga"] #menubar .theme-btn svg .half {
+  fill: var(--amiga-blue);
+}
+
+:root[data-skin="amiga"] .cc-pop,
+:root[data-skin="amiga"] .clock-pop,
+:root[data-skin="amiga"] .theme-menu,
+:root[data-skin="amiga"] #launcher,
+:root[data-skin="amiga"] .dk-menu {
+  border: 2px solid #000;
+  border-radius: 0;
+  background: #fff;
+  color: #000;
+  box-shadow: 4px 4px 0 #000;
+  backdrop-filter: none;
+}
+
+:root[data-skin="amiga"] .window {
+  border: 2px solid #fff;
+  outline: 1px solid #000;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.6);
+}
+
+:root[data-skin="amiga"] .window .titlebar {
+  border-bottom: 2px solid #000;
+  background: #fff;
+  color: var(--amiga-blue);
+  padding: 0 2px;
+  gap: 4px;
+}
+
+/* 前景的視窗: 標題列有藍色橫條紋 */
+:root[data-skin="amiga"] .window:not(.inactive) .titlebar {
+  background:
+    repeating-linear-gradient(var(--amiga-blue) 0 2px, #fff 2px 4px) 0 4px / 100% 12px no-repeat,
+    #fff;
+}
+
+:root[data-skin="amiga"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="amiga"] .titlebar .title {
+  flex: 0 1 auto;
+  margin-right: auto;
+  padding: 0 6px;
+  background: #fff;
+  font-weight: 700;
+}
+
+/* 關閉(左)、前後(右)的方塊 */
+:root[data-skin="amiga"] .titlebar .buttons {
+  display: contents;
+}
+
+:root[data-skin="amiga"] .titlebar button {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 18px;
+  height: 16px;
+  border: 2px solid #000;
+  background: #fff;
+  color: var(--amiga-blue);
+}
+
+:root[data-skin="amiga"] .titlebar button.close {
+  order: -1;
+  color: #000;
+}
+
+:root[data-skin="amiga"] .titlebar button:hover,
+:root[data-skin="amiga"] .titlebar button.close:hover {
+  background: var(--accent);
+  color: #000;
+}
+
+:root[data-skin="amiga"] .titlebar button svg {
+  width: 8px;
+  height: 8px;
+  stroke-width: 2;
+}
+
+:root[data-skin="amiga"] .window .content {
+  border-radius: 0;
+}
+
+/* Dock: 下面整條藍色, 方形圖示 */
+:root[data-skin="amiga"] #dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: none;
+  transform: none;
+  justify-content: flex-start;
+  border: 0;
+  border-top: 2px solid #fff;
+  border-radius: 0;
+  background: var(--amiga-blue);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 4px 8px 2px;
+}
+
+:root[data-skin="amiga"] .dock-item .app-icon {
+  border-radius: 0;
+  border: 2px solid #000;
+  box-shadow: 2px 2px 0 #000;
+}
+
+:root[data-skin="amiga"] .dock-item:hover .app-icon {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 #000;
+}
+
+:root[data-skin="amiga"] .dock-item .dot {
+  border-radius: 0;
+  background: var(--accent);
+}
+
+:root[data-skin="amiga"] .dock-item.dock-all {
+  border-left-color: #fff;
+}
+
+:root[data-skin="amiga"] .dock-item .label {
+  border-radius: 0;
+  background: #fff;
+  color: var(--amiga-blue);
+  border: 2px solid #000;
+}
+
+:root[data-skin="amiga"] #launcher {
+  left: 8px;
+  transform: none;
+}
+
+:root[data-skin="amiga"] .dk-name {
+  text-shadow: none;
+  color: #fff;
+}
+
+:root[data-skin="amiga"] .dk-icon.on .dk-name {
+  background: var(--accent);
+  color: #000;
+}
+
+/* ======================================================================
+ * 終端機 / 駭客風: 黑底綠字、等寬字、線條框、掃描線
+ * ====================================================================== */
+:root[data-skin="terminal"] {
+  --radius: 0px;
+  --title-h: 26px;
+  --accent: #33ff66;
+  --text: #33ff66;
+  --text-dim: #1f9c3f;
+  --win-bg: #000;
+  --win-title-bg: #000;
+  --win-title-bg-inactive: #000;
+  --win-border: #33ff66;
+  --menu-bg: #000;
+  --menubar-bg: #000;
+  --dock-bg: #000;
+  --dock-border: #33ff66;
+  --btn-hover: rgba(51, 255, 102, 0.18);
+  --close-hover: #33ff66;
+  --glow: 0 0 6px rgba(51, 255, 102, 0.55);
+}
+
+:root[data-skin="terminal"],
+:root[data-skin="terminal"] body {
+  background: #000;
+  font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, "Noto Sans Mono CJK TC", monospace;
+  font-size: 12px;
+}
+
+/* CRT 掃描線: 蓋在最上面, 不擋滑鼠 */
+:root[data-skin="terminal"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  background: repeating-linear-gradient(rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.18) 2px 3px);
+}
+
+:root[data-skin="terminal"] #wallpaper {
+  opacity: 0.25;
+  filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(3);
+}
+
+:root[data-skin="terminal"] #menubar {
+  color: var(--text);
+  border-bottom: 1px dashed var(--text);
+  text-shadow: var(--glow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="terminal"] #menubar .brand::before {
+  content: "> ";
+}
+
+:root[data-skin="terminal"] #menubar .device {
+  background: transparent;
+  border: 1px solid var(--text);
+  border-radius: 0;
+}
+
+:root[data-skin="terminal"] .cc-pop,
+:root[data-skin="terminal"] .clock-pop,
+:root[data-skin="terminal"] .theme-menu,
+:root[data-skin="terminal"] #launcher,
+:root[data-skin="terminal"] .dk-menu {
+  border: 1px solid var(--text);
+  border-radius: 0;
+  background: #000;
+  color: var(--text);
+  box-shadow: var(--glow);
+  backdrop-filter: none;
+}
+
+:root[data-skin="terminal"] .window {
+  border: 1px solid var(--text);
+  box-shadow: var(--glow);
+}
+
+:root[data-skin="terminal"] .window.inactive {
+  border-color: var(--text-dim);
+  box-shadow: none;
+}
+
+:root[data-skin="terminal"] .window .titlebar {
+  border-bottom: 1px solid var(--text);
+  color: var(--text);
+  text-shadow: var(--glow);
+}
+
+:root[data-skin="terminal"] .window.inactive .titlebar {
+  border-bottom-color: var(--text-dim);
+}
+
+:root[data-skin="terminal"] .titlebar .icon {
+  display: none;
+}
+
+:root[data-skin="terminal"] .titlebar .title {
+  padding-left: 10px;
+  font-weight: 400;
+}
+
+:root[data-skin="terminal"] .titlebar .title::before {
+  content: "[ ";
+}
+
+:root[data-skin="terminal"] .titlebar .title::after {
+  content: " ]";
+}
+
+:root[data-skin="terminal"] .titlebar button {
+  width: 32px;
+  color: var(--text);
+}
+
+:root[data-skin="terminal"] .titlebar button.close:hover {
+  color: #000;
+}
+
+:root[data-skin="terminal"] .window .content {
+  border-radius: 0;
+}
+
+/* Dock: 線條框, 圖示染成綠色 */
+:root[data-skin="terminal"] #dock {
+  border-radius: 0;
+  box-shadow: var(--glow);
+  backdrop-filter: none;
+}
+
+:root[data-skin="terminal"] .dock-item .app-icon {
+  border-radius: 0;
+  box-shadow: none;
+  filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(4) brightness(0.9);
+}
+
+:root[data-skin="terminal"] .dock-item:hover .app-icon {
+  transform: none;
+  filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(6) brightness(1.2);
+}
+
+:root[data-skin="terminal"] .dock-item .dot {
+  border-radius: 0;
+  background: var(--text);
+}
+
+:root[data-skin="terminal"] .dock-item .label {
+  border-radius: 0;
+  background: #000;
+  color: var(--text);
+  border: 1px solid var(--text);
+}
+
+:root[data-skin="terminal"] .dk-img {
+  filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(4);
+}
+
+:root[data-skin="terminal"] .dk-name {
+  color: var(--text);
+  text-shadow: var(--glow);
+}
+
+:root[data-skin="terminal"] .dk-icon.on .dk-name {
+  background: var(--text);
+  color: #000;
+}
+
+/* ======================================================================
+ * Synthwave / 霓虹: 深紫底、粉紅與青色的發光邊框、80 年代科幻
+ * ====================================================================== */
+:root[data-skin="synthwave"] {
+  --radius: 6px;
+  --title-h: 32px;
+  --accent: #ff2a6d;
+  --neon-pink: #ff2a6d;
+  --neon-cyan: #05d9e8;
+  --text: #f6e9ff;
+  --text-dim: #b39ddb;
+  --win-bg: #1a1033;
+  --win-title-bg: #2b1055;
+  --win-title-bg-inactive: #1f0f3d;
+  --win-border: var(--neon-pink);
+  --menu-bg: #1f1240;
+  --menubar-bg: rgba(20, 8, 45, 0.75);
+  --dock-bg: rgba(30, 12, 60, 0.6);
+  --dock-border: rgba(5, 217, 232, 0.6);
+  --btn-hover: rgba(5, 217, 232, 0.18);
+  --close-hover: var(--neon-pink);
+}
+
+/* 沒有桌布時: 夕陽 + 透視格線 */
+:root[data-skin="synthwave"],
+:root[data-skin="synthwave"] body {
+  background:
+    linear-gradient(transparent 62%, rgba(255, 42, 109, 0.35) 62.2%, transparent 62.6%),
+    repeating-linear-gradient(90deg, transparent 0 79px, rgba(5, 217, 232, 0.35) 79px 80px) 0 62% / 100% 38% no-repeat,
+    repeating-linear-gradient(transparent 0 39px, rgba(5, 217, 232, 0.35) 39px 40px) 0 62% / 100% 38% no-repeat,
+    radial-gradient(circle at 50% 62%, #ffd319 0, #ff2a6d 14%, transparent 15%),
+    linear-gradient(#0d0221 0%, #2b1055 45%, #7a1f7a 62%, #0d0221 62%);
+  font-family: "Orbitron", "Exo 2", "Segoe UI", "Noto Sans TC", sans-serif;
+}
+
+:root[data-skin="synthwave"] #menubar {
+  color: var(--text);
+  border-bottom: 1px solid transparent;
+  border-image: linear-gradient(90deg, var(--neon-pink), var(--neon-cyan)) 1;
+}
+
+:root[data-skin="synthwave"] #menubar .brand {
+  color: var(--neon-pink);
+  text-shadow: 0 0 8px var(--neon-pink);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+:root[data-skin="synthwave"] #menubar .device {
+  background: transparent;
+  border: 1px solid var(--neon-cyan);
+  color: var(--neon-cyan);
+}
+
+:root[data-skin="synthwave"] .cc-pop,
+:root[data-skin="synthwave"] .clock-pop,
+:root[data-skin="synthwave"] .theme-menu,
+:root[data-skin="synthwave"] #launcher,
+:root[data-skin="synthwave"] .dk-menu {
+  border: 1px solid var(--neon-cyan);
+  background: #1f1240;
+  color: var(--text);
+  box-shadow: 0 0 16px rgba(5, 217, 232, 0.45);
+}
+
+:root[data-skin="synthwave"] .window {
+  border: 1px solid var(--neon-pink);
+  box-shadow:
+    0 0 14px rgba(255, 42, 109, 0.65),
+    0 0 40px rgba(255, 42, 109, 0.25);
+}
+
+:root[data-skin="synthwave"] .window.inactive {
+  border-color: rgba(5, 217, 232, 0.5);
+  box-shadow: 0 0 10px rgba(5, 217, 232, 0.25);
+}
+
+:root[data-skin="synthwave"] .window .titlebar {
+  border-bottom: 1px solid rgba(255, 42, 109, 0.6);
+  background: linear-gradient(90deg, #2b1055, #4a1a7a 60%, #2b1055);
+}
+
+:root[data-skin="synthwave"] .titlebar .title {
+  color: var(--neon-cyan);
+  text-shadow: 0 0 8px var(--neon-cyan);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+:root[data-skin="synthwave"] .window.inactive .titlebar .title {
+  color: var(--text-dim);
+  text-shadow: none;
+}
+
+:root[data-skin="synthwave"] .titlebar button {
+  color: var(--neon-cyan);
+}
+
+:root[data-skin="synthwave"] .titlebar button.close:hover {
+  color: #fff;
+  box-shadow: 0 0 12px var(--neon-pink);
+}
+
+:root[data-skin="synthwave"] #dock {
+  box-shadow:
+    0 0 16px rgba(5, 217, 232, 0.4),
+    inset 0 0 12px rgba(255, 42, 109, 0.2);
+}
+
+:root[data-skin="synthwave"] .dock-item:hover .app-icon {
+  box-shadow:
+    0 0 14px var(--neon-pink),
+    0 0 4px #fff;
+}
+
+:root[data-skin="synthwave"] .dock-item .dot {
+  background: var(--neon-cyan);
+  box-shadow: 0 0 6px var(--neon-cyan);
+}
+
+:root[data-skin="synthwave"] .dk-name {
+  text-shadow: 0 0 6px var(--neon-pink);
+}
+
+/* ======================================================================
+ * 電子紙: 純黑白、沒有動畫、高對比、襯線字(像電子書閱讀器)
+ * ====================================================================== */
+:root[data-skin="eink"] {
+  --radius: 3px;
+  --title-h: 32px;
+  --accent: #000;
+  --text: #000;
+  --text-dim: #555;
+  --win-bg: #fff;
+  --win-title-bg: #fff;
+  --win-title-bg-inactive: #fff;
+  --win-border: #000;
+  --menu-bg: #fff;
+  --menubar-bg: #f4f4f0;
+  --dock-bg: #fff;
+  --dock-border: #000;
+  --btn-hover: rgba(0, 0, 0, 0.1);
+  --close-hover: #000;
+}
+
+:root[data-skin="eink"],
+:root[data-skin="eink"] body {
+  background: #f4f4f0;
+  font-family: "Noto Serif TC", "Source Han Serif TC", Georgia, "Times New Roman", serif;
+}
+
+/* 沒有動畫、沒有毛玻璃(電子紙刷新慢) */
+:root[data-skin="eink"] *,
+:root[data-skin="eink"] *::before,
+:root[data-skin="eink"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+:root[data-skin="eink"] #wallpaper {
+  display: none;
+}
+
+:root[data-skin="eink"] #menubar {
+  color: #000;
+  border-bottom: 1.5px solid #000;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-skin="eink"] #menubar .device {
+  background: transparent;
+  border: 1px solid #000;
+}
+
+:root[data-skin="eink"] .cc-pop,
+:root[data-skin="eink"] .clock-pop,
+:root[data-skin="eink"] .theme-menu,
+:root[data-skin="eink"] #launcher,
+:root[data-skin="eink"] .dk-menu {
+  border: 1.5px solid #000;
+  background: #fff;
+  color: #000;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+:root[data-skin="eink"] .window {
+  border: 1.5px solid #000;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.15);
+}
+
+:root[data-skin="eink"] .window.inactive {
+  border-color: #888;
+  box-shadow: none;
+}
+
+:root[data-skin="eink"] .window .titlebar {
+  border-bottom: 1.5px solid #000;
+}
+
+:root[data-skin="eink"] .titlebar .icon {
+  filter: grayscale(1) contrast(1.3);
+}
+
+:root[data-skin="eink"] .titlebar .title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+:root[data-skin="eink"] .titlebar button.close:hover {
+  background: #000;
+  color: #fff;
+}
+
+:root[data-skin="eink"] #dock {
+  border: 1.5px solid #000;
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+:root[data-skin="eink"] .dock-item .app-icon {
+  box-shadow: none;
+  filter: grayscale(1) contrast(1.3);
+}
+
+:root[data-skin="eink"] .dock-item:hover .app-icon {
+  transform: none;
+  outline: 2px solid #000;
+  outline-offset: 2px;
+}
+
+:root[data-skin="eink"] .dock-item .dot {
+  background: #000;
+}
+
+:root[data-skin="eink"] .dock-item .label {
+  background: #fff;
+  color: #000;
+  border: 1px solid #000;
+}
+
+:root[data-skin="eink"] .dk-img {
+  filter: grayscale(1) contrast(1.2);
+}
+
+:root[data-skin="eink"] .dk-name {
+  color: #000;
+  text-shadow: none;
+}
+
+:root[data-skin="eink"] .dk-icon.on .dk-name {
+  background: #000;
+  color: #fff;
+}
+
+:root[data-skin="eink"] .dk-icon.on {
+  background: transparent;
+  border-color: #000;
+}
+
+:root[data-skin="eink"] .dk-toast {
+  background: #fff;
+  color: #000;
+  border: 1.5px solid #000;
+  box-shadow: none;
+}
+
+:root[data-skin="eink"] .cc-bar i {
+  background: #000;
+}

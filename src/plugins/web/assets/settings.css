@@ -1033,3 +1033,453 @@
   border-radius: 50%;
   background: #6750a4;
 }
+
+/* ---- 經典系統與特別風格的縮圖 ---- */
+.sk-win95,
+.sk-winxp,
+.sk-macos9,
+.sk-aqua,
+.sk-nextstep,
+.sk-beos,
+.sk-amiga,
+.sk-terminal,
+.sk-synthwave,
+.sk-eink {
+  --sk-top: rgba(255, 255, 255, 0.6);
+  --sk-bar: #e2e2e8;
+  --sk-btn: #777;
+  --sk-win: #f5f5f7;
+  --sk-dock: rgba(255, 255, 255, 0.4);
+  --sk-icon: #fff;
+}
+
+.set-thumb.sk-win95 {
+  background: #008080;
+}
+
+.set-thumb.sk-winxp {
+  background: linear-gradient(#5a8ee8, #8cc06b 70%);
+}
+
+.set-thumb.sk-macos9 {
+  background: #6666cc;
+}
+
+.set-thumb.sk-aqua {
+  background: linear-gradient(135deg, #2f6ab6, #6aa8e8);
+}
+
+.set-thumb.sk-nextstep {
+  background: #555;
+}
+
+.set-thumb.sk-beos {
+  background: #336698;
+}
+
+.set-thumb.sk-amiga {
+  background: #0055aa;
+}
+
+.set-thumb.sk-terminal {
+  background: #000;
+}
+
+.set-thumb.sk-synthwave {
+  background: linear-gradient(#0d0221, #7a1f7a 62%, #0d0221 62%);
+}
+
+.set-thumb.sk-eink {
+  background: #f4f4f0;
+}
+
+.sk-win95 .sk-win,
+.sk-win95 .sk-bar,
+.sk-nextstep .sk-win,
+.sk-macos9 .sk-win,
+.sk-amiga .sk-win,
+.sk-beos .sk-win,
+.sk-terminal .sk-win,
+.sk-eink .sk-win {
+  border-radius: 0;
+}
+
+/* Windows 95: 灰視窗、藍標題列、底部灰色工作列 */
+.sk-win95 .sk-top,
+.sk-winxp .sk-top,
+.sk-beos .sk-top {
+  display: none;
+}
+
+.sk-win95 .sk-win {
+  background: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #000,
+    inset 1px 1px #fff;
+}
+
+.sk-win95 .sk-bar {
+  background: linear-gradient(90deg, #000080, #1084d0);
+}
+
+.sk-win95 .sk-bar i {
+  width: 5px;
+  height: 4px;
+  background: #c0c0c0;
+}
+
+.sk-win95 .sk-dock,
+.sk-winxp .sk-dock,
+.sk-amiga .sk-dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  justify-content: flex-start;
+  transform: none;
+  border-radius: 0;
+  padding: 3px 4px;
+}
+
+.sk-win95 .sk-dock {
+  background: #c0c0c0;
+}
+
+.sk-win95 .sk-dock i:first-child {
+  width: 14px;
+  background: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #000,
+    inset 1px 1px #fff;
+}
+
+/* Windows XP: 藍標題列、藍工作列、綠色開始 */
+.sk-winxp .sk-win {
+  background: #ece9d8;
+  border: 2px solid #0831d9;
+  border-top: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.sk-winxp .sk-bar {
+  background: linear-gradient(#0997ff, #0050ee);
+}
+
+.sk-winxp .sk-bar i:last-child {
+  background: #e05530;
+}
+
+.sk-winxp .sk-bar i {
+  width: 5px;
+  height: 5px;
+  background: #3c81f3;
+  border: 1px solid #fff;
+}
+
+.sk-winxp .sk-dock {
+  background: linear-gradient(#3168d5, #1941a5);
+  padding-left: 0;
+}
+
+.sk-winxp .sk-dock i:first-child {
+  width: 16px;
+  border-radius: 0 5px 5px 0;
+  background: #3c9a3c;
+}
+
+/* 經典 Mac OS: 白色選單列、條紋標題列 */
+.sk-macos9 .sk-top {
+  background: #eee;
+  border-bottom: 1px solid #000;
+}
+
+.sk-macos9 .sk-win {
+  background: #ddd;
+  border: 1px solid #000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+.sk-macos9 .sk-bar {
+  justify-content: space-between;
+  background:
+    repeating-linear-gradient(#777 0 1px, #fff 1px 2px) 0 2px / 100% 5px no-repeat,
+    #ddd;
+  border-bottom: 1px solid #000;
+}
+
+.sk-macos9 .sk-bar i {
+  width: 5px;
+  height: 5px;
+  background: #ddd;
+  border: 1px solid #000;
+}
+
+.sk-macos9 .sk-bar i:nth-child(2) {
+  visibility: hidden;
+}
+
+.sk-macos9 .sk-dock {
+  border-radius: 0;
+  background: #ddd;
+  border: 1px solid #000;
+}
+
+/* Aqua: 條紋、果凍按鈕 */
+.sk-aqua .sk-top {
+  background: linear-gradient(#fff, #e0e0e0);
+}
+
+.sk-aqua .sk-win {
+  background: repeating-linear-gradient(#fff 0 1px, #ebebeb 1px 2px);
+}
+
+.sk-aqua .sk-bar {
+  justify-content: flex-start;
+  background: repeating-linear-gradient(#fff 0 1px, #e0e0e0 1px 2px);
+}
+
+.sk-aqua .sk-bar i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 30%, #fff, #3faa24 60%);
+}
+
+.sk-aqua .sk-bar i:nth-child(1) {
+  background: radial-gradient(circle at 50% 30%, #fff, #e0301e 60%);
+}
+
+.sk-aqua .sk-bar i:nth-child(2) {
+  background: radial-gradient(circle at 50% 30%, #fff, #e8a90f 60%);
+}
+
+.sk-aqua .sk-dock {
+  bottom: 0;
+  border-radius: 3px 3px 0 0;
+}
+
+/* NeXTSTEP: 黑標題列, 右邊直的方塊 */
+.sk-nextstep .sk-top {
+  background: #aaa;
+}
+
+.sk-nextstep .sk-win {
+  background: #aaa;
+  border: 1px solid #000;
+}
+
+.sk-nextstep .sk-bar {
+  justify-content: space-between;
+  background: #000;
+}
+
+.sk-nextstep .sk-bar i {
+  width: 5px;
+  height: 5px;
+  background: #aaa;
+}
+
+.sk-nextstep .sk-bar i:nth-child(2) {
+  visibility: hidden;
+}
+
+.sk-nextstep .sk-dock {
+  left: auto;
+  right: 0;
+  top: 7px;
+  bottom: auto;
+  flex-direction: column;
+  gap: 0;
+  transform: none;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+
+.sk-nextstep .sk-dock i {
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  background: #aaa;
+  box-shadow:
+    inset -1px -1px #000,
+    inset 1px 1px #fff;
+}
+
+/* BeOS: 黃色標籤、右上角的 Deskbar */
+.sk-beos .sk-win {
+  top: 18px;
+  background: #e0e0e0;
+  border: 1px solid #555;
+  overflow: visible;
+}
+
+.sk-beos .sk-bar {
+  position: absolute;
+  top: -9px;
+  left: -1px;
+  width: 38px;
+  justify-content: space-between;
+  background: #ffcb00;
+  border: 1px solid #555;
+  border-bottom: 0;
+}
+
+.sk-beos .sk-bar i {
+  width: 4px;
+  height: 4px;
+  background: #fff;
+  border: 1px solid #555;
+}
+
+.sk-beos .sk-bar i:nth-child(2) {
+  visibility: hidden;
+}
+
+.sk-beos .sk-dock {
+  left: auto;
+  right: 0;
+  top: 0;
+  bottom: auto;
+  flex-direction: column;
+  gap: 2px;
+  transform: none;
+  border-radius: 0;
+  padding: 3px;
+  background: #e8e8e8;
+}
+
+.sk-beos .sk-dock i {
+  width: 20px;
+  height: 4px;
+  border-radius: 0;
+  background: #999;
+}
+
+/* Amiga: 藍底、白框、橘色 */
+.sk-amiga .sk-top {
+  background: #fff;
+  border-bottom: 1px solid #000;
+}
+
+.sk-amiga .sk-win {
+  background: #aaa;
+  border: 2px solid #fff;
+}
+
+.sk-amiga .sk-bar {
+  justify-content: space-between;
+  background: repeating-linear-gradient(#0055aa 0 1px, #fff 1px 2px);
+}
+
+.sk-amiga .sk-bar i {
+  width: 6px;
+  height: 5px;
+  background: #fff;
+  border: 1px solid #000;
+}
+
+.sk-amiga .sk-bar i:nth-child(2) {
+  visibility: hidden;
+}
+
+.sk-amiga .sk-dock {
+  background: #0055aa;
+  border-top: 1px solid #fff;
+}
+
+.sk-amiga .sk-dock i {
+  border-radius: 0;
+  background: #ff8800;
+}
+
+/* 終端機: 黑底綠線 */
+.sk-terminal .sk-top {
+  background: #000;
+  border-bottom: 1px dashed #33ff66;
+}
+
+.sk-terminal .sk-win {
+  background: #000;
+  border: 1px solid #33ff66;
+  box-shadow: 0 0 5px rgba(51, 255, 102, 0.6);
+}
+
+.sk-terminal .sk-bar {
+  background: #000;
+  border-bottom: 1px solid #33ff66;
+}
+
+.sk-terminal .sk-bar i {
+  background: #33ff66;
+}
+
+.sk-terminal .sk-dock {
+  border-radius: 0;
+  background: #000;
+  border: 1px solid #33ff66;
+}
+
+.sk-terminal .sk-dock i {
+  border-radius: 0;
+  background: #33ff66;
+}
+
+/* Synthwave: 霓虹 */
+.sk-synthwave .sk-top {
+  background: rgba(20, 8, 45, 0.8);
+  border-bottom: 1px solid #ff2a6d;
+}
+
+.sk-synthwave .sk-win {
+  background: #1a1033;
+  border: 1px solid #ff2a6d;
+  box-shadow: 0 0 8px #ff2a6d;
+}
+
+.sk-synthwave .sk-bar {
+  background: #2b1055;
+}
+
+.sk-synthwave .sk-bar i {
+  background: #05d9e8;
+}
+
+.sk-synthwave .sk-dock {
+  background: rgba(30, 12, 60, 0.7);
+  border: 1px solid #05d9e8;
+  box-shadow: 0 0 6px #05d9e8;
+}
+
+.sk-synthwave .sk-dock i {
+  background: #ff2a6d;
+}
+
+/* 電子紙: 黑白 */
+.sk-eink .sk-top {
+  background: #f4f4f0;
+  border-bottom: 1px solid #000;
+}
+
+.sk-eink .sk-win {
+  background: #fff;
+  border: 1px solid #000;
+  box-shadow: none;
+}
+
+.sk-eink .sk-bar {
+  background: #fff;
+  border-bottom: 1px solid #000;
+}
+
+.sk-eink .sk-bar i {
+  background: #000;
+}
+
+.sk-eink .sk-dock {
+  background: #fff;
+  border: 1px solid #000;
+}
+
+.sk-eink .sk-dock i {
+  background: #000;
+}

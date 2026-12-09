@@ -533,6 +533,16 @@ const SettingsApp = (() => {
       { id: "ubuntu", name: "Ubuntu" },
       { id: "android", name: "Android" },
       { id: "ios", name: "iOS" },
+      { id: "win95", name: "Windows 95" },
+      { id: "winxp", name: "Windows XP" },
+      { id: "macos9", name: "經典 Mac OS" },
+      { id: "aqua", name: "Mac OS X Aqua" },
+      { id: "nextstep", name: "NeXTSTEP" },
+      { id: "beos", name: "BeOS" },
+      { id: "amiga", name: "Amiga" },
+      { id: "terminal", name: "終端機" },
+      { id: "synthwave", name: "Synthwave" },
+      { id: "eink", name: "電子紙" },
     ];
     function skinPicker() {
       const s = h("section", "set-section");
@@ -558,7 +568,13 @@ const SettingsApp = (() => {
         opts.appendChild(b);
       }
       card.appendChild(opts);
-      card.appendChild(h("div", "set-theme-note", "只套用在這個瀏覽器的電腦版桌面, 手機版不變。淺色 / 深色照上面的設定。"));
+      card.appendChild(
+        h(
+          "div",
+          "set-theme-note",
+          "只套用在這個瀏覽器的電腦版桌面, 手機版不變。淺色 / 深色照上面的設定; 經典系統、電子紙固定淺色, 終端機、Synthwave 固定深色。",
+        ),
+      );
       s.appendChild(card);
       return s;
     }
