@@ -18,13 +18,14 @@ impl App {
         if req.op == Op::Exec && !req.line.trim().is_empty() {
             // TUI 的 Message 記一行, 知道有人從網頁下了指令
             let prompt = format!("{}>", session_path.join(" "));
+            let line = crate::plugin::redact_secret(&req.line).unwrap_or_else(|| req.line.trim().to_string());
             self.broadcast(&Event::Output(
                 Level::Info,
                 // 來源: 網頁(IP) 或 cluster 的另一台機器
                 if req.peer.starts_with("cluster:") {
-                    format!("{}: {prompt} {}", req.peer, req.line.trim())
+                    format!("{}: {prompt} {line}", req.peer)
                 } else {
-                    format!("web {}: {prompt} {}", req.peer, req.line.trim())
+                    format!("web {}: {prompt} {line}", req.peer)
                 },
             ));
         }

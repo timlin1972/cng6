@@ -78,6 +78,11 @@ impl Cli {
 
     /// 加入歷史, 與上一筆相同時不重複加入
     fn add_history(&mut self, line: &str) {
+        // 密碼不留在歷史裡(歷史會存檔)
+        if crate::plugin::redact_secret(line).is_some() {
+            self.history_pos = None;
+            return;
+        }
         if self.history.last().map(String::as_str) != Some(line) {
             self.history.push(line.to_string());
             self.trim_history();

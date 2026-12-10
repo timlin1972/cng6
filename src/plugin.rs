@@ -301,6 +301,21 @@ pub fn panel_block(title: impl Into<String>, focused: bool) -> Block<'static> {
     }
 }
 
+/// 含有密碼的指令(`web password <密碼>`, 或在 web 層輸入 `password <密碼>`):
+/// 回傳遮掉密碼的版本, 給畫面上的回顯與指令歷史用; 其他指令回傳 `None`
+pub fn redact_secret(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let at = match words.as_slice() {
+        ["web", "password", _, ..] => 2,
+        ["password", _, ..] => 1,
+        _ => return None,
+    };
+    if words[at] == "clear" && words.len() == at + 1 {
+        return None;
+    }
+    Some(format!("{} ********", words[..at].join(" ")))
+}
+
 /// 解析設定的布林值(只接受 true / false, 讓設定檔的值保持一致)
 pub fn parse_bool(value: &str) -> Result<bool, String> {
     match value {

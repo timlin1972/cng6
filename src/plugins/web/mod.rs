@@ -6,6 +6,7 @@
 
 mod ai_api;
 mod assets_api;
+mod auth;
 mod books_api;
 mod claude_api;
 mod cli_api;
@@ -46,6 +47,8 @@ use crate::webui::{Button, Card, Status, WebMeta};
 use server::{Config, Handle};
 
 const DEFAULT_PORT: u16 = 9760;
+/// 公開入口(給 Tailscale Funnel), 只聽 127.0.0.1
+const DEFAULT_PUBLIC_PORT: u16 = 9761;
 const DEFAULT_CERT: &str = crate::data_path!("web_cert.pem");
 const DEFAULT_KEY: &str = crate::data_path!("web_key.pem");
 
@@ -68,6 +71,7 @@ pub struct Web {
     /// 網頁 CLI 的請求送到主迴圈
     remote: remote::Sender,
     services: server::Services,
+    auth: auth::Shared,
 }
 
 impl Web {
@@ -76,7 +80,13 @@ impl Web {
         // cluster 用本機的網頁 API 處理別台轉過來的請求(web 沒有啟動也可以)
         services.cluster.set_router(server::local_api(tx.clone(), remote.clone(), services.clone()));
         Self {
-            config: Config { port: DEFAULT_PORT, https: true, cert: DEFAULT_CERT.into(), key: DEFAULT_KEY.into() },
+            config: Config {
+                port: DEFAULT_PORT,
+                https: true,
+                cert: DEFAULT_CERT.into(),
+                key: DEFAULT_KEY.into(),
+                public_port: DEFAULT_PUBLIC_PORT,
+            },
             log_requests: true,
             running: None,
             tx,
@@ -84,6 +94,7 @@ impl Web {
             restart_notice: false,
             remote,
             services,
+            auth: auth::Shared::load(),
         }
     }
 
@@ -97,7 +108,13 @@ impl Web {
             ctx.warn(format!("web 已經在 port {} 執行中", r.config.port));
             return;
         }
-        match server::start(&self.config, self.tx.clone(), self.remote.clone(), self.services.clone()) {
+        match server::start(
+            &self.config,
+            self.tx.clone(),
+            self.remote.clone(),
+            self.services.clone(),
+            self.auth.clone(),
+        ) {
             Ok((handle, notes)) => {
                 for n in notes {
                     ctx.info(n);
@@ -176,6 +193,9 @@ impl Plugin for Web {
             ("stop", "關閉 web 伺服器"),
             ("restart", "重新啟動(套用新的設定)"),
             ("status", "顯示狀態與連線網址"),
+            ("password <密碼>", "設定外部連線(Funnel、區網)登入用的密碼, 至少 8 個字; 已登入的裝置要重新登入"),
+            ("password clear", "清除密碼: 外部連線全部擋掉"),
+            ("logout", "登出所有外部登入的裝置"),
         ]
     }
 
@@ -185,6 +205,11 @@ impl Plugin for Web {
             ("https", "使用 https, http 連線會轉到 https (執行中修改需 restart)", "true".into()),
             ("cert", "https 憑證檔 (PEM), 和私鑰都不存在時自動產生自簽憑證", DEFAULT_CERT.into()),
             ("key", "https 私鑰檔 (PEM)", DEFAULT_KEY.into()),
+            (
+                "public_port",
+                "公開入口 port, 只聽 127.0.0.1, 一律要登入; Tailscale Funnel 轉到這裡, 0 = 不開 (執行中修改需 restart)",
+                DEFAULT_PUBLIC_PORT.to_string(),
+            ),
             ("log_requests", "在 Message 顯示每個網頁請求", "true".into()),
             (
                 "mobile_tabs",
@@ -206,6 +231,10 @@ impl Plugin for Web {
             }
             "cert" => self.set_server(|c| c.cert = PathBuf::from(value)),
             "key" => self.set_server(|c| c.key = PathBuf::from(value)),
+            "public_port" => {
+                let port = parse_usize(value, 0, 65535)? as u16;
+                self.set_server(|c| c.public_port = port);
+            }
             "log_requests" => self.log_requests = parse_bool(value)?,
             // 網頁直接讀設定值, 這裡只檢查格式
             "mobile_tabs" => check_mobile_tabs(value)?,
@@ -241,6 +270,26 @@ impl Plugin for Web {
                     }
                 }
                 None => ctx.info(format!("web 未啟動 (port {})", self.config.port)),
+            },
+            ["password"] => {
+                if self.auth.has_password() {
+                    ctx.info(format!("已設定外部連線密碼, {} 個裝置登入中", self.auth.session_count()));
+                } else {
+                    ctx.info("還沒有設定外部連線密碼: 外部連線全部擋掉。用 web password <密碼> 設定");
+                }
+            }
+            ["password", "clear"] => match self.auth.clear_password() {
+                Ok(()) => ctx.info("已清除密碼, 外部連線全部擋掉"),
+                Err(e) => ctx.error(e),
+            },
+            ["password", pw] => match self.auth.set_password(pw) {
+                Ok(()) => ctx.info("已設定外部連線密碼(之前登入的裝置要重新登入)"),
+                Err(e) => ctx.error(e),
+            },
+            ["password", ..] => ctx.error("密碼不能有空白"),
+            ["logout"] => match self.auth.logout_all() {
+                Ok(n) => ctx.info(format!("已登出 {n} 個裝置")),
+                Err(e) => ctx.error(e),
             },
             _ => ctx.error("用法: 輸入 'help web' 查看"),
         }

@@ -31,6 +31,7 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::rustls::server::{ClientHello, ResolvesServerCert};
 use tokio_rustls::rustls::sign::CertifiedKey;
 
+use super::auth::Entry;
 use super::books_api::{self, BooksState};
 use super::calendar_api;
 use super::claude_api;
@@ -64,6 +65,8 @@ pub struct Config {
     pub https: bool,
     pub cert: PathBuf,
     pub key: PathBuf,
+    /// 公開入口(只聽 127.0.0.1, 給 Tailscale Funnel 轉進來, 一律要登入), 0 = 不開
+    pub public_port: u16,
 }
 
 /// 執行中的伺服器, `stop()` 或 drop 時關閉
@@ -155,6 +158,7 @@ pub fn start(
     log: Sender<String>,
     remote: remote::Sender,
     services: Services,
+    auth: super::auth::Shared,
 ) -> Result<(Handle, Vec<String>), String> {
     let mut notes = Vec::new();
     services.push.set_log(log.clone());
@@ -175,6 +179,24 @@ pub fn start(
     let listener =
         std::net::TcpListener::bind(("0.0.0.0", cfg.port)).map_err(|e| format!("無法使用 port {}: {e}", cfg.port))?;
     listener.set_nonblocking(true).map_err(|e| format!("無法設定 socket: {e}"))?;
+    // 公開入口開不起來時一般 port 照常運作, 只提示
+    let public = if cfg.public_port == 0 {
+        None
+    } else {
+        match std::net::TcpListener::bind(("127.0.0.1", cfg.public_port)).and_then(|l| {
+            l.set_nonblocking(true)?;
+            Ok(l)
+        }) {
+            Ok(l) => {
+                notes.push(format!("公開入口 http://127.0.0.1:{} (要登入, 給 Tailscale Funnel 用)", cfg.public_port));
+                Some(l)
+            }
+            Err(e) => {
+                notes.push(format!("公開入口 port {} 無法使用: {e}", cfg.public_port));
+                None
+            }
+        }
+    };
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -190,8 +212,17 @@ pub fn start(
             let Ok(listener) = TcpListener::from_std(listener) else {
                 return;
             };
+            let public = public.and_then(|l| TcpListener::from_std(l).ok());
+            let app = build_app(&state, auth);
+            let public_loop = async {
+                match public {
+                    Some(l) => public_loop(l, app.clone()).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
-                () = accept_loop(listener, tls, state) => {}
+                () = accept_loop(listener, tls, state, app.clone()) => {}
+                () = public_loop => {}
                 _ = shutdown_rx => {}
             }
         });
@@ -401,7 +432,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(files)
 }
 
-async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: AppState) {
+/// 整個網站(首頁、各 plugin 的 API), 外面包一層登入檢查
+fn build_app(state: &AppState, auth: super::auth::Shared) -> Router {
     let api = Router::new()
         .route("/api/system", get(sysmon::snapshot))
         .route("/api/system/stream", get(sysmon::stream))
@@ -415,7 +447,10 @@ async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: App
             shared: state.services.cluster.clone(),
             files: state.services.files.clone(),
         });
-    let app = Router::new()
+    let login = Router::new()
+        .route("/login", get(super::auth::login_get).post(super::auth::login_post))
+        .with_state(auth.clone());
+    Router::new()
         .route("/", get(index))
         .route("/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
@@ -427,13 +462,29 @@ async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: App
         .with_state(state.clone())
         .merge(api)
         .merge(local_api(state.log.clone(), state.remote.clone(), state.services.clone()))
-        .merge(cluster);
+        .merge(cluster)
+        .merge(login)
+        .layer(axum::middleware::from_fn_with_state(auth, super::auth::guard))
+}
+
+/// 公開入口: Tailscale Funnel 轉進來的 http, 每個請求都要登入
+async fn public_loop(listener: TcpListener, app: Router) {
+    loop {
+        let Ok((stream, peer)) = listener.accept().await else {
+            continue;
+        };
+        let app = app.clone().layer(Extension(Peer(PeerAddr::Tcp(peer)))).layer(Extension(Entry { public: true }));
+        tokio::spawn(serve(stream, app));
+    }
+}
+
+async fn accept_loop(listener: TcpListener, tls: Option<TlsAcceptor>, state: AppState, app: Router) {
     let redirect = Router::new().fallback(redirect).with_state(state);
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
             continue;
         };
-        let app = app.clone().layer(Extension(Peer(PeerAddr::Tcp(peer))));
+        let app = app.clone().layer(Extension(Peer(PeerAddr::Tcp(peer)))).layer(Extension(Entry { public: false }));
         let redirect = redirect.clone().layer(Extension(Peer(PeerAddr::Tcp(peer))));
         let tls = tls.clone();
         tokio::spawn(async move {

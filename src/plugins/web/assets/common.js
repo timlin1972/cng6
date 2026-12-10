@@ -1,6 +1,20 @@
 // cng6 網頁共用的小工具(放在所有 App 的程式前面, 每個 App 都可以直接用)
 "use strict";
 
+// 從外部連線時登入過期: API 回 401 並帶 x-cng6-login, 重新載入就會看到登入頁
+(() => {
+  const orig = window.fetch.bind(window);
+  let reloading = false;
+  window.fetch = async (...args) => {
+    const res = await orig(...args);
+    if (res.status === 401 && res.headers.get("x-cng6-login") && !reloading) {
+      reloading = true;
+      location.reload();
+    }
+    return res;
+  };
+})();
+
 /** 建立元素: h("div", "class", "文字") */
 function h(tag, cls, text) {
   const el = document.createElement(tag);

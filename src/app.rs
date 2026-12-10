@@ -579,7 +579,8 @@ impl App {
                         continue;
                     }
                     let mut ctx = Ctx::new();
-                    ctx.push(Action::Output(Level::Command, format!("{} {line}", self.prompt())));
+                    let shown = crate::plugin::redact_secret(&line).unwrap_or_else(|| line.clone());
+                    ctx.push(Action::Output(Level::Command, format!("{} {shown}", self.prompt())));
                     self.run_line(&line, &mut ctx);
                     requeue(&mut queue, ctx);
                 }
