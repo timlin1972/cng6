@@ -1,11 +1,13 @@
 // cng6 計算機(PC 視窗與手機共用): 四則運算(先乘除後加減)、百分比、正負號
 //
+// 按鍵: 倒退 AC % ÷ / 7 8 9 × / 4 5 6 − / 1 2 3 + / ± 0 . =
 // 鍵盤: 數字、. + - * / % Enter(=) Backspace(刪一位) Esc(清除)
 "use strict";
 
 const CalcApp = (() => {
   const OPS = { "+": "+", "-": "−", "*": "×", "/": "÷" };
   const MAX_DIGITS = 15;
+  const BACK_ICON = `<svg viewBox="0 0 24 24"><path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M12 9l6 6M18 9l-6 6"/></svg>`;
 
   // 去掉浮點誤差(0.1 + 0.2), 太大太小用科學記號
   const clean = (x) => (Number.isFinite(x) ? Number.parseFloat(x.toPrecision(12)) : x);
@@ -65,8 +67,8 @@ const CalcApp = (() => {
     let error = false;
 
     const KEYS = [
+      ["back", "", "fn"],
       ["clear", "AC", "fn"],
-      ["neg", "±", "fn"],
       ["pct", "%", "fn"],
       ["/", "÷", "op"],
       ["7", "7"],
@@ -81,7 +83,8 @@ const CalcApp = (() => {
       ["2", "2"],
       ["3", "3"],
       ["+", "+", "op"],
-      ["0", "0", "zero"],
+      ["neg", "±"],
+      ["0", "0"],
       [".", "."],
       ["=", "=", "op eq"],
     ];
@@ -90,6 +93,10 @@ const CalcApp = (() => {
       const b = h("button", `calc-key ${cls || "num"}`, label);
       b.type = "button";
       b.dataset.k = k;
+      if (k === "back") {
+        b.innerHTML = BACK_ICON;
+        b.title = "倒退";
+      }
       buttons[k] = b;
       keysEl.append(b);
     }
@@ -101,7 +108,6 @@ const CalcApp = (() => {
       const text = error ? "錯誤" : result !== null ? show(result) : fresh ? show(Number(entry)) : showEntry(entry);
       valueEl.textContent = text;
       fit();
-      buttons.clear.textContent = !fresh && entry !== "0" ? "C" : "AC";
       for (const op of Object.keys(OPS)) buttons[op].classList.toggle("on", fresh && lastOp === op && result === null);
     }
 
@@ -165,9 +171,7 @@ const CalcApp = (() => {
         fresh = true;
         lastOp = null;
       } else if (k === "clear") {
-        if (!fresh && entry !== "0" && !error) {
-          entry = "0";
-        } else reset();
+        reset();
       } else if (k === "neg") {
         if (result !== null) result = -result;
         else if (fresh && !list.length) entry = entry.startsWith("-") ? entry.slice(1) : "-" + entry;
@@ -189,7 +193,18 @@ const CalcApp = (() => {
           fresh = false;
         }
       } else if (k === "back") {
-        if (result !== null || fresh) return;
+        if (result !== null) return;
+        if (fresh) {
+          // 剛按完運算: 拿掉運算, 回到前一個數字繼續編輯
+          if (!list.length) return;
+          list.pop();
+          const prev = list.pop();
+          entry = String(prev);
+          fresh = false;
+          lastOp = null;
+          render();
+          return;
+        }
         entry = entry.length > 1 && entry !== "-0" ? entry.slice(0, -1) : "0";
         if (entry === "-") entry = "0";
       }
