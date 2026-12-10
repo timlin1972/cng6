@@ -1,6 +1,7 @@
 pub mod ai;
 pub mod assets;
 pub mod books;
+pub mod calc;
 pub mod calendar;
 pub mod claude;
 pub mod cli;

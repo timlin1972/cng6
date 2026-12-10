@@ -948,7 +948,9 @@
   font-size: 12px;
 }
 
+/* 選單列停在 Dock 左邊, 日期等彈出視窗才不會蓋到 Dock */
 :root[data-skin="nextstep"] #menubar {
+  right: var(--dock-side);
   background: #aaaaaa;
   color: #000;
   box-shadow:
@@ -1063,9 +1065,9 @@
   border-radius: 0;
 }
 
-/* 右邊直的一排方塊 */
+/* 右邊直的一排方塊, 從最右上角開始 */
 :root[data-skin="nextstep"] #dock {
-  top: var(--menubar-h);
+  top: 0;
   bottom: 0;
   left: auto;
   right: 0;

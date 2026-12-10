@@ -49,6 +49,7 @@ const VIEW_SIZE = {
   ai: [940, 720],
   oldplace: [1060, 720],
   english: [1000, 740],
+  calc: [320, 500],
   assets: [1100, 740],
 };
 

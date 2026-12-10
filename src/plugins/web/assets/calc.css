@@ -1,0 +1,122 @@
+/* cng6 計算機(PC 視窗與手機共用) */
+
+.calc-root {
+  --calc-bg: #1c1c1e;
+  --calc-num: #3a3a3c;
+  --calc-fn: #a5a5aa;
+  --calc-op: #ff9f0a;
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 12px;
+  gap: 10px;
+  box-sizing: border-box;
+  background: var(--calc-bg);
+  color: #fff;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  container-type: size;
+}
+
+.calc-display {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  min-height: 0;
+  padding: 0 6px;
+  overflow: hidden;
+}
+
+.calc-expr {
+  min-height: 1.4em;
+  font-size: 16px;
+  color: #98989d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+
+.calc-value {
+  font-size: clamp(36px, 15cqh, 72px);
+  font-weight: 300;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.calc-value.copied {
+  opacity: 0.4;
+}
+
+.calc-keys {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 10px;
+  height: min(72%, 125cqw);
+}
+
+.calc-key {
+  min-width: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--calc-num);
+  color: #fff;
+  font: inherit;
+  font-size: clamp(18px, 5.5cqh, 32px);
+  cursor: pointer;
+  transition: filter 0.1s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.calc-key:hover {
+  filter: brightness(1.15);
+}
+
+.calc-key:active,
+.calc-key.press {
+  filter: brightness(1.45);
+}
+
+.calc-key.fn {
+  background: var(--calc-fn);
+  color: #000;
+}
+
+.calc-key.op {
+  background: var(--calc-op);
+  font-size: clamp(22px, 6.5cqh, 38px);
+}
+
+.calc-key.op.on {
+  background: #fff;
+  color: var(--calc-op);
+}
+
+.calc-key.zero {
+  grid-column: span 2;
+  text-align: left;
+  padding-left: calc(25% - 0.3em - 2px);
+}
+
+/* 平板或拉寬的視窗: 按鍵不要拉得太寬 */
+.calc-display,
+.calc-keys {
+  width: 100%;
+  max-width: 460px;
+  align-self: center;
+}
+
+/* 手機: 留出底部的安全區域 */
+.calc-root.calc-mobile {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}

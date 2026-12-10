@@ -184,6 +184,8 @@ impl App {
         app.register(Box::new(Weather::new(weather.clone())));
         let worldclock = worldclock::Shared::new();
         app.register(Box::new(WorldClock::new(worldclock.clone())));
+        // 計算機: 只有網頁畫面
+        app.register(Box::new(crate::plugins::calc::Calc));
         // Claude Code 額度: statusLine 送來的用量, 給 Ulanzi 按鍵讀
         let claude = crate::plugins::claude::Shared::new();
         app.register(Box::new(crate::plugins::claude::Claude::new(claude.clone())));
