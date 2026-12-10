@@ -100,15 +100,23 @@ const CalcApp = (() => {
       exprEl.textContent = result !== null ? exprEl.textContent : parts.join(" ");
       const text = error ? "錯誤" : result !== null ? show(result) : fresh ? show(Number(entry)) : showEntry(entry);
       valueEl.textContent = text;
-      const len = text.length;
-      valueEl.style.fontSize = len > 16 ? "0.5em" : len > 12 ? "0.62em" : len > 9 ? "0.78em" : "";
+      fit();
       buttons.clear.textContent = !fresh && entry !== "0" ? "C" : "AC";
       for (const op of Object.keys(OPS)) buttons[op].classList.toggle("on", fresh && lastOp === op && result === null);
     }
 
-    function current() {
-      return result !== null ? result : Number(entry);
+    // 數字太長時依寬度等比例縮小, 剛好放得下
+    function fit() {
+      valueEl.style.fontSize = "";
+      const room = valueEl.parentElement.clientWidth - 12;
+      const need = valueEl.scrollWidth;
+      if (need > room && room > 0) {
+        const base = parseFloat(getComputedStyle(valueEl).fontSize);
+        valueEl.style.fontSize = `${Math.floor((base * room) / need)}px`;
+      }
     }
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(root);
 
     function press(k) {
       if (error && k !== "clear") reset();
@@ -236,7 +244,7 @@ const CalcApp = (() => {
 
     render();
     if (device !== "mobile") setTimeout(() => root.focus({ preventScroll: true }), 50);
-    return () => {};
+    return () => ro.disconnect();
   }
 
   return { mount, _evaluate: evaluate };
