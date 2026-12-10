@@ -312,6 +312,9 @@ fn safe_next(next: Option<&str>) -> String {
     }
 }
 
+/// 網頁問「這次是不是登入進來的」(是的話顯示登出按鈕)
+const ME: &str = "/api/auth/me";
+
 /// middleware: 需要登入卻沒有登入時, 網頁顯示登入頁, API 回 401
 pub async fn guard(State(auth): State<Shared>, req: Request, next: Next) -> Response {
     let entry = req.extensions().get::<Entry>().copied().unwrap_or(Entry { public: true });
@@ -319,14 +322,22 @@ pub async fn guard(State(auth): State<Shared>, req: Request, next: Next) -> Resp
         return (StatusCode::FORBIDDEN, "403 Forbidden").into_response();
     };
     let headers = req.headers();
-    if !needs_login(entry, &peer, headers) || open_path(req.uri().path()) {
+    if !needs_login(entry, &peer, headers) {
+        // 免登入的連線(Tailnet、本機): 網頁不顯示登出
+        if req.uri().path() == ME {
+            return axum::Json(serde_json::json!({ "login": false })).into_response();
+        }
+        return next.run(req).await;
+    }
+    if open_path(req.uri().path()) {
         return next.run(req).await;
     }
     if cookie(headers).is_some_and(|t| auth.valid_session(&t)) {
-        if req.uri().path() == "/logout" {
-            return logout(&auth, headers);
+        match req.uri().path() {
+            "/logout" => return logout(&auth, headers),
+            ME => return axum::Json(serde_json::json!({ "login": true })).into_response(),
+            _ => return next.run(req).await,
         }
-        return next.run(req).await;
     }
     let path = req.uri().path();
     if path.starts_with("/api/") || req.method() != Method::GET {

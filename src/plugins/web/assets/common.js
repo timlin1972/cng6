@@ -15,6 +15,16 @@
   };
 })();
 
+/** 這個瀏覽器是不是用密碼登入的(外部連線); Tailnet 或本機免登入時是 false */
+async function authLogin() {
+  try {
+    const r = await fetch("/api/auth/me", { cache: "no-store" });
+    return r.ok && (await r.json()).login === true;
+  } catch {
+    return false;
+  }
+}
+
 /** 建立元素: h("div", "class", "文字") */
 function h(tag, cls, text) {
   const el = document.createElement(tag);

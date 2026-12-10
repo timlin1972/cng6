@@ -940,6 +940,13 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !clockPop.hidden) toggleClockPop(false);
 });
 
+// ---- 選單列: 登出(只有從外部用密碼登入時才出現) ----
+const mbLogout = document.querySelector(".mb-logout");
+authLogin().then((login) => (mbLogout.hidden = !login));
+mbLogout.addEventListener("click", () => {
+  if (confirm("要登出這個瀏覽器嗎?")) location.href = "/logout";
+});
+
 // ---- 選單列: Claude Code 額度(5 小時 / 每週, 來自 statusLine; cluster 裡每台同步) ----
 // ---- 新郵件: 有未讀時顯示「N 封新郵件」, 點一下打開郵件 ----
 const mbMail = document.querySelector(".mb-mail");

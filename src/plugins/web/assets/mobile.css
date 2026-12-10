@@ -472,6 +472,15 @@ button.m-row:active {
   font-weight: 600;
 }
 
+.m-btn.m-logout {
+  width: 100%;
+  border: 0;
+  margin-top: 20px;
+  color: #e03131;
+  font: inherit;
+  font-weight: 600;
+}
+
 .m-btn:active {
   background: var(--surface-2);
 }

@@ -736,7 +736,19 @@
       if (!groups.length) sys.appendChild(h("div", "m-empty", "讀取中…"));
       el.appendChild(sys);
       el.appendChild(h("div", "m-foot", "系統設定會寫入 Pi 上的 settings.conf"));
+      if (loggedIn) {
+        const out = h("button", "m-btn m-logout", "登出");
+        out.addEventListener("click", () => {
+          if (confirm("要登出這個瀏覽器嗎?")) location.href = "/logout";
+        });
+        el.appendChild(out);
+      }
     };
+    let loggedIn = false;
+    authLogin().then((v) => {
+      loggedIn = v;
+      if (v) render();
+    });
     rowListeners.add(render);
     let timer = null;
     return {

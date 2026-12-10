@@ -302,6 +302,7 @@
 /* 系統匣的按鈕: 方形的懸停背景 */
 :root[data-skin="windows"] #menubar .cc-btn,
 :root[data-skin="windows"] #menubar .mb-mail,
+:root[data-skin="windows"] #menubar .mb-logout,
 :root[data-skin="windows"] #menubar .gs-menubtn,
 :root[data-skin="windows"] #menubar .theme-btn,
 :root[data-skin="windows"] #menubar .clock {

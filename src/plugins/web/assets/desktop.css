@@ -182,7 +182,8 @@ html {
 
 /* ---- Claude Code 用量 ---- */
 /* 新郵件(有未讀時才出現) */
-.mb-mail {
+.mb-mail,
+.mb-logout {
   border: 0;
   border-radius: 5px;
   padding: 2px 6px;
@@ -193,11 +194,13 @@ html {
   cursor: default;
 }
 
-.mb-mail[hidden] {
+.mb-mail[hidden],
+.mb-logout[hidden] {
   display: none;
 }
 
-.mb-mail:hover {
+.mb-mail:hover,
+.mb-logout:hover {
   background: rgba(127, 127, 127, 0.25);
 }
 
