@@ -1138,7 +1138,7 @@
 }
 
 /* ======================================================================
- * BeOS: 只佔一部分寬度的黃色標籤式標題列, 右上角的 Deskbar(系統匣 + App 清單)
+ * BeOS: 只佔一部分寬度的黃色標籤式標題列, 右上角是 Deskbar(App 清單), 左邊緊貼著系統匣
  * ====================================================================== */
 :root[data-skin="beos"] {
   --menubar-h: 0px;
@@ -1162,10 +1162,10 @@
   font-size: 12px;
 }
 
-/* 選單列: 右上角的小面板 */
+/* 選單列: Deskbar 左邊的小面板, 日期等彈出視窗往左下展開, 不會蓋到 App 清單 */
 :root[data-skin="beos"] #menubar {
   left: auto;
-  right: 0;
+  right: var(--deskbar-w);
   width: auto;
   max-width: 60vw;
   height: 26px;
@@ -1205,15 +1205,15 @@
   backdrop-filter: none;
 }
 
-/* Deskbar: 選單列下面, 一行一個 App(圖示 + 名稱) */
+/* Deskbar: 最右上角, 一行一個 App(圖示 + 名稱) */
 :root[data-skin="beos"] #dock {
-  top: 26px;
+  top: 0;
   bottom: auto;
   left: auto;
   right: 0;
   width: var(--deskbar-w);
   max-width: none;
-  max-height: calc(100vh - 40px);
+  max-height: calc(100vh - 14px);
   overflow-y: auto;
   transform: none;
   flex-direction: column;
