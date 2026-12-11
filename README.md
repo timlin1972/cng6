@@ -6,7 +6,7 @@ Controller Next Generation Six
 | 位置 | 內容 | Git |
 |---|---|---|
 | `src/` | 程式碼(Rust; 網頁在 `src/plugins/web/assets/`) | ✓ |
-| `utils/` | 管理腳本: `build.sh` 編譯、`cng6.sh` 在 tmux 執行與自動重啟、`tls-renew.sh` 續約憑證、`claude-statusline.sh` 把 Claude Code 額度送給 cng6、`ulanzi/` Ulanzi 按鍵 plugin: Claude 額度、天氣、世界時間(`ulanzi/install.sh` 安裝) | ✓ |
+| `utils/` | 管理腳本: `build.sh` 編譯、`cng6.sh` 在 tmux 執行與自動重啟、`tls-renew.sh` 續約憑證、`backup.sh` 用 restic 加密備份 `data/`、`settings.conf`、`library/` 到另一台機器、`claude-statusline.sh` 把 Claude Code 額度送給 cng6、`ulanzi/` Ulanzi 按鍵 plugin: Claude 額度、天氣、世界時間(`ulanzi/install.sh` 安裝) | ✓ |
 | `startup.cng` | 啟動時執行的指令 | ✓ |
 | `settings.conf` | 這台機器的設定(`settings set` 寫入) | ✗ |
 | `data/` | 程式產生的資料: 記錄、快取、帳號密碼、金鑰、憑證 | ✗ |
