@@ -3,7 +3,7 @@
 // - xterm.js 畫終端機, shell 在伺服器的 PTY 裡
 // - 用一般的 HTTP 溝通: 長輪詢讀輸出、POST 送鍵盤輸入, 所以 cluster 代理就能開別台的
 // - 關掉視窗不會結束 shell, 下次打開會接回最近的那個
-// - 手機: 下方多一列按鍵(Esc、Tab、Ctrl、方向鍵、常用符號)
+// - 手機: 上方多一列按鍵(Esc、Tab、Ctrl、方向鍵、常用符號)
 "use strict";
 
 const TermApp = (() => {
@@ -73,8 +73,8 @@ const TermApp = (() => {
         <button class="tm-btn tm-kill" title="結束這個終端機">結束</button>
         <span class="tm-status"></span>
       </div>
-      <div class="tm-screen"></div>
-      <div class="tm-keys" ${mobile ? "" : "hidden"}></div>`;
+      <div class="tm-keys" ${mobile ? "" : "hidden"}></div>
+      <div class="tm-screen"></div>`;
     el.replaceChildren(root);
     const $ = (s) => root.querySelector(s);
     const nodeSel = $(".tm-node");

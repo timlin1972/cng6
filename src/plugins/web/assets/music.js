@@ -1107,6 +1107,8 @@ const MusicApp = (() => {
     if (mobile) {
       bar.querySelector(".mu-now").addEventListener("click", () => el.classList.toggle("mu-full"));
       const collapse = btn("down", "收起", "mu-ib mu-collapse");
+      // 邊緣往右滑: 收起播放器回到曲目列表(而不是回總覽)
+      collapse.setAttribute("data-edge-back", "");
       collapse.addEventListener("click", () => el.classList.remove("mu-full"));
       bar.prepend(collapse);
     }
