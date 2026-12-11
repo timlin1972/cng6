@@ -14,9 +14,16 @@ URL="${CNG6_URL:-https://localhost:9760}/api/claude/statusline"
 printf '%s' "$I" | curl -skf --connect-timeout 0.3 --max-time 1 -X POST "$URL" \
     -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 &
 
-# 狀態列: 5h 23% · 7d 41%(還沒有資料時不印)
+# 狀態列: 5h 23% · 7d 41% · ctx 29% 116k(還沒有資料的項目不印)
+# ctx: 這個對話的 context 用量; 百分比用 Claude Code 給的 used_percentage, 後面是目前的 token 數
 printf '%s' "$I" | jq -r '
-  .rate_limits // {} |
-  [ (.five_hour.used_percentage // empty | "5h \(round)%"),
-    (.seven_day.used_percentage // empty | "7d \(round)%") ] | join(" · ")
+  def k: if . >= 1000 then "\(. / 1000 | round)k" else "\(.)" end;
+  (.rate_limits // {}) as $r | (.context_window // {}) as $c |
+  [ ($r.five_hour.used_percentage // empty | "5h \(round)%"),
+    ($r.seven_day.used_percentage // empty | "7d \(round)%"),
+    ($c.used_percentage // empty | "ctx \(round)%" +
+      ($c.current_usage | if . then
+        (.input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens) | " \(k)"
+      else "" end)) ]
+  | join(" · ")
 ' 2>/dev/null
