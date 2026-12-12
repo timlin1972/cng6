@@ -1,6 +1,6 @@
 [package]
 name = "cng6"
-version = "2.29.7"
+version = "2.29.8"
 edition = "2024"
 
 [dependencies]
