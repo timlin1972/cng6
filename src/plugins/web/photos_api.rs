@@ -10,6 +10,9 @@
 //!   放到 上傳/YYYY-MM/, 已經有同名同大小的就不存, 回傳 dup
 //! - GET /api/photos/albums                   自己建的相簿 → {albums: [{id, name, paths, created}]}
 //! - POST /api/photos/albums {op, id?, name?, paths?}  op: create | add | remove | rename | delete
+//! - GET /api/photos/dups                     看起來重複的照片 → {job, missing, groups: [{items: [{path, dim?, sha?}]}]}
+//!   (還沒算過的照片在背景算, 先回傳算好的部分)
+//! - POST /api/photos/dups {paths}            這幾張「不是重複」, 之後不再列出
 //! - GET /photos/leaflet/{file}               地圖用的 Leaflet
 
 use std::sync::OnceLock;
@@ -130,6 +133,23 @@ pub async fn video(State(s): State<Shared>, Query(q): Query<FileQ>, req: Request
     match r {
         Ok(WebVideo::Ready(p)) => serve(p, req, true).await,
         Ok(_) => (StatusCode::NOT_FOUND, "影片還沒準備好").into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+// ---------------------------------------------------------------- 重複的照片
+
+pub async fn dups(State(s): State<Shared>) -> Response {
+    match tokio::task::spawn_blocking(move || s.dups()).await {
+        Ok(v) => ([(header::CACHE_CONTROL, "no-store")], Json(v)).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+pub async fn dups_ignore(State(s): State<Shared>, Json(r): Json<DeleteReq>) -> Response {
+    match tokio::task::spawn_blocking(move || s.dups_ignore(&r.paths)).await {
+        Ok(Ok(())) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e }))).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

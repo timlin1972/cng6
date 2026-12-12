@@ -355,6 +355,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/photos/video", get(photos_api::video_state))
         .route("/photos/video", get(photos_api::video))
         .route("/api/photos/albums", get(photos_api::albums).post(photos_api::album_op))
+        .route("/api/photos/dups", get(photos_api::dups).post(photos_api::dups_ignore))
         .route("/photos/leaflet/{name}", get(photos_api::leaflet))
         // 上傳串流寫入檔案, 不限大小(影片可能很大)
         .route("/api/photos/upload", put(photos_api::upload).layer(DefaultBodyLimit::disable()))
