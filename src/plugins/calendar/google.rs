@@ -5,7 +5,9 @@
 //! - 不用 Google Cloud 專案與 OAuth: Apps Script 以使用者本人的身分執行, 不會過期
 //! - 寫上去之後到訂閱更新之前(Google 的 .ics 有時要等一陣子), 先用「同步中」的暫存顯示
 //!   (`calendar-google-pending.json`), 訂閱裡出現同一個 UID 或過了 3 天就拿掉
-//! - 寫上去的行程在 cng6 裡唯讀(要改到 Google 日曆改)
+//! - Google 日曆(訂閱)裡的行程也可以在 cng6 修改、刪除(Apps Script 依 iCalUID 找到它);
+//!   重複的改整個系列。Google 的重複規則 cng6 表示不了時(每兩週、到某天為止…), 只能改標題、地點、備註
+//! - 改了、刪了之後到訂閱更新之前, 一樣先用暫存的顯示
 
 use chrono::{Duration, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -33,11 +35,53 @@ pub struct Config {
     pub calendar: String,
 }
 
-/// 寫上去、訂閱還沒看到的行程(id 是 Google 的 iCalUID)
+/// 寫上去、訂閱還沒看到的變更(event.id 是 Google 的 iCalUID)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pending {
     pub event: Event,
     pub at: i64,
+    #[serde(default)]
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// 新增, 或改了時間: 用這份取代訂閱裡的
+    #[default]
+    Full,
+    /// 只改了標題、地點、備註: 時間與重複照訂閱的
+    Text,
+    /// 刪掉了: 訂閱裡的先不顯示
+    Deleted,
+}
+
+/// Google(.ics)的重複規則 → cng6 的規則; 表示不了的(每兩週、COUNT、UNTIL、有例外)是 Err
+pub fn rule_of(ev: &super::ics::IcsEvent) -> Result<Option<String>, ()> {
+    use super::ics::Freq;
+    use chrono::Datelike;
+    let Some(r) = &ev.rrule else { return Ok(None) };
+    if r.interval != 1 || r.count.is_some() || r.until.is_some() || !ev.exdates.is_empty() {
+        return Err(());
+    }
+    let d = ev.start.date();
+    let rule = match r.freq {
+        Freq::Daily if r.by_day.is_empty() => "daily".to_string(),
+        Freq::Weekly => {
+            let mut days = if r.by_day.is_empty() { vec![d.weekday().number_from_monday()] } else { r.by_day.clone() };
+            days.sort_unstable();
+            days.dedup();
+            if days == [1, 2, 3, 4, 5] {
+                "weekdays".to_string()
+            } else {
+                format!("weekly:{}", days.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+            }
+        }
+        Freq::Monthly if r.by_day.is_empty() => format!("monthly:{}", d.day()),
+        Freq::Yearly if r.by_day.is_empty() => format!("yearly:{:02}-{:02}", d.month(), d.day()),
+        _ => return Err(()),
+    };
+    Ok(Some(rule))
 }
 
 pub fn check(url: &str, secret: &str) -> Result<(), String> {
@@ -114,6 +158,30 @@ fn call(cfg: &Config, mut body: Value) -> Result<Value, String> {
     } else {
         Err(format!("Google 日曆: {}", v["error"].as_str().unwrap_or("不明的錯誤")))
     }
+}
+
+/// 舊版的 Apps Script 沒有修改、刪除
+fn old_script(e: String) -> String {
+    if e.contains("不支援的動作") {
+        "Apps Script 是舊版的, 不能修改或刪除: 把新的程式碼(行事曆 → 訂閱 → 寫回 Google 日曆 → 重新設定 → 複製程式碼)\
+         貼到 script.google.com 取代舊的(SECRET 留著), 存檔後「部署」→「管理部署作業」→ 編輯 → 版本選「新版本」→ 部署"
+            .into()
+    } else {
+        e
+    }
+}
+
+/// 修改 Google 上的行程; set_time: 改時間與重複, set_remind: 改提醒
+pub fn update(cfg: &Config, id: &str, ev: &Event, set_time: bool, set_remind: bool) -> Result<(), String> {
+    let mut p = payload(ev)?;
+    p["setTime"] = json!(set_time);
+    p["keepRemind"] = json!(!set_remind);
+    call(cfg, json!({ "op": "update", "id": id, "event": p })).map(|_| ()).map_err(old_script)
+}
+
+/// 刪除 Google 上的行程(重複的整個系列)
+pub fn delete(cfg: &Config, id: &str) -> Result<(), String> {
+    call(cfg, json!({ "op": "delete", "id": id })).map(|_| ()).map_err(old_script)
 }
 
 /// 測試設定; 回傳日曆的名稱
@@ -240,6 +308,26 @@ pub(super) mod tests {
         let cfg = Config { url, secret: "wrong-secret".into(), calendar: String::new() };
         assert_eq!(ping(&cfg).unwrap_err(), "Google 日曆: 密語不對");
         h.join().unwrap();
+    }
+
+    #[test]
+    fn rules_from_ics() {
+        let text = |rrule: &str| {
+            format!(
+                "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART;VALUE=DATE:20261224\n{rrule}SUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n"
+            )
+        };
+        let rule = |rr: &str| rule_of(&super::super::ics::parse(&text(rr))[0]);
+        assert_eq!(rule(""), Ok(None));
+        assert_eq!(rule("RRULE:FREQ=DAILY\n"), Ok(Some("daily".into())));
+        assert_eq!(rule("RRULE:FREQ=WEEKLY\n"), Ok(Some("weekly:4".into())));
+        assert_eq!(rule("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR\n"), Ok(Some("weekdays".into())));
+        assert_eq!(rule("RRULE:FREQ=WEEKLY;BYDAY=FR,MO\n"), Ok(Some("weekly:1,5".into())));
+        assert_eq!(rule("RRULE:FREQ=MONTHLY\n"), Ok(Some("monthly:24".into())));
+        assert_eq!(rule("RRULE:FREQ=YEARLY\n"), Ok(Some("yearly:12-24".into())));
+        assert_eq!(rule("RRULE:FREQ=WEEKLY;INTERVAL=2\n"), Err(()));
+        assert_eq!(rule("RRULE:FREQ=DAILY;COUNT=3\n"), Err(()));
+        assert_eq!(rule("RRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20261225\n"), Err(()));
     }
 
     #[test]
