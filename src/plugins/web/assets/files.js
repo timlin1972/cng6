@@ -9,7 +9,8 @@
 // - 其他機器: 側邊欄「機器」切到 cluster 裡的另一台(透過 cluster 的加密 MQTT 轉送);
 //   不同機器之間的複製 / 搬移由瀏覽器下載再上傳(一個檔案最多 100 MB)
 // - Word / Excel / PowerPoint: 只能看; 伺服器用 LibreOffice 轉成 PDF(轉過的會快取),
-//   電腦用瀏覽器的 PDF 檢視器(可以縮放、搜尋、列印), 手機用 pdf.js 一頁一頁畫
+//   電腦用瀏覽器的 PDF 檢視器(可以縮放、搜尋、列印); 手機、平板等不能在頁面裡顯示 PDF 的瀏覽器
+//   用 pdf.js 畫(PDF 也一樣), 都不會離開網站
 // - 上傳: 拖檔案或資料夾進來(資料夾連裡面的子資料夾一起, 同名資料夾合併), 或 ⋯ 選單的「上傳檔案…」「上傳資料夾…」;
 //   上傳中換資料夾、關掉視窗都會繼續, 進度條在底下
 // - 網路磁碟: 側邊欄「連線網路磁碟」掛上 Samba(Windows 共用資料夾), 連上後就是一個根目錄;
@@ -43,7 +44,10 @@ const FilesApp = (() => {
     machine: svg(`<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>`),
     dual: svg(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>`),
   };
-  let pdfjsLib = null; // pdf.js(手機看 Office 檔案時才載入)
+  let pdfjsLib = null; // pdf.js(瀏覽器不能在頁面裡顯示 PDF 時才載入)
+  /** 瀏覽器能不能在網頁裡(iframe)直接顯示 PDF: 電腦的 Chrome / Edge / Firefox / Safari 可以;
+   *  手機、平板(只顯示第一頁或直接下載)和設定成「下載 PDF」的瀏覽器不行, 改用 pdf.js 畫 */
+  const inlinePdf = () => navigator.pdfViewerEnabled === true && !matchMedia("(pointer: coarse)").matches;
   const nodeBase = (name) => `/api/cluster/node/${encodeURIComponent(name)}`;
   /** 跨機器時一個檔案的上限(cluster 轉送的限制) */
   const CROSS_LIMIT = 100 * 1024 * 1024;
@@ -1784,11 +1788,7 @@ const FilesApp = (() => {
       const kind = kindOf(e);
       if (kind === "image") return viewMedia(e, "image");
       if (kind === "video" || kind === "audio") return viewMedia(e, kind);
-      if (kind === "pdf") {
-        // 手機的內嵌 PDF 只顯示第一頁, 直接開新分頁
-        if (mobile) return window.open(rawUrl(e), "_blank", "noopener");
-        return viewMedia(e, "pdf");
-      }
+      if (kind === "pdf") return viewMedia(e, "pdf");
       if (kind === "word" || kind === "sheet" || kind === "slides") return viewOffice(e);
       if (kind === "text" || kind === "code") return editText(e);
       if (kind === "archive" && extOf(e.name) === "zip") {
@@ -1827,57 +1827,154 @@ const FilesApp = (() => {
       if (!s.wrap.isConnected) return;
       const url = `${base}/files/office?${qs(loc)}`;
       msg.remove();
-      if (!mobile) {
+      if (!mobile && inlinePdf()) {
         const f = h("iframe", "fm-pdf");
         f.src = url;
         f.title = e.name;
         s.body.append(f);
         return;
       }
-      // 手機的內嵌 PDF 只顯示第一頁: 用 pdf.js 一頁一頁畫
-      const pages = h("div", "fm-office-pages");
-      s.body.append(pages);
-      try {
-        await renderPdfPages(pages, url, () => !s.wrap.isConnected);
-      } catch (err) {
-        pages.replaceChildren(h("div", "fm-empty", `無法顯示: ${err.message}`));
-      }
+      pdfViewer(s, url);
     }
 
-    /** 用 pdf.js 把每一頁畫成圖(寬度配合畫面, 最多 100 頁) */
-    async function renderPdfPages(box, url, stopped) {
-      if (!pdfjsLib) {
-        pdfjsLib = import("/pdfjs/pdf.min.mjs").then((lib) => {
-          lib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
-          return lib;
+    /** 用 pdf.js 在網頁裡看 PDF: 每一頁捲到附近才畫, 可以放大縮小 */
+    async function pdfViewer(s, url) {
+      const box = h("div", "fm-office-pages");
+      const status = h("div", "fm-empty", "載入中…");
+      box.append(status);
+      s.body.append(box);
+      // 放大縮小(以「符合寬度」為 100%)
+      const zoomOut = h("button", "fm-btn small fm-zoom", "−");
+      const zoomLabel = h("button", "fm-btn small fm-zoom-label", "100%");
+      const zoomIn = h("button", "fm-btn small fm-zoom", "+");
+      zoomOut.title = "縮小";
+      zoomIn.title = "放大";
+      zoomLabel.title = "符合寬度";
+      s.actions.prepend(zoomOut, zoomLabel, zoomIn);
+      let doc;
+      try {
+        if (!pdfjsLib) {
+          pdfjsLib = import("/pdfjs/pdf.min.mjs").then((lib) => {
+            lib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
+            return lib;
+          });
+          pdfjsLib.catch(() => (pdfjsLib = null));
+        }
+        const lib = await pdfjsLib;
+        const task = lib.getDocument({
+          url,
+          cMapUrl: "/pdfjs/cmaps/",
+          cMapPacked: true,
+          standardFontDataUrl: "/pdfjs/standard_fonts/",
+          wasmUrl: "/pdfjs/wasm/",
+          isEvalSupported: false,
         });
-        pdfjsLib.catch(() => (pdfjsLib = null));
+        task.onPassword = () => task.destroy();
+        doc = await task.promise;
+      } catch (err) {
+        status.textContent = err?.name === "PasswordException" || /password/i.test(err?.message || "") ? "這個 PDF 有密碼, 請下載後開啟" : `無法顯示: ${err?.message || err}`;
+        return;
       }
-      const lib = await pdfjsLib;
-      const doc = await lib.getDocument({
-        url,
-        cMapUrl: "/pdfjs/cmaps/",
-        cMapPacked: true,
-        standardFontDataUrl: "/pdfjs/standard_fonts/",
-        wasmUrl: "/pdfjs/wasm/",
-        isEvalSupported: false,
-      }).promise;
-      const width = Math.max(200, box.clientWidth - 16);
+      if (!s.wrap.isConnected) return doc.destroy();
+      status.remove();
+      const total = Math.min(doc.numPages, 2000);
+      const pages = [];
+      let zoom = 1;
+      let fit = 0;
+      const near = new Set();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const max = Math.min(doc.numPages, 100);
-      for (let i = 1; i <= max && !stopped(); i++) {
+      // 捲到附近的頁才畫
+      const io = new IntersectionObserver(
+        (ents) => {
+          for (const en of ents) {
+            const p = pages[en.target.dataset.i];
+            if (en.isIntersecting) {
+              near.add(p);
+              draw(p);
+            } else near.delete(p);
+          }
+        },
+        { root: box, rootMargin: "600px 0px" },
+      );
+      for (let i = 1; i <= total; i++) {
         const page = await doc.getPage(i);
+        if (!s.wrap.isConnected) {
+          io.disconnect();
+          return doc.destroy();
+        }
         const vp1 = page.getViewport({ scale: 1 });
-        const vp = page.getViewport({ scale: (width / vp1.width) * dpr });
+        const d = h("div", "fm-office-page");
+        d.dataset.i = pages.length;
+        box.append(d);
+        pages.push({ page, vp1, d, drawn: 0, task: null });
+        if (i === 1) layout();
+        else size(pages[pages.length - 1]);
+        io.observe(d);
+      }
+      if (doc.numPages > total) box.append(h("div", "fm-empty", `只顯示前 ${total} 頁, 完整內容請下載`));
+      function size(p) {
+        p.w = Math.round(fit * zoom);
+        p.d.style.width = `${p.w}px`;
+        p.d.style.height = `${Math.round((p.w * p.vp1.height) / p.vp1.width)}px`;
+      }
+      // measure: 重新量「符合寬度」(第一次、視窗大小變了); 放大縮小只改倍率
+      function layout(measure = true) {
+        if (measure || !fit) fit = Math.max(200, box.clientWidth - 16);
+        pages.forEach(size);
+        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        near.forEach(draw);
+      }
+      async function draw(p) {
+        if (p.drawn === p.w || !s.wrap.isConnected) return;
+        p.task?.cancel();
+        const w = p.w;
+        p.drawn = w;
+        const vp = p.page.getViewport({ scale: (w / p.vp1.width) * dpr });
         const c = document.createElement("canvas");
-        c.className = "fm-office-page";
         c.width = vp.width;
         c.height = vp.height;
-        c.style.width = `${width}px`;
-        box.append(c);
-        await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+        p.task = p.page.render({ canvasContext: c.getContext("2d"), viewport: vp });
+        try {
+          await p.task.promise;
+          p.d.replaceChildren(c);
+        } catch {
+          if (p.drawn === w) p.drawn = 0; // 被取消(又放大縮小了)
+        }
       }
-      if (doc.numPages > max) box.append(h("div", "fm-empty", `只顯示前 ${max} 頁, 完整內容請下載原檔`));
+      const setZoom = (z) => {
+        // 放大縮小時保持看著同一個地方
+        const ratio = box.scrollTop / Math.max(1, box.scrollHeight);
+        zoom = Math.min(4, Math.max(0.5, z));
+        layout(false);
+        box.scrollTop = ratio * box.scrollHeight;
+      };
+      zoomIn.addEventListener("click", () => setZoom(zoom * 1.25));
+      zoomOut.addEventListener("click", () => setZoom(zoom / 1.25));
+      zoomLabel.addEventListener("click", () => setZoom(1));
+      // Ctrl + 滾輪放大縮小
+      box.addEventListener(
+        "wheel",
+        (ev) => {
+          if (!ev.ctrlKey) return;
+          ev.preventDefault();
+          setZoom(zoom * (ev.deltaY < 0 ? 1.1 : 1 / 1.1));
+        },
+        { passive: false },
+      );
+      // 視窗大小變了: 重新配合寬度
+      const ro = new ResizeObserver(() => {
+        if (Math.abs(box.clientWidth - 16 - fit) > 20) layout();
+      });
+      ro.observe(box);
+      // 關掉時釋放
+      const stop = new MutationObserver(() => {
+        if (s.wrap.isConnected) return;
+        io.disconnect();
+        ro.disconnect();
+        stop.disconnect();
+        doc.destroy();
+      });
+      stop.observe(el, { childList: true });
     }
 
     /** 全畫面的覆蓋層(預覽、編輯器) */
@@ -1946,10 +2043,13 @@ const FilesApp = (() => {
           box.append(media);
           s.body.append(box);
           return;
-        } else {
+        } else if (!mobile && inlinePdf()) {
           media = h("iframe", "fm-pdf");
           media.src = rawUrl(cur);
           media.title = cur.name;
+        } else {
+          // 瀏覽器不能在頁面裡顯示 PDF(手機、平板…): 用 pdf.js 畫, 不會離開網站
+          return pdfViewer(s, rawUrl(cur));
         }
         s.body.append(media);
         if (siblings.length > 1) {

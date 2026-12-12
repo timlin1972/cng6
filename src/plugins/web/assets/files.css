@@ -1465,13 +1465,17 @@
 }
 
 .fm-office-pages {
+  /* 填滿預覽區(預覽區是置中的 grid, 不固定大小會跟著內容變寬) */
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: safe center;
   gap: 8px;
-  height: 100%;
   padding: 8px;
-  overflow-y: auto;
+  overflow: auto;
+  /* 捲軸出現時寬度不變, 不然「符合寬度」會跟著跳 */
+  scrollbar-gutter: stable;
   box-sizing: border-box;
   background: #525659;
   -webkit-overflow-scrolling: touch;
@@ -1479,6 +1483,23 @@
 
 .fm-office-page {
   flex: none;
+  max-width: none;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.fm-office-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fm-zoom,
+.fm-zoom-label {
+  min-width: 32px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fm-viewer-actions a.fm-btn {
+  text-decoration: none;
 }
