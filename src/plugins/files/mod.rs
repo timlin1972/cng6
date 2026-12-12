@@ -5,6 +5,7 @@
 //! 網路磁碟(Samba)連上之後排在設定的根目錄後面, 見 [`smb`]。
 
 pub mod fsops;
+pub mod office;
 pub mod smb;
 pub mod trash;
 

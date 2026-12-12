@@ -272,6 +272,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/files/trash", get(files_api::trash_list))
         .route("/api/files/smb", get(files_api::smb_list).post(files_api::smb_op))
         .route("/files/raw", get(files_api::raw))
+        .route("/files/office", get(files_api::office_view))
+        .route("/api/files/office", post(files_api::office_prepare))
         .route("/files/zip", get(files_api::zip))
         // 上傳串流寫入檔案, 不限大小
         .route("/api/files/upload", put(files_api::upload).layer(DefaultBodyLimit::disable()))

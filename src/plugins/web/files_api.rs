@@ -11,6 +11,8 @@
 //! - `GET  /api/files/trash`              → 回收桶
 //! - `GET  /files/raw?root&path[&dl=1]`   → 檔案內容(預覽 / 下載, 支援 Range)
 //! - `GET  /files/zip?root&path&names`    → 壓縮下載(邊壓邊送)
+//! - `POST /api/files/office?root&path`   → Word / Excel / PowerPoint 先轉成 PDF(LibreOffice; 已經轉過就馬上回)
+//! - `GET  /files/office?root&path`       → 轉好的 PDF(只能看)
 //! - `GET  /api/files/smb`                → 網路磁碟(沒有密碼)
 //! - `POST /api/files/smb {op, id?, ...}` → op: add | update | remove | connect | disconnect | shares(列出主機上的分享)
 //!   | host_shares {id}(整台主機的分享) | open_share {id, share}(打開那個分享, 回傳網路磁碟 id)
@@ -34,7 +36,7 @@ use tower_http::services::ServeFile;
 
 use super::server::Peer;
 use crate::plugins::books::txt;
-use crate::plugins::files::{Kind, Shared, fsops, smb, trash};
+use crate::plugins::files::{Kind, Shared, fsops, office, smb, trash};
 
 #[derive(Clone)]
 pub struct FilesState {
@@ -307,6 +309,53 @@ pub(crate) fn disposition(kind: &str, name: &str) -> HeaderValue {
     }
     HeaderValue::from_str(&format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{enc}"))
         .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+// ---------------------------------------------------------------- Office 預覽
+
+#[derive(Deserialize)]
+pub struct OfficeQuery {
+    #[serde(default)]
+    root: usize,
+    path: String,
+}
+
+/// 轉成 PDF; 回傳快取的位置
+async fn office_pdf(st: &FilesState, q: &OfficeQuery) -> Result<(PathBuf, String), Box<Response>> {
+    let src = st.resolve(q.root, &q.path)?;
+    let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !src.is_file() || !office::is_office(&name) {
+        return Err(Box::new(bad("不是 Word / Excel / PowerPoint 檔案")));
+    }
+    match blocking(move || office::to_pdf(&src)).await? {
+        Ok(p) => Ok((p, name)),
+        Err(e) => Err(Box::new(err(StatusCode::UNPROCESSABLE_ENTITY, e))),
+    }
+}
+
+pub async fn office_prepare(State(st): State<FilesState>, Query(q): Query<OfficeQuery>) -> Response {
+    match office_pdf(&st, &q).await {
+        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(r) => *r,
+    }
+}
+
+pub async fn office_view(State(st): State<FilesState>, Query(q): Query<OfficeQuery>, req: Request) -> Response {
+    let (pdf, name) = match office_pdf(&st, &q).await {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let mut res = match ServeFile::new(&pdf).oneshot(req).await {
+        Ok(r) => r.map(Body::new).into_response(),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "無法讀取"),
+    };
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+    h.insert(header::CONTENT_DISPOSITION, disposition("inline", &format!("{stem}.pdf")));
+    res
 }
 
 pub async fn raw(State(st): State<FilesState>, Query(q): Query<RawQuery>, req: Request) -> Response {
