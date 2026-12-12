@@ -133,11 +133,11 @@
   opacity: 0.5;
 }
 
-.fm-side-item:last-child {
+.fm-side-trash {
   margin-top: 10px;
 }
 
-.fm-side-item:last-child svg {
+.fm-side-trash svg {
   color: var(--fm-text-2);
 }
 
@@ -1182,4 +1182,130 @@
 
 .fm-picker .fm-pick-mkdir {
   margin-right: auto;
+}
+
+/* ---- 側邊欄: 網路磁碟、機器 ---- */
+.fm-side-add svg,
+.fm-side-machine svg {
+  color: var(--fm-text-2);
+}
+
+.fm-side-add {
+  color: var(--fm-text-2);
+}
+
+/* ---- 雙欄 ---- */
+.fm-duo {
+  display: flex;
+  height: 100%;
+}
+
+.fm-duo > .fm-pane {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  outline: none;
+}
+
+.fm-duo.dual > .fm-pane + .fm-pane {
+  border-left: 1px solid var(--fm-line);
+}
+
+/* 兩邊都有側邊欄: 窄一點 */
+.fm-duo.dual .fm-side {
+  width: 132px;
+}
+
+/* 目前操作的那一邊: 工具列上方一條藍線 */
+.fm-duo.dual > .fm-pane .fm-bar {
+  box-shadow: inset 0 3px transparent;
+}
+
+.fm-duo.dual > .fm-pane.fm-active .fm-bar {
+  box-shadow: inset 0 3px var(--fm-accent);
+}
+
+.fm-dual-btn.on {
+  background: var(--fm-sel);
+  color: var(--fm-accent);
+}
+
+/* ---- 網路磁碟的設定 ---- */
+.fm-smb {
+  width: min(440px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.fm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--fm-text-2);
+}
+
+.fm-field .fm-input {
+  margin: 0;
+}
+
+.fm-field:has(.fm-btn) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.fm-field:has(.fm-btn) > span {
+  grid-column: 1 / -1;
+}
+
+.fm-smb-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--fm-text-2);
+  font-size: 12px;
+}
+
+.fm-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--fm-line);
+  border-radius: 999px;
+  background: var(--fm-hover);
+  color: var(--fm-text);
+  cursor: pointer;
+}
+
+.fm-smb-msg {
+  min-height: 1.4em;
+  color: var(--fm-text-2);
+}
+
+.fm-smb-msg.err {
+  color: var(--fm-danger);
+}
+
+/* 雙欄時每邊比較窄: 路徑放到第二行, 篩選變小, 「新增檔案」收到 ⋯ 選單 */
+.fm-duo.dual .fm-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.fm-duo.dual .fm-crumbs {
+  order: 3;
+  flex-basis: 100%;
+}
+
+.fm-duo.dual .fm-tools {
+  margin-left: auto;
+}
+
+.fm-duo.dual .fm-filter {
+  width: 80px;
+}
+
+.fm-duo.dual [data-act="newfile"] {
+  display: none;
 }

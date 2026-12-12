@@ -194,6 +194,8 @@ impl App {
         app.register(Box::new(Books::new(books.clone())));
         // 檔案管理員: plugin 負責設定(根目錄)與回收桶指令, web 提供操作介面
         let files = files::Shared::new();
+        // 網路磁碟: 把設定裡的掛上(背景)
+        files.smb.start();
         app.register(Box::new(Files::new(files.clone())));
         // 待辦清單: 整個 cluster 共用一份(由 cluster 同步)
         let todo = todo::Shared::new();
