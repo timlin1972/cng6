@@ -13,6 +13,8 @@
 // - HEIC(iPhone)也可以看: 伺服器轉成 JPEG
 // - 影片(.mov .mp4): 格子上有播放符號與長度; 播放時伺服器先轉成網頁通用的 MP4(HEVC 要等轉檔)
 // - iPhone 原況照片(同名的照片 + .mov): 一張, 標 LIVE, 檢視時按 LIVE 播放動態
+// - 重複: 看起來很像的照片(同一張存了兩份、縮小過的、連拍)一組一組列出, 每組選要留下哪幾張, 其他的刪除;
+//   預設留下解析度最高(一樣就檔案最大)的一張; 按「不是重複」之後這組不再出現
 // - 搜尋: 用 AI 描述(AI 看過照片寫的一句話與關鍵字)、地點、檔名找照片; 「相簿」分頁可以開始讓 AI 描述
 "use strict";
 
@@ -106,7 +108,7 @@ const PhotosApp = (() => {
           <button class="ph-btn ghost ph-sel-cancel">取消</button>
         </div></header>
       <nav class="ph-tabs">
-        <button data-tab="photos" class="on">照片</button><button data-tab="albums">相簿</button><button data-tab="map">地圖</button>
+        <button data-tab="photos" class="on">照片</button><button data-tab="albums">相簿</button><button data-tab="map">地圖</button><button data-tab="dups">重複</button>
         <input class="ph-search" type="search" placeholder="搜尋: 海邊、貓、台北…" enterkeyhint="search" spellcheck="false">
       </nav>
       <div class="ph-body"></div>
@@ -168,6 +170,10 @@ const PhotosApp = (() => {
       foldOn = localStorage.getItem("ph-fold") === "1";
     } catch {}
     const expanded = new Set();
+    /** 重複分頁: 伺服器回傳的資料; keep: 使用者改過的「留下 / 刪除」(路徑 → true 留下) */
+    let dupData = null;
+    const dupKeep = new Map();
+    let dupTimer = null;
 
     function toast(msg, ok = true) {
       flash($(".ph-toast"), msg, ok, 3000);
@@ -225,6 +231,16 @@ const PhotosApp = (() => {
         list = items.filter((p) => p.gps);
         setCount();
         renderMap();
+        return;
+      }
+      if (tab === "dups") {
+        // 正在檢視某一組的照片: 不要動到 list
+        if (viewer.hidden) list = [];
+        $(".ph-count").textContent = dupData ? `${dupGroups().length} 組` : "";
+        const top = body.scrollTop;
+        body.replaceChildren();
+        renderDups();
+        body.scrollTop = top;
         return;
       }
       if (open && open.kind === "user" && !albums.some((a) => a.id === open.key)) open = null;
@@ -549,6 +565,210 @@ const PhotosApp = (() => {
       }
       renderAiBox();
       if (byPlace.size) body.append(h("div", "ph-credit", "地名資料: GeoNames (CC BY 4.0)"));
+    }
+
+    // ---- 重複的照片 ----
+    const fmtSize = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+    /** 這組裡建議留下的: 解析度最高 → 檔案最大 → 有 EXIF 時間 → 在相簿裡 → 拍攝時間早的 */
+    function dupBest(g) {
+      const inAlbum = (p) => albums.some((a) => a.paths.includes(p.path));
+      const px = (x) => (x.dim ? x.dim[0] * x.dim[1] : 0);
+      const score = (x) => [px(x), x.p.size, x.p.exif ? 1 : 0, inAlbum(x.p) ? 1 : 0, -x.p.taken];
+      let best = g[0];
+      for (const x of g.slice(1)) {
+        const a = score(x);
+        const b = score(best);
+        const i = a.findIndex((v, k) => v !== b[k]);
+        if (i >= 0 && a[i] > b[i]) best = x;
+      }
+      return best;
+    }
+    /** 伺服器的組 → [{p, dim, sha}](已經不在的照片拿掉; 剩不到兩張的組不算) */
+    function dupGroups() {
+      if (!dupData) return [];
+      const byPath = new Map(items.map((p) => [p.path, p]));
+      return dupData.groups
+        .map((g) => g.items.map((x) => ({ ...x, p: byPath.get(x.path) })).filter((x) => x.p))
+        .filter((g) => g.length > 1);
+    }
+    const keepOf = (x, best) => (dupKeep.has(x.path) ? dupKeep.get(x.path) : x === best);
+
+    async function loadDups() {
+      clearTimeout(dupTimer);
+      try {
+        const r = await fetch("/api/photos/dups", { cache: "no-store" });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        return d;
+      } catch (e) {
+        return { error: e.message };
+      }
+    }
+
+    async function renderDups() {
+      const box = h("div", "ph-dups");
+      body.append(box);
+      if (!dupData) box.append(h("div", "ph-empty", "比對中…"));
+      else drawDups(box);
+      const d = await loadDups();
+      if (!box.isConnected || tab !== "dups") return;
+      if (d.error) {
+        box.replaceChildren(h("div", "ph-empty", `讀取失敗: ${d.error}`));
+        return;
+      }
+      const changed = !dupData || JSON.stringify(dupData.groups) !== JSON.stringify(d.groups);
+      dupData = d;
+      // 組沒變: 只更新進度(不要整個重畫, 正在按的按鈕不會不見)
+      if (changed) drawDups(box);
+      else drawDupProgress(box);
+      $(".ph-count").textContent = `${dupGroups().length} 組`;
+      // 還在算: 3 秒後再問一次
+      if (d.job.running || d.missing) dupTimer = setTimeout(() => tab === "dups" && viewer.hidden && box.isConnected && renderDupsKeep(), 3000);
+    }
+    /** 重畫重複分頁(留在原本捲到的地方) */
+    function renderDupsKeep() {
+      const top = body.scrollTop;
+      body.replaceChildren();
+      renderDups();
+      body.scrollTop = top;
+    }
+
+    function drawDupProgress(box) {
+      const old = box.querySelector(".ph-dup-progress");
+      const j = dupData.job || {};
+      let el = null;
+      if (j.running || dupData.missing) {
+        el = h("div", "ph-dup-progress");
+        const left = j.running ? Math.max(0, j.total - j.done) : dupData.missing;
+        el.append(h("span", null, `還有 ${left} 張照片在比對(第一次會比較久), 找到的會陸續出現…`));
+        if (j.total) {
+          const bar = h("div", "ph-upbar-track");
+          const i = h("i");
+          i.style.width = `${Math.round((100 * j.done) / j.total)}%`;
+          bar.append(i);
+          el.append(bar);
+        }
+      }
+      if (old && el) old.replaceWith(el);
+      else if (old) old.remove();
+      else if (el) box.prepend(el);
+    }
+
+    function drawDups(box) {
+      box.replaceChildren();
+      const groups = dupGroups();
+      drawDupProgress(box);
+      if (!groups.length) {
+        if (!(dupData.job.running || dupData.missing)) box.append(h("div", "ph-empty", "沒有看起來重複的照片 🎉"));
+        return;
+      }
+      const head = h("div", "ph-dup-head");
+      head.append(
+        h("div", "ph-dup-note", "這些照片看起來很像(同一張存了兩份、縮小過的、連拍)。每組勾選要留下的, 其他的刪除; 預設留下解析度最高的一張。刪除會丟到資源回收桶, 可以還原。"),
+      );
+      const all = h("button", "ph-btn danger");
+      const toDelete = () => groups.flatMap((g) => g.filter((x) => !keepOf(x, dupBest(g)) && g.some((y) => keepOf(y, dupBest(g)))).map((x) => x.path));
+      const paintAll = () => {
+        const n = toDelete().length;
+        all.textContent = `全部照勾選的刪除(${n} 張)`;
+        all.disabled = !n;
+      };
+      all.onclick = () => dupDelete(toDelete());
+      head.append(all);
+      box.append(head);
+      groups.forEach((g) => {
+        const best = dupBest(g);
+        const card = h("section", "ph-dup");
+        const top = h("div", "ph-dup-top");
+        const title = h("b", null, `${dateText(g[0].p.taken, false)} · ${g.length} 張`);
+        const del = h("button", "ph-btn danger");
+        const skip = h("button", "ph-btn ghost", "不是重複");
+        skip.title = "這幾張之後不再列出";
+        skip.onclick = () => dupIgnore(g.map((x) => x.path));
+        top.append(title, h("span", "ph-dup-gap"), skip, del);
+        const row = h("div", "ph-dup-row");
+        const paint = () => {
+          const keep = g.filter((x) => keepOf(x, best));
+          const n = g.length - keep.length;
+          del.textContent = keep.length ? `刪除 ${n} 張` : "至少要留一張";
+          del.disabled = !keep.length || !n;
+          row.querySelectorAll(".ph-dup-item").forEach((el, i) => {
+            const k = keepOf(g[i], best);
+            el.classList.toggle("keep", k);
+            el.querySelector(".ph-dup-keep").textContent = k ? "✓ 留下" : "刪除";
+          });
+          paintAll();
+        };
+        del.onclick = () => dupDelete(g.filter((x) => !keepOf(x, best)).map((x) => x.path));
+        g.forEach((x, i) => {
+          const p = x.p;
+          const it = h("div", "ph-dup-item");
+          const th = h("button", "ph-dup-thumb");
+          th.title = "看大圖";
+          const im = h("img");
+          im.loading = "lazy";
+          im.decoding = "async";
+          im.alt = p.path;
+          im.src = thumbUrl(p, "s");
+          th.append(im);
+          if (x.sha) th.append(h("span", "ph-badge", "完全相同"));
+          else if (p.live) th.append(h("span", "ph-badge live", "LIVE"));
+          th.onclick = () => {
+            list = g.map((y) => y.p);
+            show(i);
+          };
+          const info = h("div", "ph-dup-info");
+          const line = (t, cls) => t && info.append(h("div", cls || null, t));
+          line(dateText(p.taken) + (p.exif ? "" : "(檔案時間)"));
+          line([x.dim ? `${x.dim[0]}×${x.dim[1]}` : "", fmtSize(p.size)].filter(Boolean).join(" · "));
+          line(p.path, "ph-dup-path");
+          const inA = albums.filter((a) => a.paths.includes(p.path)).map((a) => a.name);
+          if (inA.length) line(`相簿: ${inA.join("、")}`);
+          if (x === best) line("建議留下", "ph-dup-best");
+          const kb = h("button", "ph-dup-keep");
+          kb.onclick = () => {
+            dupKeep.set(x.path, !keepOf(x, best));
+            paint();
+          };
+          it.append(th, info, kb);
+          row.append(it);
+        });
+        card.append(top, row);
+        box.append(card);
+        paint();
+      });
+    }
+
+    async function dupDelete(paths) {
+      if (!paths.length) return;
+      if (await remove(paths)) {
+        for (const p of paths) dupKeep.delete(p);
+        if (dupData) {
+          const gone = new Set(paths);
+          for (const g of dupData.groups) g.items = g.items.filter((x) => !gone.has(x.path));
+        }
+        render();
+      }
+    }
+
+    async function dupIgnore(paths) {
+      try {
+        const r = await fetch("/api/photos/dups", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ paths }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        if (dupData) {
+          const set = new Set(paths);
+          dupData.groups = dupData.groups.filter((g) => !g.items.every((x) => set.has(x.path)));
+        }
+        toast("這組不會再出現");
+        render();
+      } catch (e) {
+        toast(`無法儲存: ${e.message}`, false);
+      }
     }
 
     function openAlbum(o) {
@@ -1169,7 +1389,7 @@ const PhotosApp = (() => {
     searchEl.addEventListener("input", () => {
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => {
-        if (searchEl.value.trim() && (tab === "map" || (tab === "albums" && !open))) {
+        if (searchEl.value.trim() && (tab === "map" || tab === "dups" || (tab === "albums" && !open))) {
           tab = "photos";
           open = null;
         }

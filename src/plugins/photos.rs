@@ -29,6 +29,7 @@ use crate::plugin::{Ctx, Plugin, complete_from_help};
 use crate::webui::{Card, WebMeta};
 
 pub mod albums;
+pub mod dups;
 pub mod places;
 
 pub use albums::Album;
@@ -162,6 +163,19 @@ struct Inner {
     ai: Mutex<AiIndex>,
     /// 那年今日的推播
     memories: AtomicBool,
+    /// 找重複照片用的 dHash 等資料
+    dups: Mutex<dups::Index>,
+    /// 背景算 dHash 的進度
+    dup_job: Mutex<DupJob>,
+}
+
+/// 背景算 dHash 的進度
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct DupJob {
+    pub running: bool,
+    pub done: usize,
+    pub total: usize,
+    pub failed: usize,
 }
 
 #[derive(Clone)]
@@ -523,6 +537,8 @@ impl Shared {
                 std::fs::read(AI_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
             ),
             memories: AtomicBool::new(true),
+            dups: Mutex::new(dups::Index::load(Path::new(dups::FILE))),
+            dup_job: Mutex::new(DupJob::default()),
         }))
     }
 
@@ -662,6 +678,9 @@ impl Shared {
         }
         if ok > 0 {
             let _ = self.edit_albums(|a| Ok(a.forget(paths)));
+            let mut ix = self.0.dups.lock().unwrap();
+            ix.forget(paths);
+            let _ = ix.save(Path::new(dups::FILE));
         }
         (ok, err)
     }
@@ -742,6 +761,163 @@ impl Shared {
         let r = f(&mut a)?;
         a.save(file)?;
         Ok(r)
+    }
+
+    // ------------------------------------------------------------ 重複的照片
+
+    /// 現在的組(不含按過「不是重複」的; 新的組在前, 組裡依拍攝時間新的在前)與還沒算 dHash 的張數
+    fn dup_groups(&self) -> (Vec<Vec<Photo>>, usize) {
+        let photos: Vec<Photo> = self.list().into_iter().filter(|p| !p.video).collect();
+        let ix = self.0.dups.lock().unwrap();
+        let mut missing = 0;
+        let (mut paths, mut hashes) = (Vec::new(), Vec::new());
+        for p in &photos {
+            match ix.fresh(&p.path, p.mtime, p.size) {
+                None => missing += 1,
+                Some(e) => {
+                    if let Some(h) = e.hash {
+                        paths.push(p);
+                        hashes.push(h);
+                    }
+                }
+            }
+        }
+        let groups = dups::groups(&hashes, dups::MAX_DIST)
+            .into_iter()
+            .map(|g| g.into_iter().map(|i| paths[i].clone()).collect::<Vec<_>>())
+            .filter(|g| !ix.is_ignored(&g.iter().map(|p| p.path.clone()).collect::<Vec<_>>()))
+            .collect();
+        (groups, missing)
+    }
+
+    /// 組裡還要補的資料: (照片, 要查解析度, 要算 SHA-256(組裡有一樣大小的才算, 看是不是同一個檔案))
+    fn dup_needs(&self, groups: &[Vec<Photo>]) -> Vec<(Photo, bool, bool)> {
+        let ix = self.0.dups.lock().unwrap();
+        let mut need = Vec::new();
+        for g in groups {
+            for p in g {
+                let Some(e) = ix.fresh(&p.path, p.mtime, p.size) else { continue };
+                let same_size = g.iter().filter(|q| q.size == p.size).count() > 1;
+                let (dim, sha) = (e.dim.is_none(), same_size && e.sha.is_none());
+                if dim || sha {
+                    need.push((p.clone(), dim, sha));
+                }
+            }
+        }
+        need
+    }
+
+    /// 看起來重複的照片。還有照片沒算過(或組裡的照片還沒查解析度)就在背景開始算, 先回傳已經有的部分。
+    /// → {job: {running, done, total, failed}, missing, groups: [{items: [{path, dim?, sha?}]}]}
+    pub fn dups(&self) -> serde_json::Value {
+        let (groups, missing) = self.dup_groups();
+        if missing > 0 || !self.dup_needs(&groups).is_empty() {
+            self.start_dup_scan();
+        }
+        let ix = self.0.dups.lock().unwrap();
+        let groups: Vec<serde_json::Value> = groups
+            .iter()
+            .map(|g| {
+                let shas: Vec<Option<&String>> = g
+                    .iter()
+                    .map(|p| ix.fresh(&p.path, p.mtime, p.size).and_then(|e| e.sha.as_ref()).filter(|s| !s.is_empty()))
+                    .collect();
+                let items: Vec<serde_json::Value> = g
+                    .iter()
+                    .zip(&shas)
+                    .map(|(p, sha)| {
+                        let dim = ix.fresh(&p.path, p.mtime, p.size).and_then(|e| e.dim).filter(|d| d[0] > 0);
+                        // 只在組裡有另一張一模一樣時才給
+                        let sha = sha.filter(|s| shas.iter().filter(|x| **x == Some(*s)).count() > 1);
+                        serde_json::json!({ "path": p.path, "dim": dim, "sha": sha })
+                    })
+                    .collect();
+                serde_json::json!({ "items": items })
+            })
+            .collect();
+        let job = self.0.dup_job.lock().unwrap().clone();
+        serde_json::json!({ "job": job, "missing": missing, "groups": groups })
+    }
+
+    /// 「不是重複」: 這幾張之後不再列出(除非有新的相似照片加進來)
+    pub fn dups_ignore(&self, paths: &[String]) -> Result<(), String> {
+        let mut ix = self.0.dups.lock().unwrap();
+        ix.ignore(paths);
+        ix.save(Path::new(dups::FILE))
+    }
+
+    /// 背景算還沒算過的 dHash(一次一個, 已經在算就不再開)
+    fn start_dup_scan(&self) {
+        {
+            let mut j = self.0.dup_job.lock().unwrap();
+            if j.running {
+                return;
+            }
+            *j = DupJob { running: true, ..DupJob::default() };
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            // 降低這個執行緒(和它開的 ffmpeg)的優先順序, 不要卡到網頁
+            #[cfg(target_os = "linux")]
+            unsafe {
+                libc::setpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t, 10);
+            }
+            me.dup_scan();
+            me.0.dup_job.lock().unwrap().running = false;
+        });
+    }
+
+    fn dup_scan(&self) {
+        let photos: Vec<Photo> = self.list().into_iter().filter(|p| !p.video).collect();
+        let todo: Vec<&Photo> = {
+            let mut ix = self.0.dups.lock().unwrap();
+            // 已經不在的照片不用留
+            let now: std::collections::HashSet<&str> = photos.iter().map(|p| p.path.as_str()).collect();
+            ix.items.retain(|k, _| now.contains(k.as_str()));
+            photos.iter().filter(|p| ix.fresh(&p.path, p.mtime, p.size).is_none()).collect()
+        };
+        self.0.dup_job.lock().unwrap().total = todo.len();
+        for (i, p) in todo.iter().enumerate() {
+            let hash = self.thumb(&p.path, Size::Small).and_then(|t| dups::hash_file(&t));
+            let mut ix = self.0.dups.lock().unwrap();
+            ix.items.insert(
+                p.path.clone(),
+                dups::Entry { mtime: p.mtime, size: p.size, hash: hash.as_ref().ok().copied(), dim: None, sha: None },
+            );
+            if i % 50 == 49 || i + 1 == todo.len() {
+                let _ = ix.save(Path::new(dups::FILE));
+            }
+            drop(ix);
+            let mut j = self.0.dup_job.lock().unwrap();
+            j.done = i + 1;
+            if hash.is_err() {
+                j.failed += 1;
+            }
+        }
+        // 組裡的照片: 查解析度; 一樣大小的算內容的 SHA-256
+        let (groups, _) = self.dup_groups();
+        let need = self.dup_needs(&groups);
+        self.0.dup_job.lock().unwrap().total += need.len();
+        for (i, (p, dim, sha)) in need.iter().enumerate() {
+            let full = check(&p.path).map(|r| self.dir().join(r));
+            let d = if *dim { full.as_deref().and_then(dups::dimensions) } else { None };
+            let s = if *sha { full.as_deref().and_then(dups::sha_file) } else { None };
+            let mut ix = self.0.dups.lock().unwrap();
+            if let Some(e) = ix.items.get_mut(&p.path).filter(|e| e.mtime == p.mtime && e.size == p.size) {
+                // 查不到的記成 0×0 / 空字串, 不要每次都再查
+                if *dim {
+                    e.dim = Some(d.unwrap_or([0, 0]));
+                }
+                if *sha {
+                    e.sha = Some(s.unwrap_or_default());
+                }
+            }
+            if i % 20 == 19 || i + 1 == need.len() {
+                let _ = ix.save(Path::new(dups::FILE));
+            }
+            drop(ix);
+            self.0.dup_job.lock().unwrap().done += 1;
+        }
     }
 
     // ------------------------------------------------------------ 那年今日
@@ -937,7 +1113,10 @@ impl Shared {
         let dir = PathBuf::from(THUMB_DIR);
         let name = out.file_stem().and_then(|s| s.to_str()).unwrap_or("t").to_string();
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let tmp = dir.join(format!(".{name}.{}.jpg", std::process::id()));
+        // 暫存檔名: 同時有兩個地方做同一張縮圖(網頁、找重複)也不會寫到同一個檔
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let uniq = format!("{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+        let tmp = dir.join(format!(".{name}.{uniq}.jpg"));
         let px = size.px();
         // 小縮圖: 短邊縮到 px(方格裡裁切); 大圖: 長邊不超過 px
         let vf = match size {
@@ -960,7 +1139,7 @@ impl Shared {
             }
         }
         // HEIC: ffmpeg 讀不了, 先轉成 JPEG(heif-convert 會依 HEIF 的設定轉正)
-        let heic_tmp = dir.join(format!(".{name}.{}.heic.jpg", std::process::id()));
+        let heic_tmp = dir.join(format!(".{name}.{uniq}.heic.jpg"));
         let input = if heif {
             let r = std::process::Command::new("heif-convert")
                 .args(["-q", "92"])
@@ -977,7 +1156,7 @@ impl Shared {
                 Err(e) => return Err(format!("無法執行 heif-convert: {e}")),
                 Ok(o) if !heic_tmp.is_file() => {
                     // 有好幾張圖時會寫成 <名稱>-1.jpg
-                    let alt = dir.join(format!(".{name}.{}.heic-1.jpg", std::process::id()));
+                    let alt = dir.join(format!(".{name}.{uniq}.heic-1.jpg"));
                     if alt.is_file() {
                         let _ = std::fs::rename(&alt, &heic_tmp);
                     } else {
