@@ -13,6 +13,7 @@
 //! - `GET  /files/zip?root&path&names`    → 壓縮下載(邊壓邊送)
 //! - `GET  /api/files/smb`                → 網路磁碟(沒有密碼)
 //! - `POST /api/files/smb {op, id?, ...}` → op: add | update | remove | connect | disconnect | shares(列出主機上的分享)
+//!   | host_shares {id}(整台主機的分享) | open_share {id, share}(打開那個分享, 回傳網路磁碟 id)
 //!
 //! 會修改檔案的操作都記錄到 Message 面板。
 
@@ -172,6 +173,15 @@ pub async fn smb_op(State(st): State<FilesState>, Extension(peer): Extension<Pee
                     (serde_json::json!({ "message": format!("已移除 {n}") }), format!("檔案 移除網路磁碟 {n}"))
                 })
             }
+            "host_shares" => smb.host_shares(r.id).map(|v| {
+                let shares: Vec<_> =
+                    v.into_iter().map(|(name, id)| serde_json::json!({ "name": name, "id": id })).collect();
+                (serde_json::json!({ "shares": shares }), String::new())
+            }),
+            "open_share" => smb.open_share(r.id, &r.share).map(|id| {
+                let n = name(id);
+                (serde_json::json!({ "id": id, "message": format!("已連上 {n}") }), String::new())
+            }),
             "connect" => smb
                 .connect(r.id)
                 .map(|()| (serde_json::json!({ "message": format!("已連上 {}", name(r.id)) }), String::new())),

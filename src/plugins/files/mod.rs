@@ -52,8 +52,7 @@ impl Shared {
 
     pub fn roots_with_kind(&self) -> Vec<(Root, Kind)> {
         let mut out: Vec<(Root, Kind)> = self.base.read().unwrap().iter().map(|r| (r.clone(), Kind::Local)).collect();
-        let ids: Vec<u64> = self.smb.view().iter().map(|c| c.id).collect();
-        for ((r, on), id) in self.smb.roots().into_iter().zip(ids) {
+        for (r, on, id) in self.smb.roots() {
             out.push((r, Kind::Net(id, on)));
         }
         out

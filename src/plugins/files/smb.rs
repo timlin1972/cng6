@@ -5,6 +5,8 @@
 //! - 掛載要 root: 用 `sudo -n`(這台的帳號要能免密碼 sudo)
 //! - 帳號密碼寫到暫存的 credentials 檔(600)給 mount.cifs 讀, 掛完就刪, 不會出現在指令列
 //! - 程式啟動時把設定裡的都掛上(已經掛著的不動); 沒連上的根目錄不能讀寫(避免寫到本機的空資料夾)
+//! - 只填主機(例如 `\\192.168.68.58`)= 整台主機: 不掛載, 打開時列出它的分享, 點分享再掛上那個分享
+//!   (用主機的帳號密碼, 存成一個一般的網路磁碟)
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +40,13 @@ pub struct Conn {
     pub domain: String,
 }
 
+impl Conn {
+    /// 整台主機(沒有分享名稱): 不掛載, 用來列出分享
+    pub fn is_host(&self) -> bool {
+        self.share.is_empty()
+    }
+}
+
 /// 給網頁看的(沒有密碼)
 #[derive(Debug, Clone, Serialize)]
 pub struct ConnView {
@@ -49,6 +58,9 @@ pub struct ConnView {
     pub domain: String,
     pub has_password: bool,
     pub mounted: bool,
+    /// 整台主機(列出分享用)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub host_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -114,7 +126,8 @@ pub fn clean(mut c: Conn) -> Result<Conn, String> {
         c.host = host.to_string();
     }
     check_host(&c.host)?;
-    c.share = clean_share(&c.share)?;
+    // 沒有分享名稱: 整台主機
+    c.share = if c.share.trim().trim_matches(['/', '\\']).is_empty() { String::new() } else { clean_share(&c.share)? };
     c.user = c.user.trim().to_string();
     c.domain = c.domain.trim().to_string();
     check_line("帳號", &c.user)?;
@@ -122,7 +135,11 @@ pub fn clean(mut c: Conn) -> Result<Conn, String> {
     check_line("網域", &c.domain)?;
     c.name = c.name.trim().to_string();
     if c.name.is_empty() {
-        c.name = format!("{} ({})", c.share.rsplit('/').next().unwrap_or(&c.share), c.host);
+        c.name = if c.is_host() {
+            c.host.clone()
+        } else {
+            format!("{} ({})", c.share.rsplit('/').next().unwrap_or(&c.share), c.host)
+        };
     }
     if c.name.chars().count() > 60 {
         return Err("名稱太長".into());
@@ -245,17 +262,18 @@ impl Smb {
         self.0.conns.read().unwrap().iter().find(|c| c.id == id).cloned().ok_or_else(|| "找不到這個網路磁碟".into())
     }
 
-    /// 網路磁碟的根目錄(設定的順序), 和有沒有連上
-    pub fn roots(&self) -> Vec<(Root, bool)> {
+    /// 網路磁碟的根目錄(設定的順序, 整台主機的不算), 有沒有連上, id
+    pub fn roots(&self) -> Vec<(Root, bool, u64)> {
         self.0
             .conns
             .read()
             .unwrap()
             .iter()
+            .filter(|c| !c.is_host())
             .map(|c| {
                 let path = self.mount_point(c.id);
                 let on = is_mounted(&path);
-                (Root { name: c.name.clone(), path }, on)
+                (Root { name: c.name.clone(), path }, on, c.id)
             })
             .collect()
     }
@@ -275,7 +293,8 @@ impl Smb {
                 user: c.user.clone(),
                 domain: c.domain.clone(),
                 has_password: !c.password.is_empty(),
-                mounted: is_mounted(&self.mount_point(c.id)),
+                mounted: !c.is_host() && is_mounted(&self.mount_point(c.id)),
+                host_only: c.is_host(),
                 error: errors.get(&c.id).cloned(),
             })
             .collect()
@@ -329,6 +348,9 @@ impl Smb {
     /// 連線(掛載)
     pub fn connect(&self, id: u64) -> Result<(), String> {
         let c = self.get(id)?;
+        if c.is_host() {
+            return Ok(());
+        }
         let _g = self.0.busy.lock().unwrap();
         let r = Self::mount_to(&c, &self.mount_point(id));
         let mut errors = self.0.errors.lock().unwrap();
@@ -354,7 +376,10 @@ impl Smb {
             conns.iter().map(|c| c.id).max().unwrap_or(0) + 1
         };
         c.id = id;
-        {
+        if c.is_host() {
+            // 整台主機: 列得出分享才存
+            list_shares(&c)?;
+        } else {
             let _g = self.0.busy.lock().unwrap();
             let dir = self.mount_point(id);
             if let Err(e) = Self::mount_to(&c, &dir) {
@@ -376,7 +401,17 @@ impl Smb {
             c.password = old.password.clone();
         }
         let c = clean(c)?;
-        {
+        if c.is_host() != old.is_host() {
+            return Err(if old.is_host() {
+                "這是整台主機, 不能改成一個分享(請另外新增)"
+            } else {
+                "要填分享名稱"
+            }
+            .into());
+        }
+        if c.is_host() {
+            list_shares(&c)?;
+        } else {
             let _g = self.0.busy.lock().unwrap();
             let dir = self.mount_point(id);
             let same = Conn { name: c.name.clone(), ..old.clone() } == c;
@@ -410,6 +445,42 @@ impl Smb {
         let mut conns = self.0.conns.write().unwrap();
         conns.retain(|c| c.id != id);
         self.save(&conns)
+    }
+
+    /// 整台主機上的分享, 與已經存成網路磁碟的那個(同主機、同分享、同帳號)
+    pub fn host_shares(&self, id: u64) -> Result<Vec<(String, Option<u64>)>, String> {
+        let h = self.get(id)?;
+        let shares = list_shares(&h)?;
+        let conns = self.0.conns.read().unwrap();
+        Ok(shares
+            .into_iter()
+            .map(|s| {
+                let known = conns.iter().find(|c| c.host == h.host && c.share == s && c.user == h.user).map(|c| c.id);
+                (s, known)
+            })
+            .collect())
+    }
+
+    /// 打開整台主機上的一個分享: 已經有就連上, 沒有就用主機的帳號密碼新增。回傳那個網路磁碟的 id
+    pub fn open_share(&self, id: u64, share: &str) -> Result<u64, String> {
+        let h = self.get(id)?;
+        if !h.is_host() {
+            return Err("這不是整台主機".into());
+        }
+        let share = clean_share(share)?;
+        let known = self
+            .0
+            .conns
+            .read()
+            .unwrap()
+            .iter()
+            .find(|c| c.host == h.host && c.share == share && c.user == h.user)
+            .map(|c| c.id);
+        if let Some(k) = known {
+            self.connect(k)?;
+            return Ok(k);
+        }
+        self.add(Conn { id: 0, name: String::new(), share, ..h })
     }
 
     /// 程式啟動時: 把設定裡的都掛上(背景, 主機不在不會卡住)
@@ -490,7 +561,12 @@ mod tests {
         let c = clean(conn("smb://nas/共用 資料夾", "")).unwrap();
         assert_eq!((c.host.as_str(), c.share.as_str()), ("nas", "共用 資料夾"));
         assert!(clean(conn("-o evil", "x")).is_err());
-        assert!(clean(conn("nas", "")).is_err());
+        // 只有主機: 整台主機
+        let c = clean(conn(r"\\192.168.68.58", "")).unwrap();
+        assert_eq!((c.host.as_str(), c.share.as_str(), c.name.as_str()), ("192.168.68.58", "", "192.168.68.58"));
+        assert!(c.is_host());
+        let c = clean(conn(r"\\192.168.68.58\", "")).unwrap();
+        assert!(c.is_host());
         assert!(clean(conn("nas", "a/../b")).is_err());
         assert!(clean(Conn { password: "a\nb".into(), ..conn("nas", "x") }).is_err());
     }
@@ -522,8 +598,15 @@ mod tests {
         let c = clean(Conn { id: 3, user: "tim".into(), password: "pw".into(), ..conn("nas", "share") }).unwrap();
         s.0.conns.write().unwrap().push(c.clone());
         s.save(&s.0.conns.read().unwrap()).unwrap();
+        // 整台主機: 不是根目錄
+        let host = clean(Conn { id: 4, ..conn("nas", "") }).unwrap();
+        s.0.conns.write().unwrap().push(host);
         let r = s.roots();
         assert_eq!(r.len(), 1);
+        assert_eq!(r[0].2, 3);
+        assert!(s.view().iter().any(|v| v.id == 4 && v.host_only && !v.mounted));
+        s.connect(4).unwrap();
+        s.remove(4).unwrap();
         assert_eq!(r[0].0.path, dir.join("mnt/smb-3"));
         assert!(!r[0].1);
         let v = s.view();
