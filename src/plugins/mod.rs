@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod assets;
+pub mod backup;
 pub mod books;
 pub mod calc;
 pub mod calendar;

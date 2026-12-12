@@ -325,6 +325,24 @@ impl App {
         // AI 定時任務、自動描述新照片(推播用來通知定時任務的結果)
         ai.set_push(push.clone());
         ai.start_scheduler();
+        // 備份: 超過 48 小時沒有成功就推播提醒(一天最多一次, 早上 9 點後)
+        {
+            let push = push.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Some((title, body)) = crate::plugins::backup::take_alert(chrono::Local::now()) {
+                        push.notify(crate::plugins::web::push::Message {
+                            title,
+                            body,
+                            tag: "backup-stale".into(),
+                            mail: None,
+                            app: Some("system".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(600));
+                }
+            });
+        }
         // 那年今日: 每天早上推播一次(有往年今天的照片才送)
         {
             let (photos, push) = (photos.clone(), push.clone());

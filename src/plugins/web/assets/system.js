@@ -627,6 +627,22 @@ const SystemApp = (() => {
     const diskList = h("div", "sys-disks");
     cDisk.card.appendChild(diskList);
 
+    // 備份(utils/backup.sh 寫的狀態; 一分鐘讀一次)
+    const cBak = card(grid, "備份");
+    const bakBody = h("div", "sys-backup");
+    cBak.card.appendChild(bakBody);
+    let bakTimer = null;
+    async function loadBackup() {
+      clearTimeout(bakTimer);
+      try {
+        const r = await fetch("/api/backup", { cache: "no-store" });
+        if (r.ok) renderBackup(await r.json());
+      } catch {
+        /* 下次再試 */
+      }
+      if (!closed) bakTimer = setTimeout(loadBackup, 60000);
+    }
+
     // ---- 資料 ----
     let es = null;
     let connected = false;
@@ -797,6 +813,48 @@ const SystemApp = (() => {
       }
     }
 
+    /** 多久以前(秒) → 「3 小時前」 */
+    function agoText(sec) {
+      if (sec < 90) return "剛剛";
+      if (sec < 3600) return `${Math.round(sec / 60)} 分鐘前`;
+      if (sec < 2 * 86400) return `${Math.round(sec / 3600)} 小時前`;
+      return `${Math.floor(sec / 86400)} 天前`;
+    }
+    const whenText = (t) => new Date(t * 1000).toLocaleString("zh-TW", { hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const RESULT_TEXT = { ok: "成功", error: "失敗", unreachable: "連不到備份機器", running: "備份中…" };
+    function renderBackup(b) {
+      bakBody.replaceChildren();
+      const STATE_TEXT = { good: "正常", warning: "注意", critical: "太久沒備份" };
+      const badge = h("span", "sys-badge", STATE_TEXT[b.state] || "");
+      badge.dataset.status = b.state;
+      nowStat(cBak.now, []);
+      cBak.now.appendChild(badge);
+      if (!b.configured) {
+        bakBody.append(h("div", "sys-backup-big", "還沒有設定備份"), h("div", "sys-backup-note", "見 utils/backup.sh 開頭的說明"));
+        return;
+      }
+      const big = h("div", "sys-backup-big");
+      big.dataset.status = b.state;
+      big.textContent = b.ok_at ? `上次成功 ${agoText(b.now - b.ok_at)}` : "還沒有成功的備份";
+      bakBody.appendChild(big);
+      const rows = [];
+      if (b.ok_at) rows.push(["成功時間", whenText(b.ok_at)]);
+      if (b.tried_at) rows.push(["最後檢查", `${whenText(b.tried_at)} · ${RESULT_TEXT[b.result] || b.result || ""}`]);
+      if (b.repo) rows.push(["備份到", b.repo]);
+      if (b.snapshots != null) rows.push(["版本", `${b.snapshots} 個`]);
+      if (b.added) rows.push(["上次新增", b.added]);
+      const dl = h("dl", "sys-backup-rows");
+      for (const [k, v] of rows) dl.append(h("dt", null, k), h("dd", null, v));
+      bakBody.appendChild(dl);
+      // 錯誤訊息(連不到是常態, 太久沒成功時才當問題)
+      if (b.message && (b.result === "error" || (b.result === "unreachable" && b.stale))) {
+        const m = h("div", "sys-backup-msg", b.message);
+        m.dataset.status = b.result === "error" ? "warning" : "critical";
+        bakBody.appendChild(m);
+      }
+      if (b.stale) bakBody.appendChild(h("div", "sys-backup-note", `超過 ${Math.round(b.stale_secs / 3600)} 小時沒有成功備份, 每天早上會推播提醒`));
+    }
+
     // 視窗大小改變時重畫
     const ro = new ResizeObserver(() => render());
     ro.observe(el);
@@ -842,9 +900,11 @@ const SystemApp = (() => {
     load().then(() => {
       if (!closed) connect();
     });
+    loadBackup();
 
     return () => {
       closed = true;
+      clearTimeout(bakTimer);
       ro.disconnect();
       window.removeEventListener("cng6-theme", onTheme);
       if (es) es.close();

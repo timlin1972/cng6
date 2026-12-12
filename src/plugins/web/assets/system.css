@@ -491,3 +491,53 @@
 .sys-tip-name {
   color: var(--sys-text-secondary);
 }
+
+/* ---- 備份 ---- */
+.sys-backup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  font-size: 13px;
+}
+
+.sys-backup-big {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.sys-backup-big[data-status="critical"] {
+  color: var(--sys-critical);
+}
+
+.sys-backup-rows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.sys-backup-rows dt {
+  color: var(--sys-text-secondary);
+}
+
+.sys-backup-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sys-backup-msg {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--sys-warning) 18%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.sys-backup-msg[data-status="critical"] {
+  background: color-mix(in srgb, var(--sys-critical) 16%, transparent);
+}
+
+.sys-backup-note {
+  color: var(--sys-text-secondary);
+  font-size: 12px;
+}
