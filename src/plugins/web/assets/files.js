@@ -8,6 +8,8 @@
 //   左邊的位置欄兩邊共用: 顯示目前操作的那一邊; 位置欄和檔案清單中間可以左右拉(記在這個瀏覽器)
 // - 其他機器: 側邊欄「機器」切到 cluster 裡的另一台(透過 cluster 的加密 MQTT 轉送);
 //   不同機器之間的複製 / 搬移由瀏覽器下載再上傳(一個檔案最多 100 MB)
+// - Word / Excel / PowerPoint: 只能看; 伺服器用 LibreOffice 轉成 PDF(轉過的會快取),
+//   電腦用瀏覽器的 PDF 檢視器(可以縮放、搜尋、列印), 手機用 pdf.js 一頁一頁畫
 // - 上傳: 拖檔案或資料夾進來(資料夾連裡面的子資料夾一起, 同名資料夾合併), 或 ⋯ 選單的「上傳檔案…」「上傳資料夾…」;
 //   上傳中換資料夾、關掉視窗都會繼續, 進度條在底下
 // - 網路磁碟: 側邊欄「連線網路磁碟」掛上 Samba(Windows 共用資料夾), 連上後就是一個根目錄;
@@ -41,6 +43,7 @@ const FilesApp = (() => {
     machine: svg(`<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>`),
     dual: svg(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>`),
   };
+  let pdfjsLib = null; // pdf.js(手機看 Office 檔案時才載入)
   const nodeBase = (name) => `/api/cluster/node/${encodeURIComponent(name)}`;
   /** 跨機器時一個檔案的上限(cluster 轉送的限制) */
   const CROSS_LIMIT = 100 * 1024 * 1024;
@@ -58,6 +61,9 @@ const FilesApp = (() => {
       d: `<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v2M12 7v2M12 11v2"/><rect x="10.5" y="14" width="3" height="4" rx="1"/>`,
     },
     book: { color: "#e07800", d: `<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>` },
+    word: { color: "#2b579a", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8 11.5l1.3 5 1.7-4 1.7 4 1.3-5"/>` },
+    sheet: { color: "#217346", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8M11.5 12v7"/>` },
+    slides: { color: "#d24726", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><rect x="8" y="11.5" width="8" height="5.5" rx="0.8"/>` },
     file: { color: "#a1a1a6", d: `<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>` },
   };
   const EXT = {
@@ -65,6 +71,9 @@ const FilesApp = (() => {
     video: "mp4 m4v webm mov mkv avi ogv",
     audio: "mp3 m4a aac flac ogg oga opus wav",
     pdf: "pdf",
+    word: "doc docx odt rtf",
+    sheet: "xls xlsx ods",
+    slides: "ppt pptx pps ppsx odp",
     code: "rs js mjs ts tsx jsx py sh bash zsh c h cpp hpp cc go java kt rb php lua pl swift css scss html htm xml svg json toml yaml yml ini conf cfg service sql mk cmake gradle vue",
     text: "txt md markdown log csv tsv srt lrc vtt nfo diff patch env gitignore dockerfile makefile cng",
     archive: "zip gz tgz xz bz2 zst 7z rar tar",
@@ -89,6 +98,9 @@ const FilesApp = (() => {
     video: "影片",
     audio: "音訊",
     pdf: "PDF",
+    word: "Word 文件",
+    sheet: "Excel 試算表",
+    slides: "PowerPoint 簡報",
     code: "程式碼",
     text: "文字",
     archive: "壓縮檔",
@@ -147,13 +159,15 @@ const FilesApp = (() => {
     }
   }
 
-  // 進行中的工作(上傳、複製、搬移): 離開資料夾、關掉視窗都會繼續, 進度條顯示在每個檔案視窗的底下
-  // (不跟著資料夾或視窗); 只有關掉 / 重新整理網頁會中斷, 所以那時先問一下
-  const jobs = new Set(); // {text, pct}
+  // 進行中的工作(上傳、複製、搬移): 離開資料夾、關掉視窗都會繼續, 進度條顯示在開始這個工作的面板底下
+  // (不跟著資料夾; 那個面板關掉了就換到還開著的第一個面板); 只有關掉 / 重新整理網頁會中斷, 所以那時先問一下
+  const jobs = new Set(); // {text, pct, owner}
   const jobViews = new Set(); // 每個面板的「重畫進度條」
   const jobsChanged = () => jobViews.forEach((f) => f());
-  async function keepGoing(text, fn) {
-    const j = { text, pct: null };
+  /** 這個面板要顯示的工作 */
+  const jobsFor = (view) => [...jobs].filter((j) => (jobViews.has(j.owner) ? j.owner === view : view === jobViews.values().next().value));
+  async function keepGoing(owner, text, fn) {
+    const j = { text, pct: null, owner };
     jobs.add(j);
     jobsChanged();
     const job = {
@@ -320,11 +334,12 @@ const FilesApp = (() => {
     const dropEl = el.querySelector(".fm-drop");
     const progEl = el.querySelector(".fm-progress");
     function paintJobs() {
-      progEl.hidden = !jobs.size;
-      el.classList.toggle("fm-busy", jobs.size > 0);
-      if (!jobs.size) return;
-      const [j] = jobs;
-      progEl.querySelector("span").textContent = `${j.text}${jobs.size > 1 ? `(還有 ${jobs.size - 1} 個工作)` : ""}`;
+      const mine = jobsFor(paintJobs);
+      progEl.hidden = !mine.length;
+      el.classList.toggle("fm-busy", mine.length > 0);
+      if (!mine.length) return;
+      const [j] = mine;
+      progEl.querySelector("span").textContent = `${j.text}${mine.length > 1 ? `(還有 ${mine.length - 1} 個工作)` : ""}`;
       const bar = progEl.querySelector("b");
       progEl.classList.toggle("busy", j.pct == null);
       bar.style.width = j.pct == null ? "" : `${Math.round(j.pct * 100)}%`;
@@ -1413,14 +1428,14 @@ const FilesApp = (() => {
       if (sb !== tb) return crossTransfer(kind, src, { ...to, base: tb });
       if (tb !== base) {
         // 目的地是另一個面板(同一台但不是這個視窗的機器)
-        const res = await keepGoing(jobText(kind, src.names), () =>
+        const res = await keepGoing(paintJobs, jobText(kind, src.names), () =>
           opAt(tb, { op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path }),
         );
         if (res && !closed) refresh(true);
         return res;
       }
       if (src.root === to.root && src.dir === to.path && kind === "move") return null;
-      const res = await keepGoing(jobText(kind, src.names), () =>
+      const res = await keepGoing(paintJobs, jobText(kind, src.names), () =>
         op({ op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path }),
       );
       if (res && !closed) refresh(true);
@@ -1443,7 +1458,7 @@ const FilesApp = (() => {
     }
 
     /** 不同機器之間: 瀏覽器從來源下載, 再上傳到目的地(資料夾一層一層建); 搬移 = 全部成功後刪掉來源 */
-    const crossTransfer = (kind, src, to) => keepGoing(`${kind === "move" ? "搬移" : "複製"}中…`, (job) => crossTransferNow(kind, src, to, job));
+    const crossTransfer = (kind, src, to) => keepGoing(paintJobs, `${kind === "move" ? "搬移" : "複製"}中…`, (job) => crossTransferNow(kind, src, to, job));
     async function crossTransferNow(kind, src, to, job) {
       const sb = src.base || "";
       const tb = to.base || "";
@@ -1712,7 +1727,7 @@ const FilesApp = (() => {
     }
     // 傳到哪裡在開始時就決定了: 上傳中換到別的資料夾也會繼續
     // items: File 陣列、上傳項目陣列, 或之後才會有的(拖資料夾進來要先讀完裡面)
-    const uploadFiles = (items, r = root, dir = path) => keepGoing("讀取中…", async (job) => uploadFilesNow(await items, r, dir, job));
+    const uploadFiles = (items, r = root, dir = path) => keepGoing(paintJobs, "讀取中…", async (job) => uploadFilesNow(await items, r, dir, job));
     async function uploadFilesNow(items, r, dir, job) {
       const all = items.map((x) => (x instanceof File ? { file: x, dir: "" } : x));
       const dirs = all.filter((x) => x.mkdir);
@@ -1774,6 +1789,7 @@ const FilesApp = (() => {
         if (mobile) return window.open(rawUrl(e), "_blank", "noopener");
         return viewMedia(e, "pdf");
       }
+      if (kind === "word" || kind === "sheet" || kind === "slides") return viewOffice(e);
       if (kind === "text" || kind === "code") return editText(e);
       if (kind === "archive" && extOf(e.name) === "zip") {
         return menu(
@@ -1789,6 +1805,79 @@ const FilesApp = (() => {
       // 不知道的類型: 小檔案試著當文字開, 否則顯示資訊
       if (e.size < 512 * 1024) return editText(e, true);
       info(e);
+    }
+
+    /** Word / Excel / PowerPoint: 伺服器轉成 PDF 再看(只能看) */
+    async function viewOffice(e) {
+      const loc = { root, path: join(path, e.name) };
+      const s = sheet(e.name);
+      const dl = h("a", "fm-btn small", "下載原檔");
+      dl.href = rawUrl(e, true);
+      dl.download = "";
+      s.actions.append(dl);
+      const msg = h("div", "fm-empty", "轉換中…(第一次開要幾秒, 很大的檔案會比較久)");
+      s.body.append(msg);
+      try {
+        await post(`${base}/api/files/office?${qs(loc)}`, {});
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.classList.add("fm-office-err");
+        return;
+      }
+      if (!s.wrap.isConnected) return;
+      const url = `${base}/files/office?${qs(loc)}`;
+      msg.remove();
+      if (!mobile) {
+        const f = h("iframe", "fm-pdf");
+        f.src = url;
+        f.title = e.name;
+        s.body.append(f);
+        return;
+      }
+      // 手機的內嵌 PDF 只顯示第一頁: 用 pdf.js 一頁一頁畫
+      const pages = h("div", "fm-office-pages");
+      s.body.append(pages);
+      try {
+        await renderPdfPages(pages, url, () => !s.wrap.isConnected);
+      } catch (err) {
+        pages.replaceChildren(h("div", "fm-empty", `無法顯示: ${err.message}`));
+      }
+    }
+
+    /** 用 pdf.js 把每一頁畫成圖(寬度配合畫面, 最多 100 頁) */
+    async function renderPdfPages(box, url, stopped) {
+      if (!pdfjsLib) {
+        pdfjsLib = import("/pdfjs/pdf.min.mjs").then((lib) => {
+          lib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
+          return lib;
+        });
+        pdfjsLib.catch(() => (pdfjsLib = null));
+      }
+      const lib = await pdfjsLib;
+      const doc = await lib.getDocument({
+        url,
+        cMapUrl: "/pdfjs/cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: "/pdfjs/standard_fonts/",
+        wasmUrl: "/pdfjs/wasm/",
+        isEvalSupported: false,
+      }).promise;
+      const width = Math.max(200, box.clientWidth - 16);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const max = Math.min(doc.numPages, 100);
+      for (let i = 1; i <= max && !stopped(); i++) {
+        const page = await doc.getPage(i);
+        const vp1 = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: (width / vp1.width) * dpr });
+        const c = document.createElement("canvas");
+        c.className = "fm-office-page";
+        c.width = vp.width;
+        c.height = vp.height;
+        c.style.width = `${width}px`;
+        box.append(c);
+        await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      }
+      if (doc.numPages > max) box.append(h("div", "fm-empty", `只顯示前 ${max} 頁, 完整內容請下載原檔`));
     }
 
     /** 全畫面的覆蓋層(預覽、編輯器) */
@@ -2281,6 +2370,7 @@ const FilesApp = (() => {
       clearInterval(poll);
       clearTimeout(changedTimer);
       jobViews.delete(paintJobs);
+      jobsChanged(); // 這個面板的工作換到別的面板顯示
       openers.delete(takeOpen);
       window.removeEventListener("cng6-files-changed", onChanged);
       document.removeEventListener("visibilitychange", onVisible);
