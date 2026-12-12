@@ -5,7 +5,7 @@
 // - 有到期日的待辦也顯示(橘色), 點了打開待辦
 // - 訂閱: Google 日曆等的 .ics 網址(唯讀, 每 30 分鐘更新), 一鍵加入台灣國定假日(紅字)
 // - 寫回 Google 日曆(在「訂閱」裡設定): 新增的行程直接寫到 Google 日曆, 不存在本機;
-//   訂閱更新之前先標「同步中」, 之後從 Google 日曆的訂閱看到(唯讀)
+//   Google 日曆的行程也可以在這裡修改、刪除; 訂閱更新之前先標「同步中」
 "use strict";
 
 const CalendarApp = (() => {
@@ -235,7 +235,7 @@ const CalendarApp = (() => {
         row.append(time, txt);
         row.onclick = () => {
           if (e.kind === "todo") return openApp("todo");
-          if (e.source === "local") return editEvent(data.items.find((x) => x.id === e.id && x.start === e.start) || e);
+          if (e.source === "local" || e.google) return editEvent(data.items.find((x) => x.id === e.id && x.start === e.start) || e);
           showDetail(e);
         };
         box.append(row);
@@ -282,7 +282,7 @@ const CalendarApp = (() => {
           "p",
           "ev-detail muted",
           e.pending
-            ? `已寫到 Google 日曆, 等「${e.source}」的訂閱更新(唯讀; 要改請到 Google 日曆)`
+            ? `已寫到 Google 日曆, 等「${e.source}」的訂閱更新`
             : `來自訂閱「${e.source}」(唯讀; 要改請到原本的行事曆)`,
         ),
       );
@@ -298,6 +298,8 @@ const CalendarApp = (() => {
     /** 新增或編輯自己的行程; ev 是 null 時新增在 day 那天 */
     function editEvent(ev, day = selected) {
       const isNew = !ev;
+      // Google 日曆的行程: 改到 Google(提醒看不到 Google 上的設定, 預設不變)
+      const inGoogle = !!(ev && ev.google);
       // 重複的行程: 編輯的是整個系列(用系列原本的開始/結束)
       const series = !!(ev && ev.origin);
       if (series) ev = { ...ev, start: ev.origin[0], end: ev.origin[1] };
@@ -346,7 +348,12 @@ const CalendarApp = (() => {
         rem.append(o);
       }
       rem.value = ev ? (ev.remind == null ? -1 : ev.remind) : 10;
-      if (rem.value === "" && ev) {
+      if (inGoogle) {
+        const o = h("option", null, "不變(照 Google 的設定)");
+        o.value = "keep";
+        rem.prepend(o);
+        rem.value = "keep";
+      } else if (rem.value === "" && ev) {
         const o = h("option", null, `${ev.remind} 分鐘前`);
         o.value = ev.remind;
         rem.append(o);
@@ -366,10 +373,19 @@ const CalendarApp = (() => {
         rep.value = rule || "";
       };
       fillRepeat(ev ? ev.repeat : "");
+      // Google 上的重複規則這裡表示不了(每兩週…): 只能留著
+      if (inGoogle && ev.custom_repeat) {
+        const o = h("option", null, "↻ Google 上的規則(不變)");
+        o.value = "keep";
+        rep.prepend(o);
+        rep.value = "keep";
+      }
       if (series) q(".ev-f-note").textContent = `這是重複的行程(從 ${startDate} 開始), 修改會套用到每一次`;
       // 寫回 Google 日曆: 新增的不存在本機
       const toGoogle = isNew && data.google && data.google.configured;
-      if (toGoogle) q(".ev-f-note").textContent = `會新增到 Google 日曆${data.google.calendar ? `「${data.google.calendar}」` : ""}(之後在這裡不能修改, 要改請到 Google 日曆)`;
+      if (inGoogle)
+        q(".ev-f-note").textContent = `Google 日曆的行程: 儲存、刪除會改到 Google 日曆${series ? "(重複的改整個系列)" : ""}${ev.custom_repeat ? "。重複規則比較特別, 時間和重複請到 Google 日曆改" : ""}`;
+      if (toGoogle) q(".ev-f-note").textContent = `會新增到 Google 日曆${data.google.calendar ? `「${data.google.calendar}」` : ""}`;
       const paintAllDay = () => {
         const a = q(".ev-f-allday").checked;
         q(".ev-f-st").hidden = a;
@@ -390,11 +406,11 @@ const CalendarApp = (() => {
       };
       q(".ev-f-cancel").onclick = closeModal;
       q(".ev-f-del").onclick = async () => {
-        if (!confirm(`刪除「${ev.title}」?${ev.repeat ? "\n這是重複的行程, 每一次都會刪除。" : ""}`)) return;
+        if (!confirm(`${inGoogle ? "從 Google 日曆" : ""}刪除「${ev.title}」?${ev.repeat || ev.custom_repeat ? "\n這是重複的行程, 每一次都會刪除。" : ""}`)) return;
         try {
-          await send("DELETE", `/api/calendar/${ev.id}`);
+          await send("DELETE", `/api/calendar/${encodeURIComponent(ev.id)}`);
           closeModal();
-          toast("已刪除");
+          toast(inGoogle ? "已從 Google 日曆刪除" : "已刪除");
           load();
         } catch (e) {
           toast(e.message, false);
@@ -420,14 +436,17 @@ const CalendarApp = (() => {
           remind: Number(rem.value),
           repeat: rep.value,
         };
+        // 「不變」的不送
+        if (rem.value === "keep") delete body.remind;
+        if (rep.value === "keep") delete body.repeat;
         const submit = f.querySelector('button[type="submit"]');
         submit.disabled = true;
         if (toGoogle) submit.textContent = "寫到 Google…";
         try {
           if (isNew) await send("POST", "/api/calendar", body);
-          else await send("PUT", `/api/calendar/${ev.id}`, body);
+          else await send("PUT", `/api/calendar/${encodeURIComponent(ev.id)}`, body);
           closeModal();
-          toast(toGoogle ? "已新增到 Google 日曆" : isNew ? "已新增" : "已儲存");
+          toast(toGoogle ? "已新增到 Google 日曆" : inGoogle ? "已改到 Google 日曆" : isNew ? "已新增" : "已儲存");
           // 新的或改了日期的: 跳到那一天(重複的留在原地)
           if (!series) {
             selected = sd;
@@ -610,7 +629,7 @@ const CalendarApp = (() => {
         </ol>
         <input class="ev-in ev-g-url" placeholder="https://script.google.com/macros/s/…/exec" required>
         <input class="ev-in ev-g-secret" type="password" placeholder="密語(和 Apps Script 的 SECRET 一樣)" autocomplete="off" required>
-        <div class="ev-f-note">寫到 Google 的行程在這裡是唯讀的。新增後要等 Google 日曆的訂閱更新才會換成 Google 那份(通常幾分鐘, 有時比較久), 在那之前標「同步中」。重複的「每月 29–31 號」在 Google 會跳過沒有那天的月份。</div>
+        <div class="ev-f-note">開啟後, 你 Google 日曆(預設那本)的行程也可以在這裡修改、刪除。新增、修改後要等 Google 日曆的訂閱更新才會換成 Google 那份(通常幾分鐘, 有時比較久), 在那之前標「同步中」。重複的「每月 29–31 號」在 Google 會跳過沒有那天的月份。</div>
         <div class="ev-f-note ev-g-msg"></div>
         <div class="ev-dlg-btns">
           <span class="ev-flex"></span>

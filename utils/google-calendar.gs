@@ -1,4 +1,4 @@
-// cng6 → Google 日曆: 在 cng6 新增的行程寫到你的 Google 日曆(預設的那一本)。
+// cng6 → Google 日曆: 在 cng6 新增、修改、刪除你的 Google 日曆(預設的那一本)的行程。
 //
 // 設定(約 5 分鐘, 用電腦):
 //  1. 打開 https://script.google.com → 「新專案」, 把這整個檔案貼上去(取代原本的內容)
@@ -22,6 +22,14 @@ function doPost(e) {
     const cal = CalendarApp.getDefaultCalendar();
     if (req.op === "ping") return out({ ok: true, calendar: cal.getName() });
     if (req.op === "create") return out({ ok: true, id: create(cal, req.event) });
+    if (req.op === "update") {
+      update(cal, req.id, req.event);
+      return out({ ok: true });
+    }
+    if (req.op === "delete") {
+      remove(cal, req.id);
+      return out({ ok: true });
+    }
     return out({ ok: false, error: "不支援的動作 " + req.op });
   } catch (err) {
     return out({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -79,4 +87,45 @@ function create(cal, ev) {
   }
   // iCalUID: 和 .ics 訂閱裡的 UID 一樣, cng6 用它知道訂閱已經有這個行程了
   return x.getId();
+}
+
+function find(cal, id) {
+  const one = cal.getEventById(id);
+  if (!one) throw new Error("Google 日曆裡找不到這個行程(可能已經刪除, 或不在預設的那本日曆)");
+  return one;
+}
+
+// 修改: 標題、地點、備註一定改; setTime 時改時間與重複; keepRemind 時提醒不變
+// 重複的行程改的是整個系列
+function update(cal, id, ev) {
+  const one = find(cal, id);
+  const recurring = one.isRecurringEvent();
+  const x = recurring || (ev.setTime && ev.repeat) ? cal.getEventSeriesById(id) : one;
+  x.setTitle(ev.title);
+  x.setLocation(ev.location || "");
+  x.setDescription(ev.notes || "");
+  if (ev.setTime) {
+    if (ev.repeat) {
+      const rec = recurrence(ev.repeat);
+      if (ev.allDay) x.setRecurrence(rec, day(ev.start));
+      else x.setRecurrence(rec, new Date(ev.start), new Date(ev.end));
+    } else if (recurring) {
+      throw new Error("要把重複的行程改成不重複, 請到 Google 日曆改");
+    } else if (ev.allDay) {
+      one.setAllDayDates(day(ev.start), day(ev.end));
+    } else {
+      one.setTime(new Date(ev.start), new Date(ev.end));
+    }
+  }
+  if (!ev.keepRemind) {
+    x.removeAllReminders();
+    if (ev.remind !== null && ev.remind !== undefined) x.addPopupReminder(ev.remind);
+  }
+}
+
+// 刪除(重複的整個系列都刪)
+function remove(cal, id) {
+  const one = find(cal, id);
+  if (one.isRecurringEvent()) cal.getEventSeriesById(id).deleteEventSeries();
+  else one.deleteEvent();
 }

@@ -7,7 +7,7 @@
 //!   每 30 分鐘更新; 下載的內容存在 calendar-cache/, 連不上網時用上次的
 //! - 有到期日的待辦也顯示在行事曆上(網頁 API 合併)
 //! - 寫回 Google 日曆(選用, 見 google.rs): 設定之後新增的行程直接寫到 Google 日曆、不存在本機,
-//!   之後從 Google 日曆的訂閱看到(唯讀); 本來就在本機的行程不變
+//!   之後從 Google 日曆的訂閱看到; Google 日曆的行程也可以在這裡修改、刪除。本來就在本機的行程不變
 
 pub mod google;
 pub mod ics;
@@ -101,9 +101,15 @@ pub struct Occurrence {
     /// 國定假日(放假)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub holiday: bool,
-    /// 剛寫到 Google 日曆、訂閱還沒更新(唯讀)
+    /// 剛寫到 Google 日曆、訂閱還沒更新
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
+    /// Google 日曆的行程, 可以在這裡修改(透過 Apps Script)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub google: bool,
+    /// Google 的重複規則 cng6 表示不了(每兩週…): 只能改標題、地點、備註
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub custom_repeat: bool,
     /// 自己的行程: 原本的重複規則與提醒(編輯用)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repeat: Option<String>,
@@ -154,6 +160,41 @@ pub fn parse_when(s: &str) -> Option<(NaiveDateTime, bool)> {
         return Some((t, false));
     }
     NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| (d.and_time(NaiveTime::MIN), true))
+}
+
+/// 重複的行程從第一次符合規則的那天開始(和 Google 上一樣)
+fn align_repeat(ev: &mut Event) {
+    if let Some(rule) = &ev.repeat
+        && let Some((st, all_day)) = parse_when(&ev.start)
+        && let Some(d) = repeat::first_from(rule, st.date())
+        && d != st.date()
+    {
+        let shift = d - st.date();
+        ev.start = fmt_when(st + shift, all_day);
+        ev.end = ev.end.as_deref().and_then(parse_when).map(|(e, _)| fmt_when(e + shift, all_day));
+    }
+}
+
+/// 訂閱裡的行程 → 編輯用的 Event(整天的結束換成最後一天(含); 和開始同一天就是沒有結束)
+fn event_of(ie: &ics::IcsEvent, repeat: Option<String>) -> Event {
+    let end = ie
+        .end
+        .map(|e| if ie.all_day { e - Duration::days(1) } else { e })
+        .filter(|e| *e > ie.start)
+        .map(|e| fmt_when(e, ie.all_day));
+    Event {
+        id: ie.uid.clone(),
+        title: ie.title.clone(),
+        start: fmt_when(ie.start, ie.all_day),
+        end,
+        location: ie.location.clone(),
+        notes: ie.description.clone(),
+        remind: None,
+        repeat,
+        created: 0,
+        updated: 0,
+        by: String::new(),
+    }
 }
 
 fn fmt_when(t: NaiveDateTime, all_day: bool) -> String {
@@ -328,23 +369,24 @@ impl Shared {
     // ------------------------------------------------------------ 寫回 Google 日曆
 
     fn add_to_google(&self, cfg: &google::Config, mut ev: Event) -> Result<Event, String> {
-        // 重複的: 從第一次符合規則的那天開始(和 Google 上一樣)
-        if let Some(rule) = &ev.repeat
-            && let Some((st, all_day)) = parse_when(&ev.start)
-            && let Some(d) = repeat::first_from(rule, st.date())
-            && d != st.date()
-        {
-            let shift = d - st.date();
-            ev.start = fmt_when(st + shift, all_day);
-            ev.end = ev.end.as_deref().and_then(parse_when).map(|(e, _)| fmt_when(e + shift, all_day));
-        }
+        align_repeat(&mut ev);
         ev.id = google::create(cfg, &ev)?;
+        self.set_pending(ev.clone(), google::Kind::Full);
+        Ok(ev)
+    }
+
+    /// 記下 Google 上的變更(取代同一個行程之前的), 並安排更新訂閱
+    fn set_pending(&self, ev: Event, kind: google::Kind) {
         {
             let mut p = self.0.pending.lock().unwrap();
-            p.push(google::Pending { event: ev.clone(), at: now() });
+            p.retain(|x| x.event.id != ev.id);
+            p.push(google::Pending { event: ev, at: now(), kind });
             self.save_pending(&p);
         }
         // 馬上更新 Google 的訂閱; Google 的 .ics 常常慢一點, 過 2 分鐘、10 分鐘再試
+        if cfg!(test) {
+            return;
+        }
         let s = self.clone();
         std::thread::spawn(move || {
             for wait in [0, 120, 480] {
@@ -355,6 +397,61 @@ impl Shared {
                 s.refresh_google();
             }
         });
+    }
+
+    /// 可以在這裡改的 Google 行程: (目前的內容, 重複規則表示不了, 還沒出現在訂閱裡)
+    fn google_base(&self, id: &str) -> Option<(Event, bool, bool)> {
+        let text = {
+            let p = self.0.pending.lock().unwrap();
+            if let Some(x) = p.iter().find(|x| x.event.id == id && x.kind == google::Kind::Full) {
+                return Some((x.event.clone(), false, true));
+            }
+            p.iter().find(|x| x.event.id == id && x.kind == google::Kind::Text).map(|x| x.event.clone())
+        };
+        let src = self.google_source();
+        let st = self.0.state.lock().unwrap();
+        let ie = st.get(&src)?.events.iter().find(|e| e.uid == id)?;
+        let rule = google::rule_of(ie);
+        let mut ev = event_of(ie, rule.clone().ok().flatten());
+        if let Some(t) = text {
+            (ev.title, ev.location, ev.notes) = (t.title, t.location, t.notes);
+        }
+        Some((ev, rule.is_err(), false))
+    }
+
+    fn update_google(&self, cfg: &google::Config, id: &str, i: Input) -> Result<Event, String> {
+        let (base, custom, unseen) = self.google_base(id).ok_or("找不到這個行程(可能已經刪除)")?;
+        let (set_remind, repeat_given) = (i.remind.is_some(), i.repeat.is_some());
+        let mut ev = base.clone();
+        Self::apply(&mut ev, i)?;
+        let times = ev.start != base.start || ev.end != base.end || (repeat_given && ev.repeat != base.repeat);
+        if times && custom {
+            return Err(
+                "這個行程在 Google 上的重複規則 cng6 不支援(例如每兩週、到某天為止), 時間和重複請到 Google 日曆改; \
+                這裡可以改標題、地點、備註、提醒"
+                    .into(),
+            );
+        }
+        if times {
+            align_repeat(&mut ev);
+        }
+        google::update(cfg, id, &ev, times, set_remind)?;
+        ev.id = id.to_string();
+        let kind = if times || unseen { google::Kind::Full } else { google::Kind::Text };
+        self.set_pending(ev.clone(), kind);
+        Ok(ev)
+    }
+
+    fn remove_google(&self, cfg: &google::Config, id: &str) -> Result<Event, String> {
+        let (ev, _, unseen) = self.google_base(id).ok_or("找不到這個行程(可能已經刪除)")?;
+        google::delete(cfg, id)?;
+        if unseen {
+            let mut p = self.0.pending.lock().unwrap();
+            p.retain(|x| x.event.id != id);
+            self.save_pending(&p);
+        } else {
+            self.set_pending(ev.clone(), google::Kind::Deleted);
+        }
         Ok(ev)
     }
 
@@ -377,20 +474,40 @@ impl Shared {
             .map_or_else(|| "Google 日曆".to_string(), |s| s.name)
     }
 
-    /// 還在「同步中」的行程: 拿掉訂閱裡已經有的、太久的
-    fn pending_events(&self) -> Vec<Event> {
-        let seen: std::collections::HashSet<String> = {
+    /// 還在「同步中」的變更; 訂閱已經是新的內容(或下載過、超過 30 分鐘, 以 Google 為準)、太久的拿掉
+    fn pending_list(&self) -> Vec<google::Pending> {
+        // 訂閱裡的 UID → (內容, 那個訂閱上次更新)
+        let subs: HashMap<String, (ics::IcsEvent, Option<i64>)> = {
             let st = self.0.state.lock().unwrap();
-            st.values().flat_map(|s| s.events.iter().map(|e| e.uid.clone())).collect()
+            st.values().flat_map(|s| s.events.iter().map(move |e| (e.uid.clone(), (e.clone(), s.updated)))).collect()
         };
         let mut p = self.0.pending.lock().unwrap();
         let n = p.len();
         let t = now();
-        p.retain(|x| !seen.contains(&x.event.id) && t - x.at < google::PENDING_MAX_SECS);
+        p.retain(|x| {
+            let sub = subs.get(&x.event.id);
+            let caught_up = sub.is_some_and(|(_, u)| u.is_some_and(|u| u >= x.at + 1800));
+            let e = &x.event;
+            t - x.at < google::PENDING_MAX_SECS
+                && match x.kind {
+                    google::Kind::Full => {
+                        !caught_up
+                            && !sub.is_some_and(|(s, _)| s.title == e.title && fmt_when(s.start, s.all_day) == e.start)
+                    }
+                    google::Kind::Text => {
+                        !caught_up
+                            && sub.is_some_and(|(s, _)| {
+                                (s.title.as_str(), s.location.as_str(), s.description.as_str())
+                                    != (e.title.as_str(), e.location.as_str(), e.notes.as_str())
+                            })
+                    }
+                    google::Kind::Deleted => sub.is_some() && !caught_up,
+                }
+        });
         if p.len() != n {
             self.save_pending(&p);
         }
-        p.iter().map(|x| x.event.clone()).collect()
+        p.clone()
     }
 
     /// 給網頁: {configured, url_hint, calendar}
@@ -424,7 +541,14 @@ impl Shared {
         }
     }
 
+    /// 修改; 不在本機、是 Google 日曆的行程時改到 Google(要在 blocking thread 呼叫)
     pub fn update(&self, id: &str, i: Input) -> Result<Event, String> {
+        let gcfg = self.0.google.lock().unwrap().clone();
+        if let Some(cfg) = gcfg
+            && !self.0.events.lock().unwrap().iter().any(|e| e.id == id)
+        {
+            return self.update_google(&cfg, id, i);
+        }
         let me = self.0.me.lock().unwrap().clone();
         let mut events = self.0.events.lock().unwrap();
         let ev = events.iter_mut().find(|e| e.id == id).ok_or("找不到這個行程(可能已經刪除)")?;
@@ -437,7 +561,14 @@ impl Shared {
         Ok(new)
     }
 
+    /// 刪除; 不在本機、是 Google 日曆的行程時從 Google 刪(要在 blocking thread 呼叫)
     pub fn remove(&self, id: &str) -> Result<Event, String> {
+        let gcfg = self.0.google.lock().unwrap().clone();
+        if let Some(cfg) = gcfg
+            && !self.0.events.lock().unwrap().iter().any(|e| e.id == id)
+        {
+            return self.remove_google(&cfg, id);
+        }
         let mut events = self.0.events.lock().unwrap();
         let i = events.iter().position(|e| e.id == id).ok_or("找不到這個行程(可能已經刪除)")?;
         let ev = events.remove(i);
@@ -507,9 +638,11 @@ fn expand(list: &[Event], pending_source: Option<&str>, from: NaiveDate, to: Nai
                     notes: ev.notes.clone(),
                     holiday: false,
                     pending: !local,
-                    repeat: ev.repeat.clone().filter(|_| local),
+                    google: !local,
+                    custom_repeat: false,
+                    repeat: ev.repeat.clone(),
                     remind: ev.remind.filter(|_| local),
-                    origin: ev.repeat.as_ref().filter(|_| local).map(|_| (ev.start.clone(), ev.end.clone())),
+                    origin: ev.repeat.as_ref().map(|_| (ev.start.clone(), ev.end.clone())),
                 });
             }
         }
@@ -521,14 +654,29 @@ impl Shared {
     /// [from, to] 之間的所有行程(自己的 + 寫到 Google 還在同步中的 + 訂閱的), 依開始時間排序
     pub fn occurrences(&self, from: NaiveDate, to: NaiveDate) -> Vec<Occurrence> {
         let mut out = self.local_occurrences(from, to);
-        let pending = self.pending_events();
-        if !pending.is_empty() {
-            out.extend(expand(&pending, Some(&self.google_source()), from, to));
-        }
+        let pending = self.pending_list();
+        let gsrc = self.google_source();
+        let full: Vec<Event> =
+            pending.iter().filter(|x| x.kind == google::Kind::Full).map(|x| x.event.clone()).collect();
+        out.extend(expand(&full, Some(&gsrc), from, to));
+        // 訂閱裡先不顯示的(改了時間、刪掉了), 先換掉文字的(改了標題…)
+        let hidden: std::collections::HashSet<&str> =
+            pending.iter().filter(|x| x.kind != google::Kind::Text).map(|x| x.event.id.as_str()).collect();
+        let text: HashMap<&str, &Event> =
+            pending.iter().filter(|x| x.kind == google::Kind::Text).map(|x| (x.event.id.as_str(), &x.event)).collect();
+        // 可以在這裡改的: 設定了寫回、而且是那本 Google 日曆的訂閱
+        let editable = self.0.google.lock().unwrap().is_some();
         let st = self.0.state.lock().unwrap();
         for sub in self.subs() {
             let Some(s) = st.get(&sub.name) else { continue };
+            let google = editable && sub.name == gsrc;
             for ev in &s.events {
+                if hidden.contains(ev.uid.as_str()) {
+                    continue;
+                }
+                let t = text.get(ev.uid.as_str());
+                let rule = if google { google::rule_of(ev) } else { Ok(None) };
+                let base = google.then(|| event_of(ev, rule.clone().ok().flatten()));
                 for start in ics::occurrences(ev, from, to) {
                     let len = ev.end.map_or(Duration::zero(), |e| e - ev.start);
                     // 整天: 結束是最後一天(含)
@@ -536,17 +684,20 @@ impl Shared {
                     out.push(Occurrence {
                         id: ev.uid.clone(),
                         source: sub.name.clone(),
-                        title: ev.title.clone(),
+                        title: t.map_or(&ev.title, |t| &t.title).clone(),
                         start: fmt_when(start, ev.all_day),
                         end: end.filter(|e| *e > start).map(|e| fmt_when(e, ev.all_day)),
                         all_day: ev.all_day,
-                        location: ev.location.clone(),
-                        notes: ev.description.clone(),
+                        location: t.map_or(&ev.location, |t| &t.location).clone(),
+                        notes: t.map_or(&ev.description, |t| &t.notes).clone(),
                         holiday: ev.all_day && ev.description.contains("國定假日"),
-                        pending: false,
-                        repeat: None,
+                        pending: t.is_some(),
+                        google,
+                        custom_repeat: google && rule.is_err(),
+                        repeat: rule.clone().ok().flatten(),
                         remind: None,
-                        origin: None,
+                        // 重複的: 編輯時改整個系列(系列原本的開始/結束)
+                        origin: base.as_ref().filter(|_| ev.rrule.is_some()).map(|b| (b.start.clone(), b.end.clone())),
                     });
                 }
             }
@@ -1003,6 +1154,78 @@ mod tests {
         assert!(!dir.join(google::CONFIG_FILE).exists());
         c.add(input("x", "2026-12-21", None)).unwrap();
         assert_eq!(c.list().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edit_google_events() {
+        let dir = std::env::temp_dir().join(format!("cng6-cal4-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gurl = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-x/basic.ics";
+        std::fs::write(dir.join(SUBS_FILE), format!(r#"[{{"name":"me","url":"{gurl}"}}]"#)).unwrap();
+        let c = Shared::with_path(dir.join("c.json"));
+        let ics = |title: &str, start: &str, with_g2: bool| {
+            let g2 = format!(
+                "BEGIN:VEVENT\nUID:g2@google.com\nDTSTART:{start}\nDTEND:20261220T110000\nSUMMARY:{title}\nEND:VEVENT\n"
+            );
+            format!(
+                "BEGIN:VCALENDAR\n{}BEGIN:VEVENT\nUID:g3@google.com\nDTSTART;VALUE=DATE:20261221\nRRULE:FREQ=WEEKLY;INTERVAL=2\nSUMMARY:隔週\nEND:VEVENT\nEND:VCALENDAR\n",
+                if with_g2 { g2 } else { String::new() }
+            )
+        };
+        c.store("me", gurl, ics("開會", "20261220T100000", true));
+        let day = |s: &str| c.occurrences(d(s), d(s));
+        // 沒設定寫回: 唯讀
+        assert!(!day("2026-12-20")[0].google);
+        let fake = |reply: &'static str| {
+            let (url, h) = google::tests::fake_script(reply);
+            *c.0.google.lock().unwrap() =
+                Some(google::Config { url, secret: "s3cret-words".into(), calendar: "me".into() });
+            h
+        };
+        let posted =
+            |h: std::thread::JoinHandle<String>| serde_json::from_str::<serde_json::Value>(&h.join().unwrap()).unwrap();
+        let h = fake(r#"{"ok":true}"#);
+        let o = day("2026-12-20");
+        assert_eq!((o[0].google, o[0].custom_repeat, o[0].origin.is_none()), (true, false, true));
+        assert!(day("2026-12-21")[0].custom_repeat);
+        // 只改標題: 不動時間與提醒; 訂閱更新前先顯示新標題
+        c.update("g2@google.com", Input { title: Some("開會(改)".into()), ..Default::default() }).unwrap();
+        let p = posted(h);
+        assert_eq!((p["op"].as_str(), p["id"].as_str()), (Some("update"), Some("g2@google.com")));
+        assert_eq!((p["event"]["setTime"].as_bool(), p["event"]["keepRemind"].as_bool()), (Some(false), Some(true)));
+        let o = day("2026-12-20");
+        assert_eq!(
+            (o.len(), o[0].title.as_str(), o[0].pending, o[0].start.as_str()),
+            (1, "開會(改)", true, "2026-12-20 10:00")
+        );
+        c.store("me", gurl, ics("開會(改)", "20261220T100000", true));
+        assert!(!day("2026-12-20")[0].pending);
+        // 改時間: 用改過的取代, 訂閱更新後拿掉
+        let h = fake(r#"{"ok":true}"#);
+        c.update("g2@google.com", Input { start: Some("2026-12-20 09:00".into()), ..Default::default() }).unwrap();
+        assert_eq!(posted(h)["event"]["setTime"], true);
+        let o = day("2026-12-20");
+        assert_eq!(
+            (o.len(), o[0].start.as_str(), o[0].end.as_deref()),
+            (1, "2026-12-20 09:00", Some("2026-12-20 11:00"))
+        );
+        c.store("me", gurl, ics("開會(改)", "20261220T090000", true));
+        assert!(!day("2026-12-20")[0].pending);
+        // 規則表示不了的重複: 不能改時間
+        assert!(c.update("g3@google.com", Input { start: Some("2026-12-22".into()), ..Default::default() }).is_err());
+        // 刪除: 先不顯示, 訂閱裡沒有了就拿掉
+        let h = fake(r#"{"ok":true}"#);
+        c.remove("g2@google.com").unwrap();
+        assert_eq!(posted(h)["op"], "delete");
+        assert!(day("2026-12-20").is_empty());
+        c.store("me", gurl, ics("", "", false));
+        assert!(c.pending_list().is_empty());
+        // 舊版的 Apps Script
+        let h = fake(r#"{"ok":false,"error":"不支援的動作 update"}"#);
+        let e = c.update("g3@google.com", Input { title: Some("x".into()), ..Default::default() }).unwrap_err();
+        h.join().unwrap();
+        assert!(e.contains("舊版"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
