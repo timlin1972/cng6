@@ -432,12 +432,19 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(files)
 }
 
+async fn backup_status() -> Response {
+    let v = crate::plugins::backup::status(chrono::Local::now().timestamp());
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(v)).into_response()
+}
+
 /// 整個網站(首頁、各 plugin 的 API), 外面包一層登入檢查
 fn build_app(state: &AppState, auth: super::auth::Shared) -> Router {
     let api = Router::new()
         .route("/api/system", get(sysmon::snapshot))
         .route("/api/system/stream", get(sysmon::stream))
-        .with_state(SysMon::spawn());
+        .with_state(SysMon::spawn())
+        // 備份狀態(utils/backup.sh 寫的狀態檔)
+        .route("/api/backup", get(backup_status));
     let cluster = Router::new()
         .route("/api/cluster", get(cluster_api::info))
         .route("/api/cluster/clip", post(cluster_api::clip))

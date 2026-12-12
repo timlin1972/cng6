@@ -15,6 +15,9 @@
 #             RESTIC_PASSWORD_FILE=$HOME/.config/cng6-backup/password
 #   password  備份庫的密碼。一定要另外存一份(密碼管理器): 這台壞掉時沒有它就解不開備份
 #
+# 每次備份(與 auto 連不到備份機器時)把結果寫到 data/backup-status.json, 網站的「系統」視窗顯示,
+# 太久沒有成功時推播提醒。
+#
 # 備份內容: data/、settings.conf、library/, 再加上這台的系統設定(crontab、sudoers、Claude Code 設定),
 # 以後換機器可以對照。可以重新產生的快取不備份。
 # library 的位置可以用 *.dir 設定改到別處: 改了以後要把新的位置加進 PATHS。
@@ -24,6 +27,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONF="$HOME/.config/cng6-backup"
 STATE="$HOME/.cache/cng6"
 STAMP="$STATE/backup-last"
+# 給網站看的狀態(不含密碼)
+STATUS="$ROOT/data/backup-status.json"
 # 系統設定先複製到這裡再備份(固定位置, restic 才能和上一次比對)
 EXTRA="$STATE/backup-system"
 MIN_AGE_H=20
@@ -43,6 +48,29 @@ set +a
 SFTP_OPT=(-o "sftp.args=-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30")
 
 restic_() { restic "${SFTP_OPT[@]}" "$@"; }
+
+# 寫狀態檔: write_status 結果(running|ok|error|unreachable) [訊息] [這次新增] [快照數]
+# 沒給的欄位沿用上一次的(例如連不到時, 快照數還是上次的)
+write_status() {
+    local prev='{}' ok_at=null
+    [ -f "$STATUS" ] && prev="$(cat "$STATUS" 2>/dev/null)"
+    [ -f "$STAMP" ] && ok_at="$(cat "$STAMP")"
+    command -v jq >/dev/null || return 0
+    # 舊的狀態檔壞掉時當作空的
+    printf '%s' "$prev" | jq -Rsc \
+        --arg result "$1" --arg msg "${2:-}" --arg added "${3:-}" --arg snaps "${4:-}" \
+        --argjson now "$(date +%s)" --argjson ok_at "$ok_at" \
+        --arg repo "${RESTIC_REPOSITORY#sftp:}" '
+        ((try fromjson catch {}) // {}) + {result: $result, message: $msg, tried_at: $now, ok_at: $ok_at, repo: $repo}
+        + (if $added != "" then {added: $added} else {} end)
+        + (if $snaps != "" then {snapshots: ($snaps | tonumber)} else {} end)
+    ' > "$STATUS.tmp" 2>/dev/null && mv "$STATUS.tmp" "$STATUS" || rm -f "$STATUS.tmp"
+}
+
+# restic 輸出裡的錯誤(Fatal: …), 沒有就最後一行
+error_of() {
+    grep -m1 -iE 'fatal|error' "$1" || grep -v '^\s*$' "$1" | tail -1
+}
 
 # sftp:user@host:path 裡的 user@host
 remote_host() {
@@ -86,7 +114,10 @@ backup() {
         log "另一個備份正在執行"
         return 0
     fi
+    write_status running "備份中"
     collect_system
+    local out
+    out="$(mktemp)"
     # 用完整路徑, 還原出來的位置才一目了然(restore --target X 會得到 X/home/…/cng6/data)
     local paths=("$ROOT/data" "$ROOT/settings.conf" "$ROOT/library" "$EXTRA")
     log "備份到 $RESTIC_REPOSITORY"
@@ -94,10 +125,27 @@ backup() {
         --exclude "$ROOT/data/photo-thumbs" \
         --exclude "$ROOT/data/calendar-cache" \
         --exclude '.tls-renew.*' \
-        "${paths[@]}" || return 1
+        --exclude "$STATUS" --exclude "$STATUS.tmp" \
+        "${paths[@]}" 2>&1 | tee "$out"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        write_status error "備份失敗: $(error_of "$out")"
+        rm -f "$out"
+        return 1
+    fi
+    # 「Added to the repository: 22.123 KiB (8.1 KiB stored)」
+    local added
+    added="$(sed -n 's/^Added to the repository: \([^(]*\).*/\1/p' "$out" | sed 's/ *$//')"
     log "清除舊版本(保留 7 天、4 週、6 個月)"
-    restic_ forget --prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6 || return 1
+    if ! restic_ forget --prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6 > "$out" 2>&1; then
+        cat "$out"
+        write_status error "清除舊版本失敗: $(error_of "$out")" "$added"
+        rm -f "$out"
+        return 1
+    fi
+    cat "$out"
+    rm -f "$out"
     date +%s > "$STAMP"
+    write_status ok "" "$added" "$(restic_ snapshots --json 2>/dev/null | jq length 2>/dev/null)"
     log "備份完成"
 }
 
@@ -107,16 +155,22 @@ main() {
         "")
             if ! reachable; then
                 log "連不到 $(remote_host)"
+                write_status unreachable "連不到 $(remote_host)"
                 exit 1
             fi
             backup
             ;;
         auto)
             if [ -f "$STAMP" ] && [ $(( $(date +%s) - $(cat "$STAMP") )) -lt $(( MIN_AGE_H * 3600 )) ]; then
+                # 剛更新、還沒有狀態檔: 先寫一份(上次成功的時間從 STAMP 來)
+                [ -f "$STATUS" ] || write_status ok
                 exit 0
             fi
-            # 對方沒開機是常態, 不記錄; 下個小時再試
-            reachable || exit 0
+            # 對方沒開機是常態, 不寫到記錄檔; 狀態檔記一下(網站顯示「最後檢查」), 下個小時再試
+            if ! reachable; then
+                write_status unreachable "連不到 $(remote_host)"
+                exit 0
+            fi
             backup
             ;;
         status)
