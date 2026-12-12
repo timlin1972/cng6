@@ -4,6 +4,10 @@
 // - 刪除 = 移到資源回收桶, 可以還原
 // - PC: 右鍵選單、拖放上傳、拖到資料夾搬移(按住 Ctrl 複製)、快速鍵
 // - 手機: 點一下開啟, 長按進入選取, 每列的「⋯」有完整選單
+// - 雙欄(電腦): 工具列的按鈕切換; 兩邊各自瀏覽, F5 複製到另一邊、F6 搬到另一邊, 也可以直接拖過去
+// - 其他機器: 側邊欄「機器」切到 cluster 裡的另一台(透過 cluster 的加密 MQTT 轉送);
+//   不同機器之間的複製 / 搬移由瀏覽器下載再上傳(一個檔案最多 100 MB)
+// - 網路磁碟: 側邊欄「連線網路磁碟」掛上 Samba(Windows 共用資料夾), 連上後就是一個根目錄
 "use strict";
 
 const FilesApp = (() => {
@@ -28,7 +32,14 @@ const FilesApp = (() => {
     drive: svg(`<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M11 12h6"/>`),
     close: svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
     check: svg(`<path d="M5 12l5 5 9-10"/>`),
+    net: svg(`<rect x="3" y="4" width="18" height="8" rx="2"/><path d="M7 8h.01M12 12v4M5 20h14M12 16v4"/>`),
+    plus: svg(`<path d="M12 5v14M5 12h14"/>`),
+    machine: svg(`<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>`),
+    dual: svg(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>`),
   };
+  const nodeBase = (name) => `/api/cluster/node/${encodeURIComponent(name)}`;
+  /** 跨機器時一個檔案的上限(cluster 轉送的限制) */
+  const CROSS_LIMIT = 100 * 1024 * 1024;
   // 檔案類型圖示
   const TYPE_ICON = {
     dir: { color: "#5ac8fa", d: `<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" stroke="none"/>` },
@@ -153,11 +164,12 @@ const FilesApp = (() => {
 
   // ======================================================================
   // base: 操作別台時的 API 前綴(例如 /api/cluster/node/pi4), node: 那台的名稱
-  function mount(el, { device = "pc", base = "", node = null } = {}) {
+  // ctl: 檔案 App 自己的視窗才有(雙欄、切換機器), cluster 裡看別台時沒有
+  function mountPane(el, { device = "pc", base = "", node = null, prefKey: pk = null, ctl = null } = {}) {
     const mobile = device === "mobile";
     el.classList.add("fm-root", mobile ? "fm-mobile" : "fm-pc");
     el.tabIndex = -1;
-    const prefKey = node ? `${PREF_KEY}:${node}` : PREF_KEY;
+    const prefKey = pk || (node ? `${PREF_KEY}:${node}` : PREF_KEY);
     const pref = loadPref(prefKey);
     let roots = [];
     let root = pref.root || 0;
@@ -195,6 +207,7 @@ const FilesApp = (() => {
               <label class="fm-ib" title="上傳">${ICON.upload}<input type="file" multiple hidden></label>
               <button class="fm-ib" data-act="del" title="刪除選取的項目(移到回收桶)" disabled>${ICON.trash}</button>
               <button class="fm-ib" data-act="more" title="更多">${ICON.more}</button>
+              ${ctl && !mobile ? `<button class="fm-ib fm-dual-btn ${ctl.dual() ? "on" : ""}" data-act="dual" title="雙欄(兩個面板)">${ICON.dual}</button>` : ""}
             </div>
           </header>
           <div class="fm-selbar" hidden></div>
@@ -333,18 +346,37 @@ const FilesApp = (() => {
 
     function renderSide() {
       side.replaceChildren();
-      if (!mobile) side.append(h("div", "fm-side-title", "位置"));
-      roots.forEach((r, i) => {
+      if (!mobile) side.append(h("div", "fm-side-title", node ? `位置(${node})` : "位置"));
+      const rootItem = (r, i) => {
         const b = h("button", `fm-side-item ${mode === "files" && i === root ? "on" : ""}`);
-        b.innerHTML = i === 0 ? ICON.home : ICON.drive;
+        b.innerHTML = r.net ? ICON.net : i === 0 ? ICON.home : ICON.drive;
         b.append(h("span", null, r.name));
-        b.title = r.path;
+        b.title = r.net ? `${r.name}${r.ok ? "" : "(沒有連上, 點一下連線)"}` : r.path;
         if (!r.ok) b.classList.add("off");
-        b.addEventListener("click", () => go(i, ""));
+        b.addEventListener("click", async () => {
+          // 沒連上的網路磁碟: 先連線
+          if (r.net && !r.ok && !(await smbOp({ op: "connect", id: r.net }))) return;
+          go(i, "");
+        });
+        if (r.net) {
+          b.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            netMenu(r, e.clientX, e.clientY);
+          });
+        }
         dropTarget(b, () => ({ root: i, path: "" }));
-        side.append(b);
-      });
-      const t = h("button", `fm-side-item ${mode === "trash" ? "on" : ""}`);
+        return b;
+      };
+      roots.forEach((r, i) => !r.net && side.append(rootItem(r, i)));
+      const nets = roots.map((r, i) => [r, i]).filter(([r]) => r.net);
+      if (!mobile) side.append(h("div", "fm-side-title", "網路磁碟"));
+      for (const [r, i] of nets) side.append(rootItem(r, i));
+      const add = h("button", "fm-side-item fm-side-add");
+      add.innerHTML = ICON.plus;
+      add.append(h("span", null, mobile ? "網路磁碟" : "連線網路磁碟…"));
+      add.addEventListener("click", () => smbDialog());
+      side.append(add);
+      const t = h("button", `fm-side-item fm-side-trash ${mode === "trash" ? "on" : ""}`);
       t.innerHTML = ICON.trash;
       t.append(h("span", null, "資源回收桶"));
       t.addEventListener("click", showTrash);
@@ -361,12 +393,173 @@ const FilesApp = (() => {
         const d = dragData(e);
         if (!d) return;
         e.preventDefault();
+        if ((d.base || "") !== base) return toast("請到那台機器的資源回收桶刪除", false);
         trashPaths(
           d.root,
           d.names.map((n) => join(d.dir, n)),
         );
       });
       side.append(t);
+      // 機器: 這台與 cluster 裡上線的其他台
+      if (ctl && machines.length) {
+        if (!mobile) side.append(h("div", "fm-side-title", "機器"));
+        for (const m of [{ name: null, label: "這台" }, ...machines.map((n) => ({ name: n, label: n }))]) {
+          const b = h("button", `fm-side-item fm-side-machine ${(m.name || null) === (node || null) ? "on" : ""}`);
+          b.innerHTML = ICON.machine;
+          b.append(h("span", null, m.label));
+          b.title = m.name ? `看 ${m.name} 的檔案(透過 cluster)` : "這台的檔案";
+          b.addEventListener("click", () => (m.name || null) !== (node || null) && ctl.setNode(m.name));
+          side.append(b);
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------- 其他機器
+    /** cluster 裡上線的其他機器(名稱) */
+    let machines = [];
+    async function loadMachines() {
+      if (!ctl) return;
+      try {
+        const s = await req("/api/cluster");
+        const names = s.connected ? (s.nodes || []).filter((n) => !n.me && n.online && !n.stale).map((n) => n.name) : [];
+        // 現在看的那台離線了也留著(才切得回來)
+        if (node && !names.includes(node)) names.push(node);
+        machines = names;
+      } catch {
+        machines = node ? [node] : [];
+      }
+      if (!closed) renderSide();
+    }
+
+    // ---------------------------------------------------------------- 網路磁碟
+    async function smbOp(body, quiet = false) {
+      try {
+        if (body.op === "connect") toast("連線中…");
+        const r = await post(`${base}/api/files/smb`, body);
+        if (!quiet && r.message) toast(r.message);
+        await loadRoots();
+        return r;
+      } catch (e) {
+        toast(e.message, false);
+        await loadRoots();
+        return null;
+      }
+    }
+    function netMenu(r, x, y) {
+      menu(
+        [
+          r.ok ? { label: "中斷連線", run: () => smbOp({ op: "disconnect", id: r.net }) } : { label: "連線", run: () => smbOp({ op: "connect", id: r.net }) },
+          { label: "編輯…", run: () => smbDialog(r.net) },
+          "-",
+          {
+            label: "移除這個網路磁碟",
+            danger: true,
+            run: async () => {
+              if (await dialog({ title: `移除「${r.name}」?`, text: "只是中斷連線、刪掉設定, 網路上的檔案不會動。", okText: "移除", danger: true })) {
+                if (root === roots.indexOf(r)) await go(0, "");
+                smbOp({ op: "remove", id: r.net });
+              }
+            },
+          },
+        ],
+        x,
+        y,
+      );
+    }
+    /** 新增 / 編輯網路磁碟的視窗 */
+    async function smbDialog(id = null) {
+      let cur = {};
+      if (id != null) {
+        try {
+          cur = ((await req(`${base}/api/files/smb`)).conns || []).find((c) => c.id === id) || {};
+        } catch (e) {
+          return toast(e.message, false);
+        }
+      }
+      const wrap = h("div", "fm-modal");
+      const box = h("div", "fm-dialog fm-smb");
+      box.append(h("h3", null, id != null ? "編輯網路磁碟" : "連線網路磁碟"));
+      box.append(h("p", null, "Samba / Windows 共用資料夾 / NAS。連上之後在左邊多一個位置, 可以直接複製、搬移、預覽。"));
+      const field = (label, value = "", attrs = {}) => {
+        const l = h("label", "fm-field");
+        l.append(h("span", null, label));
+        const inp = h("input", "fm-input");
+        inp.value = value;
+        inp.spellcheck = false;
+        inp.autocapitalize = "off";
+        Object.assign(inp, attrs);
+        l.append(inp);
+        box.append(l);
+        return inp;
+      };
+      const host = field("主機", cur.host, { placeholder: "nas.local、192.168.1.10 或 \\\\nas\\分享" });
+      const share = field("分享名稱", cur.share, { placeholder: "例如 public、photos" });
+      const listBtn = h("button", "fm-btn", "列出分享");
+      listBtn.type = "button";
+      share.parentElement.append(listBtn);
+      const shares = h("div", "fm-smb-list");
+      box.append(shares);
+      const user = field("帳號", cur.user, { placeholder: "空白 = 訪客", autocomplete: "off" });
+      const pass = field("密碼", "", { type: "password", autocomplete: "new-password", placeholder: cur.has_password ? "不變(留空)" : "" });
+      const domain = field("網域(通常不用填)", cur.domain, { placeholder: "WORKGROUP" });
+      const name = field("顯示名稱(可以不填)", cur.name);
+      const msg = h("p", "fm-smb-msg");
+      box.append(msg);
+      const btns = h("div", "fm-dialog-btns");
+      const cancel = h("button", "fm-btn", "取消");
+      const ok = h("button", "fm-btn primary", id != null ? "儲存並重新連線" : "連線");
+      btns.append(cancel, ok);
+      box.append(btns);
+      wrap.append(box);
+      el.append(wrap);
+      const done = () => {
+        wrap.remove();
+        el.focus();
+      };
+      const body = () => ({ host: host.value, share: share.value, user: user.value, password: pass.value, domain: domain.value, name: name.value });
+      cancel.addEventListener("click", done);
+      wrap.addEventListener("click", (e) => e.target === wrap && done());
+      box.addEventListener("keydown", (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") done();
+        else if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") ok.click();
+      });
+      listBtn.addEventListener("click", async () => {
+        listBtn.disabled = true;
+        shares.textContent = "讀取中…";
+        try {
+          const r = await post(`${base}/api/files/smb`, { op: "shares", ...body() });
+          shares.replaceChildren();
+          if (!r.shares.length) shares.textContent = "沒有看到分享(可能要先填帳號密碼)";
+          for (const n of r.shares) {
+            const b = h("button", "fm-chip", n);
+            b.type = "button";
+            b.addEventListener("click", () => (share.value = n));
+            shares.append(b);
+          }
+        } catch (e) {
+          shares.textContent = e.message;
+        }
+        listBtn.disabled = false;
+      });
+      ok.addEventListener("click", async () => {
+        ok.disabled = true;
+        msg.textContent = "連線中…(主機沒回應最多等 25 秒)";
+        msg.classList.remove("err");
+        try {
+          const r = await post(`${base}/api/files/smb`, { op: id != null ? "update" : "add", id: id ?? 0, ...body() });
+          done();
+          toast(r.message);
+          await loadRoots();
+          const i = id != null ? roots.findIndex((x) => x.net === id) : roots.findIndex((x) => x.net === r.id);
+          if (i >= 0) go(i, "");
+        } catch (e) {
+          msg.textContent = e.message;
+          msg.classList.add("err");
+          ok.disabled = false;
+        }
+      });
+      setTimeout(() => host.focus(), 30);
     }
 
     async function go(r, p, { push = true } = {}) {
@@ -680,12 +873,6 @@ const FilesApp = (() => {
       } catch {
         return null;
       }
-      // 別台機器的檔案(叢集裡另一個檔案視窗)不能直接搬過來
-      if (d && (d.base || "") !== base) {
-        e.preventDefault();
-        toast("不能在不同機器之間拖放, 請先下載再上傳", false);
-        return null;
-      }
       return d;
     }
     /** 可以放東西進去的地方(資料夾、路徑、側邊欄) */
@@ -846,14 +1033,14 @@ const FilesApp = (() => {
       render();
     }
 
-    // 剪貼簿只能在同一台機器裡貼上
-    const myClip = () => (clipboard && clipboard.base === base ? clipboard : null);
+    // 別台的也可以貼上(由瀏覽器下載再上傳)
+    const myClip = () => clipboard;
 
     async function paste() {
       if (!myClip()) return;
       const c = clipboard;
       // 剪下再貼回同一個資料夾: 什麼都不用做
-      if (c.mode === "cut" && c.root === root && c.dir === path) {
+      if (c.mode === "cut" && (c.base || "") === base && c.root === root && c.dir === path) {
         clipboard = null;
         return render();
       }
@@ -995,11 +1182,119 @@ const FilesApp = (() => {
     }
 
     async function transfer(kind, src, to) {
+      const sb = src.base || "";
+      const tb = to.base ?? base;
+      if (sb !== tb) return crossTransfer(kind, src, { ...to, base: tb });
+      if (tb !== base) {
+        // 目的地是另一個面板(同一台但不是這個視窗的機器)
+        const res = await opAt(tb, { op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path });
+        if (res) refresh(true);
+        return res;
+      }
       if (src.root === to.root && src.dir === to.path && kind === "move") return null;
       toast(`${kind === "move" ? "搬移" : "複製"}中…`);
       const res = await op({ op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path });
       if (res) refresh(true);
       return res;
+    }
+
+    async function opAt(b, body) {
+      try {
+        const res = await post(`${b}/api/files/op`, body);
+        report(res);
+        if (!b) changed(el);
+        ctl?.other()?.refresh();
+        return res;
+      } catch (e) {
+        toast(e.message, false);
+        return null;
+      }
+    }
+
+    /** 不同機器之間: 瀏覽器從來源下載, 再上傳到目的地(資料夾一層一層建); 搬移 = 全部成功後刪掉來源 */
+    async function crossTransfer(kind, src, to) {
+      const sb = src.base || "";
+      const tb = to.base || "";
+      const list = async (b, r, p) => (await req(`${b}/api/files/list?${qs({ root: r, path: p })}`)).entries;
+      const errors = [];
+      let files = 0;
+      let bytes = 0;
+      const uniqueIn = (names, n) => {
+        if (!names.has(n)) return n;
+        const dot = n.lastIndexOf(".");
+        const [stem, ext] = dot > 0 ? [n.slice(0, dot), n.slice(dot)] : [n, ""];
+        for (let i = 2; ; i++) if (!names.has(`${stem} (${i})${ext}`)) return `${stem} (${i})${ext}`;
+      };
+      async function copyFile(e, from, toDir) {
+        if (e.size > CROSS_LIMIT) throw new Error(`${e.name}: 超過 100 MB, 不同機器之間不能直接傳`);
+        toast(`${kind === "move" ? "搬移" : "複製"}中… ${files + 1}: ${e.name}`);
+        const r = await fetch(`${sb}/files/raw?${qs({ root: src.root, path: from })}`);
+        if (!r.ok) throw new Error(`${e.name}: 無法讀取(${r.status})`);
+        const blob = await r.blob();
+        const u = await fetch(`${tb}/api/files/upload?${qs({ root: to.root, path: toDir, name: e.name })}`, { method: "PUT", body: blob });
+        if (!u.ok) throw new Error(`${e.name}: ${(await u.text()) || u.status}`);
+        files++;
+        bytes += blob.size;
+      }
+      async function copyDir(name, from, toDir, taken) {
+        const n = uniqueIn(taken, name);
+        await post(`${tb}/api/files/op`, { op: "mkdir", root: to.root, path: toDir, name: n });
+        const dst = join(toDir, n);
+        for (const e of await list(sb, src.root, from)) {
+          if (e.dir) await copyDir(e.name, join(from, e.name), dst, new Set());
+          else await copyFile(e, join(from, e.name), dst);
+        }
+      }
+      let srcEntries;
+      let dstNames;
+      try {
+        srcEntries = await list(sb, src.root, src.dir);
+        dstNames = new Set((await list(tb, to.root, to.path)).map((e) => e.name));
+      } catch (e) {
+        toast(e.message, false);
+        return null;
+      }
+      const done = [];
+      for (const name of src.names) {
+        const e = srcEntries.find((x) => x.name === name);
+        if (!e) {
+          errors.push(`${name}: 找不到`);
+          continue;
+        }
+        try {
+          if (e.dir) await copyDir(name, join(src.dir, name), to.path, dstNames);
+          else await copyFile(e, join(src.dir, name), to.path);
+          done.push(name);
+        } catch (err) {
+          errors.push(err.message);
+        }
+      }
+      // 搬移: 成功的才刪掉來源(移到那台的回收桶)
+      if (kind === "move" && done.length) {
+        try {
+          await post(`${sb}/api/files/op`, { op: "trash", root: src.root, paths: done.map((n) => join(src.dir, n)) });
+        } catch (err) {
+          errors.push(`無法刪除來源: ${err.message}`);
+        }
+      }
+      const mb = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
+      report({ message: `已${kind === "move" ? "搬移" : "複製"} ${done.length} 項(${files} 個檔案, ${mb})`, errors });
+      if (!base) changed(el);
+      refresh(true);
+      ctl?.other()?.refresh();
+      return done.length ? { ok: true } : null;
+    }
+
+    /** 雙欄: 選取的項目複製 / 搬到另一邊目前的資料夾 */
+    function toOther(kind) {
+      const o = ctl?.other();
+      if (!o) return;
+      const names = selectedEntries().map((e) => e.name);
+      if (!names.length) return toast("先選取要" + (kind === "move" ? "搬移" : "複製") + "的項目", false);
+      const loc = o.loc();
+      if (loc.mode !== "files") return toast("另一邊在看資源回收桶", false);
+      if (loc.base === base && loc.root === root && loc.path === path) return toast("兩邊是同一個資料夾", false);
+      transfer(kind, { base, root, dir: path, names }, { base: loc.base, root: loc.root, path: loc.path });
     }
 
     function rawUrl(e, dl = false) {
@@ -1078,6 +1373,8 @@ const FilesApp = (() => {
           !many && !e.dir && kind !== "archive" && { label: "壓縮下載", run: () => download([e]) },
           !many && extOf(e.name) === "zip" && { label: "解壓縮到這裡", run: () => unzip(e) },
           "-",
+          ctl?.other() && { label: "複製到另一邊", run: () => toOther("copy"), hint: "F5" },
+          ctl?.other() && { label: "搬到另一邊", run: () => toOther("move"), hint: "F6" },
           { label: "移動到…", run: () => moveTo("move"), hint: "Ctrl+M" },
           { label: "複製到…", run: () => moveTo("copy") },
           { label: "複製", run: () => setClipboard("copy"), hint: "Ctrl+C" },
@@ -1113,6 +1410,7 @@ const FilesApp = (() => {
           { label: "全選", run: selectAll, hint: "Ctrl+A" },
           { label: showHidden ? "不顯示隱藏檔" : "顯示隱藏檔", run: toggleHidden, hint: "Ctrl+H" },
           { label: "重新整理", run: () => refresh(true) },
+          ctl && !mobile && { label: ctl.dual() ? "只顯示一個面板" : "顯示兩個面板(雙欄)", run: () => ctl.toggleDual() },
           path && { label: "壓縮下載這個資料夾", run: () => downloadFolder() },
         ],
         x,
@@ -1533,6 +1831,14 @@ const FilesApp = (() => {
     el.querySelector('[data-act="newfile"]').addEventListener("click", newFile);
     el.querySelector('[data-act="del"]').addEventListener("click", () => trashSelected());
     pasteBtn.addEventListener("click", paste);
+    el.querySelector('[data-act="dual"]')?.addEventListener("click", () => ctl.toggleDual());
+    if (ctl) {
+      ctl.api = {
+        loc: () => ({ base, root, path, mode }),
+        refresh: () => !closed && refresh(true),
+        focus: () => el.focus(),
+      };
+    }
     el.querySelector('[data-act="more"]').addEventListener("click", (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       if (mode === "trash") return trashMenu(r.left, r.bottom);
@@ -1617,6 +1923,8 @@ const FilesApp = (() => {
       if (e.key === "Enter" && sel.length === 1) open(sel[0]);
       else if (e.key === "Delete" && sel.length) trashSelected();
       else if (e.key === "F2" && sel.length === 1) rename(sel[0]);
+      else if ((e.key === "F5" || e.key === "F6") && ctl?.other()) toOther(e.key === "F5" ? "copy" : "move");
+      else if (e.key === "Tab" && ctl?.other()) ctl.other().focus();
       else if (e.key === "Backspace" || (e.altKey && e.key === "ArrowUp")) path && go(root, parentOf(path));
       else if (e.altKey && e.key === "ArrowLeft") back();
       else if (e.altKey && e.key === "ArrowRight") forward();
@@ -1674,6 +1982,7 @@ const FilesApp = (() => {
     window.addEventListener("cng6-files-changed", onChanged);
 
     (async () => {
+      loadMachines();
       await loadRoots();
       if (!base && pendingOpen) await takeOpen();
       else if (roots.length) await go(root, path, { push: false });
@@ -1686,6 +1995,75 @@ const FilesApp = (() => {
       window.removeEventListener("cng6-files-changed", onChanged);
       document.removeEventListener("visibilitychange", onVisible);
     };
+  }
+
+  // ======================================================================
+  // 檔案 App 的視窗: 一個或兩個面板(雙欄), 每個面板可以切到 cluster 裡的另一台
+  const LAYOUT_KEY = "cng6.files.layout";
+  function mount(el, opts = {}) {
+    const { device = "pc", base = "", node = null } = opts;
+    // cluster 裡看別台: 一個面板, 固定那台
+    if (base || node) return mountPane(el, opts);
+    const mobile = device === "mobile";
+    const lay = { dual: false, nodes: [null, null], ...loadPref(LAYOUT_KEY) };
+    const save = () => savePref(lay, LAYOUT_KEY);
+    el.classList.add("fm-duo");
+    const panes = [null, null];
+    let active = 0;
+    const paint = () => {
+      const dual = lay.dual && !mobile;
+      el.classList.toggle("dual", dual);
+      panes.forEach((p, i) => p && p.host.classList.toggle("fm-active", dual && i === active));
+    };
+    function mountAt(i) {
+      if (panes[i]) {
+        panes[i].cleanup();
+        panes[i].host.remove();
+      }
+      const n = lay.nodes[i] || null;
+      const host = h("div", "fm-pane");
+      if (i === 0) el.prepend(host);
+      else el.append(host);
+      const ctl = {
+        api: null,
+        dual: () => lay.dual && !mobile,
+        toggleDual,
+        other: () => (lay.dual && !mobile ? panes[1 - i]?.ctl.api || null : null),
+        setNode: (name) => {
+          lay.nodes[i] = name || null;
+          save();
+          mountAt(i);
+          panes[i].host.focus();
+        },
+      };
+      const key = `${PREF_KEY}${i ? ":right" : ""}${n ? `:${n}` : ""}`;
+      const cleanup = mountPane(host, { device, base: n ? nodeBase(n) : "", node: n, prefKey: key, ctl });
+      host.addEventListener("focusin", () => {
+        active = i;
+        paint();
+      });
+      panes[i] = { host, cleanup, ctl };
+      paint();
+    }
+    function toggleDual() {
+      lay.dual = !lay.dual;
+      save();
+      if (lay.dual) {
+        mountAt(1);
+        panes[1].host.focus();
+      } else if (panes[1]) {
+        panes[1].cleanup();
+        panes[1].host.remove();
+        panes[1] = null;
+        active = 0;
+        panes[0].host.focus();
+      }
+      el.querySelectorAll(".fm-dual-btn").forEach((b) => b.classList.toggle("on", lay.dual));
+      paint();
+    }
+    mountAt(0);
+    if (lay.dual && !mobile) mountAt(1);
+    return () => panes.forEach((p) => p && p.cleanup());
   }
 
   return { mount, openAt, openTrash, changed };

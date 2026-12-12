@@ -11,6 +11,8 @@
 //! - `GET  /api/files/trash`              → 回收桶
 //! - `GET  /files/raw?root&path[&dl=1]`   → 檔案內容(預覽 / 下載, 支援 Range)
 //! - `GET  /files/zip?root&path&names`    → 壓縮下載(邊壓邊送)
+//! - `GET  /api/files/smb`                → 網路磁碟(沒有密碼)
+//! - `POST /api/files/smb {op, id?, ...}` → op: add | update | remove | connect | disconnect | shares(列出主機上的分享)
 //!
 //! 會修改檔案的操作都記錄到 Message 面板。
 
@@ -31,7 +33,7 @@ use tower_http::services::ServeFile;
 
 use super::server::Peer;
 use crate::plugins::books::txt;
-use crate::plugins::files::{Shared, fsops, trash};
+use crate::plugins::files::{Kind, Shared, fsops, smb, trash};
 
 #[derive(Clone)]
 pub struct FilesState {
@@ -65,7 +67,7 @@ pub struct Loc {
 impl FilesState {
     /// 根目錄 + 相對路徑 → 實際路徑(確認在根目錄裡)
     fn resolve(&self, root: usize, path: &str) -> Result<PathBuf, Box<Response>> {
-        let r = self.shared.root(root).ok_or_else(|| Box::new(bad("沒有這個根目錄")))?;
+        let r = self.shared.root_checked(root).map_err(|e| Box::new(bad(e)))?;
         fsops::resolve(&r.path, path).map_err(|e| Box::new(err(StatusCode::NOT_FOUND, e)))
     }
 
@@ -86,16 +88,110 @@ struct RootInfo {
     name: String,
     path: String,
     ok: bool,
+    /// 網路磁碟的 id
+    #[serde(skip_serializing_if = "Option::is_none")]
+    net: Option<u64>,
 }
 
 pub async fn roots(State(st): State<FilesState>) -> Response {
-    let roots: Vec<_> = st
-        .shared
-        .roots()
-        .into_iter()
-        .map(|r| RootInfo { ok: r.path.is_dir(), name: r.name, path: r.path.display().to_string() })
-        .collect();
-    Json(roots).into_response()
+    let r = blocking(move || {
+        st.shared
+            .roots_with_kind()
+            .into_iter()
+            .map(|(r, k)| {
+                let (ok, net) = match k {
+                    Kind::Local => (r.path.is_dir(), None),
+                    Kind::Net(id, on) => (on, Some(id)),
+                };
+                RootInfo { ok, net, name: r.name, path: r.path.display().to_string() }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    match r {
+        Ok(roots) => ([(header::CACHE_CONTROL, "no-store")], Json(roots)).into_response(),
+        Err(r) => *r,
+    }
+}
+
+// ---------------------------------------------------------------- 網路磁碟
+
+pub async fn smb_list(State(st): State<FilesState>) -> Response {
+    match blocking(move || st.shared.smb.view()).await {
+        Ok(v) => ([(header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "conns": v }))).into_response(),
+        Err(r) => *r,
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SmbReq {
+    op: String,
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    share: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    domain: String,
+}
+
+pub async fn smb_op(State(st): State<FilesState>, Extension(peer): Extension<Peer>, Json(r): Json<SmbReq>) -> Response {
+    let st2 = st.clone();
+    let res = blocking(move || {
+        let smb = &st2.shared.smb;
+        let conn = || smb::Conn {
+            id: r.id,
+            name: r.name.clone(),
+            host: r.host.clone(),
+            share: r.share.clone(),
+            user: r.user.clone(),
+            password: r.password.clone(),
+            domain: r.domain.clone(),
+        };
+        let name = |id: u64| smb.view().into_iter().find(|c| c.id == id).map(|c| c.name).unwrap_or_default();
+        match r.op.as_str() {
+            "shares" => smb::list_shares(&conn()).map(|v| (serde_json::json!({ "shares": v }), String::new())),
+            "add" => smb.add(conn()).map(|id| {
+                let n = name(id);
+                (serde_json::json!({ "id": id, "message": format!("已連上 {n}") }), format!("檔案 新增網路磁碟 {n}"))
+            }),
+            "update" => smb.update(r.id, conn()).map(|()| {
+                let n = name(r.id);
+                (serde_json::json!({ "message": format!("已更新 {n}") }), format!("檔案 修改網路磁碟 {n}"))
+            }),
+            "remove" => {
+                let n = name(r.id);
+                smb.remove(r.id).map(|()| {
+                    (serde_json::json!({ "message": format!("已移除 {n}") }), format!("檔案 移除網路磁碟 {n}"))
+                })
+            }
+            "connect" => smb
+                .connect(r.id)
+                .map(|()| (serde_json::json!({ "message": format!("已連上 {}", name(r.id)) }), String::new())),
+            "disconnect" => smb
+                .disconnect(r.id)
+                .map(|()| (serde_json::json!({ "message": format!("已中斷 {}", name(r.id)) }), String::new())),
+            _ => Err("不支援的動作".into()),
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok((v, log))) => {
+            if !log.is_empty() {
+                st.log(&peer, log);
+            }
+            Json(v).into_response()
+        }
+        Ok(Err(e)) => bad(e),
+        Err(r) => *r,
+    }
 }
 
 /// 網頁桌面上的圖示放在這裡(和其他 app 的使用者內容一樣在 `library/` 底下)
@@ -441,7 +537,7 @@ fn file_name(p: &Path) -> String {
 /// 執行操作; 回傳 (結果, 要記錄的訊息)
 fn run_op(st: &FilesState, op: Op) -> Result<(OpResult, String), String> {
     let resolve = |root: usize, path: &str| -> Result<PathBuf, String> {
-        let r = st.shared.root(root).ok_or("沒有這個根目錄")?;
+        let r = st.shared.root_checked(root)?;
         fsops::resolve(&r.path, path)
     };
     let dir_of = |root: usize, path: &str| -> Result<PathBuf, String> {

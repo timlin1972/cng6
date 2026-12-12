@@ -270,6 +270,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/files/text", get(files_api::read_text).put(files_api::save_text))
         .route("/api/files/op", post(files_api::op))
         .route("/api/files/trash", get(files_api::trash_list))
+        .route("/api/files/smb", get(files_api::smb_list).post(files_api::smb_op))
         .route("/files/raw", get(files_api::raw))
         .route("/files/zip", get(files_api::zip))
         // 上傳串流寫入檔案, 不限大小

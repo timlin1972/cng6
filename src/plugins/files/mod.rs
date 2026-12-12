@@ -2,8 +2,10 @@
 //!
 //! 可以管理的範圍由 `files.roots` 設定(多個根目錄), 網頁只能存取這些資料夾裡面。
 //! 刪除會移到資源回收桶(freedesktop 規格, 和桌面環境共用)。
+//! 網路磁碟(Samba)連上之後排在設定的根目錄後面, 見 [`smb`]。
 
 pub mod fsops;
+pub mod smb;
 pub mod trash;
 
 use std::sync::{Arc, RwLock};
@@ -19,19 +21,55 @@ const DEFAULT_ROOTS: &str = "家目錄=~";
 
 /// 和網頁伺服器共用的狀態
 #[derive(Clone)]
-pub struct Shared(Arc<RwLock<Vec<Root>>>);
+pub struct Shared {
+    /// 設定裡的根目錄
+    base: Arc<RwLock<Vec<Root>>>,
+    /// 網路磁碟
+    pub smb: smb::Smb,
+}
+
+/// 根目錄的種類
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Local,
+    /// 網路磁碟(id), 有沒有連上
+    Net(u64, bool),
+}
 
 impl Shared {
     pub fn new() -> Self {
-        Self(Arc::new(RwLock::new(fsops::parse_roots(DEFAULT_ROOTS).unwrap_or_default())))
+        Self::with_smb(smb::Smb::new())
     }
 
+    pub fn with_smb(smb: smb::Smb) -> Self {
+        Self { base: Arc::new(RwLock::new(fsops::parse_roots(DEFAULT_ROOTS).unwrap_or_default())), smb }
+    }
+
+    /// 所有根目錄: 設定的在前, 網路磁碟在後(沒連上的也列出, 編號才不會變)
     pub fn roots(&self) -> Vec<Root> {
-        self.0.read().unwrap().clone()
+        self.roots_with_kind().into_iter().map(|(r, _)| r).collect()
     }
 
+    pub fn roots_with_kind(&self) -> Vec<(Root, Kind)> {
+        let mut out: Vec<(Root, Kind)> = self.base.read().unwrap().iter().map(|r| (r.clone(), Kind::Local)).collect();
+        let ids: Vec<u64> = self.smb.view().iter().map(|c| c.id).collect();
+        for ((r, on), id) in self.smb.roots().into_iter().zip(ids) {
+            out.push((r, Kind::Net(id, on)));
+        }
+        out
+    }
+
+    /// 可以讀寫的根目錄(沒連上的網路磁碟不行: 不然會寫到本機的空資料夾)
     pub fn root(&self, i: usize) -> Option<Root> {
-        self.0.read().unwrap().get(i).cloned()
+        self.root_checked(i).ok()
+    }
+
+    pub fn root_checked(&self, i: usize) -> Result<Root, String> {
+        match self.roots_with_kind().into_iter().nth(i) {
+            None => Err("沒有這個根目錄".into()),
+            Some((r, Kind::Net(_, false))) => Err(format!("網路磁碟「{}」沒有連上", r.name)),
+            Some((r, _)) => Ok(r),
+        }
     }
 }
 
@@ -96,7 +134,7 @@ impl Plugin for Files {
         match key {
             "roots" => {
                 let roots = fsops::parse_roots(value)?;
-                *self.shared.0.write().unwrap() = roots;
+                *self.shared.base.write().unwrap() = roots;
                 Ok(())
             }
             _ => Err(format!("不支援的設定 '{key}'")),
