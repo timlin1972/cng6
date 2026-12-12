@@ -1211,11 +1211,6 @@
   border-left: 1px solid var(--fm-line);
 }
 
-/* 兩邊都有側邊欄: 窄一點 */
-.fm-duo.dual .fm-side {
-  width: 132px;
-}
-
 /* 目前操作的那一邊: 工具列上方一條藍線 */
 .fm-duo.dual > .fm-pane .fm-bar {
   box-shadow: inset 0 3px transparent;
@@ -1308,4 +1303,156 @@
 
 .fm-duo.dual [data-act="newfile"] {
   display: none;
+}
+
+/* ---- 共用的位置欄與分隔線(電腦) ---- */
+.fm-duo > .fm-sideslot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--fm-side);
+}
+
+.fm-sideslot > .fm-side {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  border-right: 0;
+}
+
+.fm-slot-head {
+  flex: none;
+  padding: 10px 18px 0;
+  color: var(--fm-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fm-duo > .fm-resize {
+  flex: none;
+  position: relative;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.fm-duo > .fm-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: rgba(127, 127, 127, 0.22);
+}
+
+.fm-duo > .fm-resize:hover::after,
+.fm-duo > .fm-resize.on::after {
+  left: 1px;
+  width: 3px;
+  background: #0a84ff;
+}
+
+/* 整台主機: 分享的清單 */
+.fm-row.fm-hostshare {
+  display: flex;
+  gap: 12px;
+  width: calc(100% - 12px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fm-row.fm-hostshare:hover {
+  background: var(--fm-sel);
+}
+
+.fm-hostshare .fm-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fm-hostshare-hint {
+  color: var(--fm-text-2);
+  font-size: 12px;
+}
+
+/* ---- 進行中的工作(上傳、複製、搬移): 固定在底下, 做完才消失 ---- */
+.fm-progress {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 59;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(420px, calc(100% - 32px));
+  padding: 8px 14px 10px;
+  border-radius: 12px;
+  background: rgba(30, 30, 32, 0.92);
+  color: #fff;
+  font-size: 13px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.fm-progress span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fm-progress i {
+  position: relative;
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.fm-progress b {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #0a84ff;
+  transition: width 0.2s;
+}
+
+/* 不知道進度: 來回跑的一段 */
+.fm-progress.busy b {
+  width: 30%;
+  animation: fm-busy 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes fm-busy {
+  from {
+    transform: translateX(-10%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+/* 進度條在時, 提示往上移 */
+.fm-busy .fm-toast {
+  bottom: 84px;
+}
+
+.fm-mobile .fm-progress {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+.fm-mobile.fm-busy .fm-toast {
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }

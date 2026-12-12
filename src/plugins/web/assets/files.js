@@ -5,9 +5,13 @@
 // - PC: 右鍵選單、拖放上傳、拖到資料夾搬移(按住 Ctrl 複製)、快速鍵
 // - 手機: 點一下開啟, 長按進入選取, 每列的「⋯」有完整選單
 // - 雙欄(電腦): 工具列的按鈕切換; 兩邊各自瀏覽, F5 複製到另一邊、F6 搬到另一邊, 也可以直接拖過去
+//   左邊的位置欄兩邊共用: 顯示目前操作的那一邊; 位置欄和檔案清單中間可以左右拉(記在這個瀏覽器)
 // - 其他機器: 側邊欄「機器」切到 cluster 裡的另一台(透過 cluster 的加密 MQTT 轉送);
 //   不同機器之間的複製 / 搬移由瀏覽器下載再上傳(一個檔案最多 100 MB)
-// - 網路磁碟: 側邊欄「連線網路磁碟」掛上 Samba(Windows 共用資料夾), 連上後就是一個根目錄
+// - 上傳: 拖檔案或資料夾進來(資料夾連裡面的子資料夾一起, 同名資料夾合併), 或 ⋯ 選單的「上傳檔案…」「上傳資料夾…」;
+//   上傳中換資料夾、關掉視窗都會繼續, 進度條在底下
+// - 網路磁碟: 側邊欄「連線網路磁碟」掛上 Samba(Windows 共用資料夾), 連上後就是一個根目錄;
+//   只填主機(\\192.168.68.58)= 整台主機, 點進去列出它的分享, 再點分享就掛上進去
 "use strict";
 
 const FilesApp = (() => {
@@ -143,6 +147,83 @@ const FilesApp = (() => {
     }
   }
 
+  // 進行中的工作(上傳、複製、搬移): 離開資料夾、關掉視窗都會繼續, 進度條顯示在每個檔案視窗的底下
+  // (不跟著資料夾或視窗); 只有關掉 / 重新整理網頁會中斷, 所以那時先問一下
+  const jobs = new Set(); // {text, pct}
+  const jobViews = new Set(); // 每個面板的「重畫進度條」
+  const jobsChanged = () => jobViews.forEach((f) => f());
+  async function keepGoing(text, fn) {
+    const j = { text, pct: null };
+    jobs.add(j);
+    jobsChanged();
+    const job = {
+      set(t, pct = null) {
+        j.text = t;
+        j.pct = pct;
+        jobsChanged();
+      },
+    };
+    try {
+      return await fn(job);
+    } finally {
+      jobs.delete(j);
+      jobsChanged();
+    }
+  }
+  window.addEventListener("beforeunload", (e) => {
+    if (jobs.size > 0) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+
+  // 上傳的項目: {file, dir}(dir: 放在目標底下的哪個子資料夾, "" = 直接放)或 {mkdir: "子/資料夾"}
+  /** 拖進來的東西(檔案、資料夾)→ 上傳項目; 一定要在 drop 事件裡馬上呼叫(之後就讀不到了) */
+  function dropItems(dt) {
+    const ents = [...(dt.items || [])].filter((i) => i.kind === "file").map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+    if (!ents.length || ents.some((e) => !e)) return Promise.resolve([...dt.files].map((file) => ({ file, dir: "" })));
+    return walkEntries(ents, "", []);
+  }
+  async function walkEntries(ents, dir, out) {
+    for (const en of ents) {
+      if (en.isFile) {
+        out.push({ file: await new Promise((ok, no) => en.file(ok, no)), dir });
+      } else if (en.isDirectory) {
+        const sub = dir ? `${dir}/${en.name}` : en.name;
+        out.push({ mkdir: sub });
+        const reader = en.createReader();
+        const kids = [];
+        // 一次最多給 100 個, 要一直讀到沒有
+        for (;;) {
+          const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+          if (!batch.length) break;
+          kids.push(...batch);
+        }
+        await walkEntries(kids, sub, out);
+      }
+    }
+    return out;
+  }
+  /** 選資料夾(webkitdirectory)選到的檔案 → 上傳項目 */
+  function folderItems(files) {
+    const out = [];
+    const seen = new Set();
+    for (const file of files) {
+      const rel = file.webkitRelativePath || file.name;
+      const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+      const parts = dir ? dir.split("/") : [];
+      for (let i = 1; i <= parts.length; i++) {
+        const d = parts.slice(0, i).join("/");
+        if (!seen.has(d)) {
+          seen.add(d);
+          out.push({ mkdir: d });
+        }
+      }
+      out.push({ file, dir });
+    }
+    return out;
+  }
+
   // 複製 / 剪下的內容, 同一個頁面裡的視窗共用
   let clipboard = null; // { mode: "copy" | "cut", root, dir, names }
 
@@ -160,7 +241,8 @@ const FilesApp = (() => {
   /** 打開檔案 App 的資源回收桶 */
   const openTrash = () => request({ trash: true });
   /** 改了檔案: 通知其他開著的視窗和桌面重新整理(src: 自己, 不用再整理一次) */
-  const changed = (src = null) => window.dispatchEvent(new CustomEvent("cng6-files-changed", { detail: { src } }));
+  // b: 哪一台(API 前綴, 本機是 ""), 只有看同一台的視窗要重新整理
+  const changed = (src = null, b = "") => window.dispatchEvent(new CustomEvent("cng6-files-changed", { detail: { src, base: b } }));
 
   // ======================================================================
   // base: 操作別台時的 API 前綴(例如 /api/cluster/node/pi4), node: 那台的名稱
@@ -187,6 +269,10 @@ const FilesApp = (() => {
     let future = [];
     let closed = false;
     let overlay = null; // 目前開著的預覽 / 編輯器(關閉函式)
+    let hosts = []; // 整台主機(網路磁碟只填主機的)
+    let dragging = false; // 正在拖這個視窗的檔案(定時檢查先不要重畫)
+    let hostId = null; // mode === "host": 正在看哪一台主機的分享
+    let hostShares = null; // [{name, id}] 或 {error}
 
     el.innerHTML = `
       <div class="fm">
@@ -215,6 +301,7 @@ const FilesApp = (() => {
           <footer class="fm-status"></footer>
         </section>
         <div class="fm-drop" hidden>放開以上傳到這個資料夾</div>
+        <div class="fm-progress" hidden><span></span><i><b></b></i></div>
       </div>`;
     const side = el.querySelector(".fm-side");
     const crumbs = el.querySelector(".fm-crumbs");
@@ -223,8 +310,27 @@ const FilesApp = (() => {
     const selbar = el.querySelector(".fm-selbar");
     const filterEl = el.querySelector(".fm-filter");
     const fileInput = el.querySelector('input[type="file"]');
+    // 選資料夾上傳(瀏覽器支援才有)
+    const dirInput = h("input");
+    dirInput.type = "file";
+    dirInput.hidden = true;
+    dirInput.webkitdirectory = true;
+    el.append(dirInput);
     const pasteBtn = el.querySelector('[data-act="paste"]');
     const dropEl = el.querySelector(".fm-drop");
+    const progEl = el.querySelector(".fm-progress");
+    function paintJobs() {
+      progEl.hidden = !jobs.size;
+      el.classList.toggle("fm-busy", jobs.size > 0);
+      if (!jobs.size) return;
+      const [j] = jobs;
+      progEl.querySelector("span").textContent = `${j.text}${jobs.size > 1 ? `(還有 ${jobs.size - 1} 個工作)` : ""}`;
+      const bar = progEl.querySelector("b");
+      progEl.classList.toggle("busy", j.pct == null);
+      bar.style.width = j.pct == null ? "" : `${Math.round(j.pct * 100)}%`;
+    }
+    jobViews.add(paintJobs);
+    paintJobs();
 
     // ---------------------------------------------------------------- 提示
     function toast(text, ok = true) {
@@ -341,6 +447,11 @@ const FilesApp = (() => {
         root = 0;
         path = "";
       }
+      try {
+        hosts = ((await req(`${base}/api/files/smb`)).conns || []).filter((c) => c.host_only);
+      } catch {
+        hosts = [];
+      }
       renderSide();
     }
 
@@ -370,6 +481,18 @@ const FilesApp = (() => {
       roots.forEach((r, i) => !r.net && side.append(rootItem(r, i)));
       const nets = roots.map((r, i) => [r, i]).filter(([r]) => r.net);
       if (!mobile) side.append(h("div", "fm-side-title", "網路磁碟"));
+      for (const c of hosts) {
+        const b = h("button", `fm-side-item ${mode === "host" && hostId === c.id ? "on" : ""}`);
+        b.innerHTML = ICON.net;
+        b.append(h("span", null, c.name));
+        b.title = `\\\\${c.host}(整台主機: 點一下列出分享)`;
+        b.addEventListener("click", () => showHost(c.id));
+        b.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          hostMenu(c, e.clientX, e.clientY);
+        });
+        side.append(b);
+      }
       for (const [r, i] of nets) side.append(rootItem(r, i));
       const add = h("button", "fm-side-item fm-side-add");
       add.innerHTML = ICON.plus;
@@ -466,6 +589,93 @@ const FilesApp = (() => {
         y,
       );
     }
+    function hostMenu(c, x, y) {
+      menu(
+        [
+          { label: "列出分享", run: () => showHost(c.id) },
+          { label: "編輯…", run: () => smbDialog(c.id) },
+          "-",
+          {
+            label: "移除這台主機",
+            danger: true,
+            run: async () => {
+              if (await dialog({ title: `移除「${c.name}」?`, text: "已經打開過的分享會留在左邊, 要的話另外移除。", okText: "移除", danger: true })) {
+                if (mode === "host" && hostId === c.id) await go(0, "");
+                smbOp({ op: "remove", id: c.id });
+              }
+            },
+          },
+        ],
+        x,
+        y,
+      );
+    }
+
+    /** 整台主機: 在清單裡列出它的分享 */
+    async function showHost(id, { push = true } = {}) {
+      if (push && !(mode === "host" && hostId === id)) {
+        history.push({ root, path, mode, host: hostId });
+        future = [];
+      }
+      mode = "host";
+      hostId = id;
+      selected.clear();
+      renderSide();
+      await loadHost();
+    }
+    async function loadHost() {
+      hostShares = null;
+      render();
+      const my = hostId;
+      try {
+        const r = await post(`${base}/api/files/smb`, { op: "host_shares", id: my });
+        if (hostId !== my || mode !== "host") return;
+        hostShares = r.shares;
+      } catch (e) {
+        if (hostId !== my || mode !== "host") return;
+        hostShares = { error: e.message };
+      }
+      render();
+    }
+    function renderHost() {
+      selbar.hidden = true;
+      list.replaceChildren();
+      const c = hosts.find((x) => x.id === hostId);
+      if (!hostShares) {
+        list.append(h("div", "fm-empty", "讀取分享中…"));
+        status.textContent = "";
+        return;
+      }
+      if (hostShares.error) {
+        list.append(h("div", "fm-empty", hostShares.error));
+        status.textContent = "";
+        return;
+      }
+      if (!hostShares.length) list.append(h("div", "fm-empty", "這台主機沒有可以看的分享(可能要在「編輯」填帳號密碼)"));
+      for (const sh of hostShares) {
+        const r = h("button", "fm-row fm-hostshare");
+        const name = h("span", "fm-name");
+        name.innerHTML = typeIcon("dir");
+        name.append(h("span", null, sh.name));
+        r.append(name, h("span", "fm-hostshare-hint", sh.id != null && roots.some((x) => x.net === sh.id && x.ok) ? "已連上" : ""));
+        r.title = `\\\\${c?.host || ""}\\${sh.name}`;
+        r.addEventListener("click", () => openShare(sh.name));
+        list.append(r);
+      }
+      status.textContent = `${hostShares.length} 個分享`;
+    }
+    async function openShare(name) {
+      toast(`連線 ${name}…`);
+      try {
+        const r = await post(`${base}/api/files/smb`, { op: "open_share", id: hostId, share: name });
+        await loadRoots();
+        const i = roots.findIndex((x) => x.net === r.id);
+        if (i >= 0) go(i, "");
+      } catch (e) {
+        toast(e.message, false);
+      }
+    }
+
     /** 新增 / 編輯網路磁碟的視窗 */
     async function smbDialog(id = null) {
       let cur = {};
@@ -493,7 +703,7 @@ const FilesApp = (() => {
         return inp;
       };
       const host = field("主機", cur.host, { placeholder: "nas.local、192.168.1.10 或 \\\\nas\\分享" });
-      const share = field("分享名稱", cur.share, { placeholder: "例如 public、photos" });
+      const share = field("分享名稱", cur.share, { placeholder: "空白 = 整台主機, 點進去再選分享" });
       const listBtn = h("button", "fm-btn", "列出分享");
       listBtn.type = "button";
       share.parentElement.append(listBtn);
@@ -551,7 +761,9 @@ const FilesApp = (() => {
           done();
           toast(r.message);
           await loadRoots();
-          const i = id != null ? roots.findIndex((x) => x.net === id) : roots.findIndex((x) => x.net === r.id);
+          const nid = id ?? r.id;
+          if (hosts.some((x) => x.id === nid)) return showHost(nid);
+          const i = roots.findIndex((x) => x.net === nid);
           if (i >= 0) go(i, "");
         } catch (e) {
           msg.textContent = e.message;
@@ -564,7 +776,7 @@ const FilesApp = (() => {
 
     async function go(r, p, { push = true } = {}) {
       if (push && (r !== root || p !== path || mode !== "files")) {
-        history.push({ root, path, mode });
+        history.push({ root, path, mode, host: hostId });
         future = [];
       }
       mode = "files";
@@ -580,13 +792,20 @@ const FilesApp = (() => {
       await refresh();
     }
 
-    async function refresh(keepScroll = false) {
-      if (mode === "trash") return loadTrash(keepScroll);
+    // quiet: 定時檢查用, 內容沒變就不重畫(選取、捲動都不動), 讀不到也不顯示錯誤
+    async function refresh(keepScroll = false, quiet = false) {
+      if (mode === "trash") return quiet ? undefined : loadTrash(keepScroll);
+      if (mode === "host") return quiet ? undefined : loadHost();
       const top = list.scrollTop;
+      const at = `${root}|${path}`;
       try {
         const res = await req(`${base}/api/files/list?${qs({ root, path })}`);
+        // 等待中換了資料夾: 這份已經過時
+        if (at !== `${root}|${path}` || mode !== "files" || closed) return;
+        if (quiet && JSON.stringify(res.entries) === JSON.stringify(entries)) return;
         entries = res.entries;
       } catch (e) {
+        if (quiet) return;
         entries = [];
         renderCrumbs();
         list.replaceChildren(h("div", "fm-empty", e.message));
@@ -627,6 +846,10 @@ const FilesApp = (() => {
       navBtns.querySelector('[data-act="back"]').disabled = !history.length;
       navBtns.querySelector('[data-act="fwd"]').disabled = !future.length;
       navBtns.querySelector('[data-act="up"]').disabled = mode !== "files" || !path;
+      if (mode === "host") {
+        crumbs.append(h("span", "fm-crumb cur", `\\\\${hosts.find((x) => x.id === hostId)?.host || ""}`));
+        return;
+      }
       if (mode === "trash") {
         crumbs.append(h("span", "fm-crumb cur", "資源回收桶"));
         return;
@@ -654,6 +877,7 @@ const FilesApp = (() => {
       el.querySelectorAll('[data-act="mkdir"], [data-act="newfile"], [data-act="del"], .fm-tools label').forEach((b) => (b.hidden = mode !== "files"));
       filterEl.hidden = mode !== "files";
       if (mode === "trash") return renderTrash();
+      if (mode === "host") return renderHost();
       const items = visible();
       list.replaceChildren();
       list.classList.toggle("selecting", selecting || selected.size > 0);
@@ -810,7 +1034,9 @@ const FilesApp = (() => {
           }
           ev.dataTransfer.effectAllowed = "copyMove";
           ev.dataTransfer.setData("application/x-cng6-files", JSON.stringify({ base, root, dir: path, names: [...selected] }));
+          dragging = true;
         });
+        r.addEventListener("dragend", () => (dragging = false));
         if (e.dir) dropTarget(r, () => ({ root, path: join(path, e.name) }), e.name);
       }
       return r;
@@ -897,7 +1123,7 @@ const FilesApp = (() => {
           e.preventDefault();
           e.stopPropagation();
           dropEl.hidden = true;
-          return uploadFiles([...e.dataTransfer.files], to.root, to.path);
+          return uploadFiles(dropItems(e.dataTransfer), to.root, to.path);
         }
         const d = dragData(e);
         if (!d) return;
@@ -945,7 +1171,7 @@ const FilesApp = (() => {
         }
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
-        uploadFiles([...e.dataTransfer.files], root, path);
+        uploadFiles(dropItems(e.dataTransfer), root, path);
       });
     }
 
@@ -954,7 +1180,7 @@ const FilesApp = (() => {
       try {
         const res = await post(`${base}/api/files/op`, body);
         report(res);
-        if (!base) changed(el);
+        changed(el, base);
         return res;
       } catch (e) {
         toast(e.message, false);
@@ -1187,22 +1413,27 @@ const FilesApp = (() => {
       if (sb !== tb) return crossTransfer(kind, src, { ...to, base: tb });
       if (tb !== base) {
         // 目的地是另一個面板(同一台但不是這個視窗的機器)
-        const res = await opAt(tb, { op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path });
-        if (res) refresh(true);
+        const res = await keepGoing(jobText(kind, src.names), () =>
+          opAt(tb, { op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path }),
+        );
+        if (res && !closed) refresh(true);
         return res;
       }
       if (src.root === to.root && src.dir === to.path && kind === "move") return null;
-      toast(`${kind === "move" ? "搬移" : "複製"}中…`);
-      const res = await op({ op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path });
-      if (res) refresh(true);
+      const res = await keepGoing(jobText(kind, src.names), () =>
+        op({ op: kind, root: src.root, paths: src.names.map((n) => join(src.dir, n)), to_root: to.root, to: to.path }),
+      );
+      if (res && !closed) refresh(true);
       return res;
     }
+
+    const jobText = (kind, names) => `${kind === "move" ? "搬移" : "複製"}中… ${names.length === 1 ? names[0] : `${names.length} 項`}`;
 
     async function opAt(b, body) {
       try {
         const res = await post(`${b}/api/files/op`, body);
         report(res);
-        if (!b) changed(el);
+        changed(el, b);
         ctl?.other()?.refresh();
         return res;
       } catch (e) {
@@ -1212,7 +1443,8 @@ const FilesApp = (() => {
     }
 
     /** 不同機器之間: 瀏覽器從來源下載, 再上傳到目的地(資料夾一層一層建); 搬移 = 全部成功後刪掉來源 */
-    async function crossTransfer(kind, src, to) {
+    const crossTransfer = (kind, src, to) => keepGoing(`${kind === "move" ? "搬移" : "複製"}中…`, (job) => crossTransferNow(kind, src, to, job));
+    async function crossTransferNow(kind, src, to, job) {
       const sb = src.base || "";
       const tb = to.base || "";
       const list = async (b, r, p) => (await req(`${b}/api/files/list?${qs({ root: r, path: p })}`)).entries;
@@ -1227,7 +1459,7 @@ const FilesApp = (() => {
       };
       async function copyFile(e, from, toDir) {
         if (e.size > CROSS_LIMIT) throw new Error(`${e.name}: 超過 100 MB, 不同機器之間不能直接傳`);
-        toast(`${kind === "move" ? "搬移" : "複製"}中… ${files + 1}: ${e.name}`);
+        job.set(`${kind === "move" ? "搬移" : "複製"}到另一台中… 第 ${files + 1} 個: ${e.name}`);
         const r = await fetch(`${sb}/files/raw?${qs({ root: src.root, path: from })}`);
         if (!r.ok) throw new Error(`${e.name}: 無法讀取(${r.status})`);
         const blob = await r.blob();
@@ -1279,7 +1511,7 @@ const FilesApp = (() => {
       }
       const mb = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`;
       report({ message: `已${kind === "move" ? "搬移" : "複製"} ${done.length} 項(${files} 個檔案, ${mb})`, errors });
-      if (!base) changed(el);
+      changed(el, base);
       refresh(true);
       ctl?.other()?.refresh();
       return done.length ? { ok: true } : null;
@@ -1405,6 +1637,7 @@ const FilesApp = (() => {
           { label: "新增資料夾", run: mkdir },
           { label: "新增檔案", run: newFile },
           { label: "上傳檔案…", run: () => fileInput.click() },
+          dirInput.webkitdirectory !== undefined && { label: "上傳資料夾…", run: () => dirInput.click() },
           myClip() && { label: `貼上 ${clipboard.names.length} 項`, run: paste, hint: "Ctrl+V" },
           "-",
           { label: "全選", run: selectAll, hint: "Ctrl+A" },
@@ -1477,29 +1710,57 @@ const FilesApp = (() => {
         x.send(file);
       });
     }
-    async function uploadFiles(files, r = root, dir = path) {
-      if (!files.length) return;
+    // 傳到哪裡在開始時就決定了: 上傳中換到別的資料夾也會繼續
+    // items: File 陣列、上傳項目陣列, 或之後才會有的(拖資料夾進來要先讀完裡面)
+    const uploadFiles = (items, r = root, dir = path) => keepGoing("讀取中…", async (job) => uploadFilesNow(await items, r, dir, job));
+    async function uploadFilesNow(items, r, dir, job) {
+      const all = items.map((x) => (x instanceof File ? { file: x, dir: "" } : x));
+      const dirs = all.filter((x) => x.mkdir);
+      const files = all.filter((x) => x.file);
+      if (!files.length && !dirs.length) return;
       let ok = 0;
       const errors = [];
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const label = files.length > 1 ? `(${i + 1}/${files.length}) ` : "";
+      // 先建資料夾(上層先), 已經有的就合併進去
+      for (const d of dirs) {
+        const parent = d.mkdir.includes("/") ? d.mkdir.slice(0, d.mkdir.lastIndexOf("/")) : "";
+        const name = d.mkdir.slice(d.mkdir.lastIndexOf("/") + 1);
+        job.set(`建立資料夾 ${d.mkdir}`);
         try {
-          await uploadOne(f, r, dir, (p) => toast(`上傳中 ${label}${f.name} ${Math.round(p * 100)}%`));
-          ok++;
+          await post(`${base}/api/files/op`, { op: "mkdir", root: r, path: join(dir, parent), name });
         } catch (e) {
-          errors.push(`${f.name}: ${e.message}`);
+          if (!e.message.includes("已經存在")) errors.push(`${d.mkdir}: ${e.message}`);
         }
       }
-      if (errors.length) toast(`上傳 ${ok} 個成功; 失敗: ${errors.join("; ")}`, false);
-      else toast(`已上傳 ${ok} 個檔案`);
-      if (r === root && dir === path && mode === "files") refresh(true);
-      if (ok && !base) changed(el);
+      if (dirs.length) changed(null, base);
+      for (let i = 0; i < files.length; i++) {
+        const { file: f, dir: sub } = files[i];
+        const shown = sub ? `${sub}/${f.name}` : f.name;
+        const label = files.length > 1 ? `(${i + 1}/${files.length}) ` : "";
+        try {
+          job.set(`上傳中 ${label}${shown}`, 0);
+          await uploadOne(f, r, join(dir, sub), (p) => job.set(`上傳中 ${label}${shown} ${Math.round(p * 100)}%`, p));
+          ok++;
+          // 每傳完一個就更新清單(這個視窗和其他看同一台的)
+          changed(null, base);
+        } catch (e) {
+          errors.push(`${shown}: ${e.message}`);
+        }
+      }
+      const what = `${ok} 個檔案${dirs.length ? `(${dirs.length} 個資料夾)` : ""}`;
+      if (errors.length) toast(`上傳 ${what} 成功; 失敗: ${errors.join("; ")}`, false);
+      else toast(`已上傳 ${what}`);
+      if (!closed && r === root && dir === path && mode === "files") refresh(true);
+      if (ok) changed(el, base);
     }
+    dirInput.addEventListener("change", () => {
+      const files = [...dirInput.files];
+      dirInput.value = "";
+      if (files.length) uploadFiles(folderItems(files));
+    });
     fileInput.addEventListener("change", () => {
       const files = [...fileInput.files];
       fileInput.value = "";
-      uploadFiles(files);
+      if (files.length) uploadFiles(files);
     });
 
     // ---------------------------------------------------------------- 開啟 / 預覽
@@ -1699,7 +1960,7 @@ const FilesApp = (() => {
     // ---------------------------------------------------------------- 回收桶
     async function showTrash() {
       if (mode !== "trash") {
-        history.push({ root, path, mode });
+        history.push({ root, path, mode, host: hostId });
         future = [];
       }
       mode = "trash";
@@ -1842,6 +2103,10 @@ const FilesApp = (() => {
     el.querySelector('[data-act="more"]').addEventListener("click", (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       if (mode === "trash") return trashMenu(r.left, r.bottom);
+      if (mode === "host") {
+        const c = hosts.find((x) => x.id === hostId);
+        return c && hostMenu(c, r.right - 200, r.bottom + 4);
+      }
       folderMenu(r.right - 200, r.bottom + 4);
     });
     filterEl.addEventListener("input", () => {
@@ -1874,7 +2139,8 @@ const FilesApp = (() => {
     async function back() {
       const prev = history.pop();
       if (!prev) return;
-      future.push({ root, path, mode });
+      future.push({ root, path, mode, host: hostId });
+      if (prev.mode === "host") return showHost(prev.host, { push: false });
       if (prev.mode === "trash") {
         mode = "trash";
         renderSide();
@@ -1885,7 +2151,8 @@ const FilesApp = (() => {
     async function forward() {
       const next = future.pop();
       if (!next) return;
-      history.push({ root, path, mode });
+      history.push({ root, path, mode, host: hostId });
+      if (next.mode === "host") return showHost(next.host, { push: false });
       if (next.mode === "trash") {
         mode = "trash";
         renderSide();
@@ -1908,6 +2175,10 @@ const FilesApp = (() => {
       }
       if (el.querySelector(".fm-menu-wrap, .fm-modal")) {
         if (e.key === "Escape") closeMenu();
+        return;
+      }
+      if (mode === "host") {
+        if (e.key === "Backspace" || (e.altKey && e.key === "ArrowLeft")) back();
         return;
       }
       const ctrl = e.ctrlKey || e.metaKey;
@@ -1978,7 +2249,23 @@ const FilesApp = (() => {
       }
     }
     if (!base) openers.add(takeOpen);
-    const onChanged = (e) => e.detail?.src !== el && !closed && !base && !overlay && refresh(true);
+    let changedTimer = null;
+    const onChanged = (e) => {
+      const d = e.detail || {};
+      if (d.src === el || closed || overlay || (d.base || "") !== base) return;
+      // 一次傳很多檔案時合併成一次
+      clearTimeout(changedTimer);
+      changedTimer = setTimeout(() => !closed && refresh(true, true), 250);
+    };
+    // 別處改了資料夾(手機上傳、其他 App、NAS 上直接改)也看得到: 定時檢查, 有變才重畫
+    const poll = setInterval(
+      () => {
+        if (document.hidden || closed || overlay || dragging || mode !== "files") return;
+        if (el.querySelector(".fm-menu-wrap, .fm-modal")) return;
+        refresh(true, true);
+      },
+      base ? 15000 : 4000,
+    );
     window.addEventListener("cng6-files-changed", onChanged);
 
     (async () => {
@@ -1991,6 +2278,9 @@ const FilesApp = (() => {
 
     return () => {
       closed = true;
+      clearInterval(poll);
+      clearTimeout(changedTimer);
+      jobViews.delete(paintJobs);
       openers.delete(takeOpen);
       window.removeEventListener("cng6-files-changed", onChanged);
       document.removeEventListener("visibilitychange", onVisible);
@@ -2005,15 +2295,63 @@ const FilesApp = (() => {
     // cluster 裡看別台: 一個面板, 固定那台
     if (base || node) return mountPane(el, opts);
     const mobile = device === "mobile";
-    const lay = { dual: false, nodes: [null, null], ...loadPref(LAYOUT_KEY) };
+    const lay = { dual: false, nodes: [null, null], side: 180, ...loadPref(LAYOUT_KEY) };
     const save = () => savePref(lay, LAYOUT_KEY);
     el.classList.add("fm-duo");
     const panes = [null, null];
     let active = 0;
+    // 電腦: 共用的位置欄(放目前那一邊的側邊欄)+ 可以拉的分隔線
+    let slot = null;
+    let slotHead = null;
+    let handle = null;
+    if (!mobile) {
+      slot = h("div", "fm-root fm-pc fm-sideslot");
+      slotHead = h("div", "fm-slot-head");
+      handle = h("div", "fm-resize");
+      handle.title = "拖曳調整寬度(點兩下恢復)";
+      el.append(slot, handle);
+      const setW = (w) => {
+        lay.side = Math.round(Math.max(120, Math.min(420, w)));
+        slot.style.width = `${lay.side}px`;
+      };
+      setW(lay.side);
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        const x0 = e.clientX;
+        const w0 = lay.side;
+        handle.classList.add("on");
+        const move = (ev) => setW(w0 + ev.clientX - x0);
+        const up = () => {
+          handle.classList.remove("on");
+          handle.removeEventListener("pointermove", move);
+          handle.removeEventListener("pointerup", up);
+          handle.removeEventListener("pointercancel", up);
+          save();
+        };
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+        handle.addEventListener("pointercancel", up);
+      });
+      handle.addEventListener("dblclick", () => {
+        setW(180);
+        save();
+      });
+      // 點了位置欄之後, 鍵盤操作回到那一邊
+      slot.addEventListener("click", (e) => {
+        if (e.target.closest("button")) setTimeout(() => !el.querySelector(".fm-modal, .fm-menu-wrap") && panes[active]?.host.focus(), 0);
+      });
+    }
     const paint = () => {
       const dual = lay.dual && !mobile;
       el.classList.toggle("dual", dual);
       panes.forEach((p, i) => p && p.host.classList.toggle("fm-active", dual && i === active));
+      if (slot) {
+        const p = panes[active] || panes[0];
+        slotHead.textContent = active ? "右邊" : "左邊";
+        const kids = dual ? [slotHead, p.side] : [p.side];
+        if (slot.children.length !== kids.length || [...slot.children].some((c, k) => c !== kids[k])) slot.replaceChildren(...kids);
+      }
     };
     function mountAt(i) {
       if (panes[i]) {
@@ -2022,8 +2360,9 @@ const FilesApp = (() => {
       }
       const n = lay.nodes[i] || null;
       const host = h("div", "fm-pane");
-      if (i === 0) el.prepend(host);
-      else el.append(host);
+      if (i === 1) el.append(host);
+      else if (handle) handle.after(host);
+      else el.prepend(host);
       const ctl = {
         api: null,
         dual: () => lay.dual && !mobile,
@@ -2042,7 +2381,10 @@ const FilesApp = (() => {
         active = i;
         paint();
       });
-      panes[i] = { host, cleanup, ctl };
+      // 側邊欄搬到共用的位置欄(事件都還是這一邊的)
+      const side = host.querySelector(".fm-side");
+      if (slot) side.remove();
+      panes[i] = { host, cleanup, ctl, side };
       paint();
     }
     function toggleDual() {
