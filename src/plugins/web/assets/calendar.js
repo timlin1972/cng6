@@ -4,6 +4,8 @@
 // - 自己的行程: 整天或有時間、地點、備註、重複(和待辦一樣的規則)、提醒(到時推播)
 // - 有到期日的待辦也顯示(橘色), 點了打開待辦
 // - 訂閱: Google 日曆等的 .ics 網址(唯讀, 每 30 分鐘更新), 一鍵加入台灣國定假日(紅字)
+// - 寫回 Google 日曆(在「訂閱」裡設定): 新增的行程直接寫到 Google 日曆, 不存在本機;
+//   訂閱更新之前先標「同步中」, 之後從 Google 日曆的訂閱看到(唯讀)
 "use strict";
 
 const CalendarApp = (() => {
@@ -227,7 +229,7 @@ const CalendarApp = (() => {
         if (e.location) sub.push(e.location);
         if (e.repeat) sub.push(`↻ ${repeatLabel(e.repeat)}`);
         if (e.remind != null) sub.push(`提醒: ${(REMINDS.find((r) => r[0] === e.remind) || [0, `${e.remind} 分鐘前`])[1]}`);
-        if (e.kind === "event" && e.source !== "local") sub.push(e.source);
+        if (e.kind === "event" && e.source !== "local") sub.push(e.pending ? `${e.source} · 同步中` : e.source);
         if (e.end && e.all_day && e.end !== e.start) sub.push(`到 ${parseYmd(e.end).getMonth() + 1}/${parseYmd(e.end).getDate()}`);
         if (sub.length) txt.append(h("div", "ev-item-sub", sub.join(" · ")));
         row.append(time, txt);
@@ -275,7 +277,15 @@ const CalendarApp = (() => {
       dlg.append(h("p", "ev-detail", when));
       if (e.location) dlg.append(h("p", "ev-detail", `地點: ${e.location}`));
       if (e.notes) dlg.append(h("p", "ev-detail notes", e.notes));
-      dlg.append(h("p", "ev-detail muted", `來自訂閱「${e.source}」(唯讀; 要改請到原本的行事曆)`));
+      dlg.append(
+        h(
+          "p",
+          "ev-detail muted",
+          e.pending
+            ? `已寫到 Google 日曆, 等「${e.source}」的訂閱更新(唯讀; 要改請到 Google 日曆)`
+            : `來自訂閱「${e.source}」(唯讀; 要改請到原本的行事曆)`,
+        ),
+      );
       const btns = h("div", "ev-dlg-btns");
       const ok = h("button", "ev-btn", "關閉");
       ok.onclick = closeModal;
@@ -357,6 +367,9 @@ const CalendarApp = (() => {
       };
       fillRepeat(ev ? ev.repeat : "");
       if (series) q(".ev-f-note").textContent = `這是重複的行程(從 ${startDate} 開始), 修改會套用到每一次`;
+      // 寫回 Google 日曆: 新增的不存在本機
+      const toGoogle = isNew && data.google && data.google.configured;
+      if (toGoogle) q(".ev-f-note").textContent = `會新增到 Google 日曆${data.google.calendar ? `「${data.google.calendar}」` : ""}(之後在這裡不能修改, 要改請到 Google 日曆)`;
       const paintAllDay = () => {
         const a = q(".ev-f-allday").checked;
         q(".ev-f-st").hidden = a;
@@ -407,11 +420,14 @@ const CalendarApp = (() => {
           remind: Number(rem.value),
           repeat: rep.value,
         };
+        const submit = f.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        if (toGoogle) submit.textContent = "寫到 Google…";
         try {
           if (isNew) await send("POST", "/api/calendar", body);
           else await send("PUT", `/api/calendar/${ev.id}`, body);
           closeModal();
-          toast(isNew ? "已新增" : "已儲存");
+          toast(toGoogle ? "已新增到 Google 日曆" : isNew ? "已新增" : "已儲存");
           // 新的或改了日期的: 跳到那一天(重複的留在原地)
           if (!series) {
             selected = sd;
@@ -420,6 +436,8 @@ const CalendarApp = (() => {
           load();
         } catch (err) {
           q(".ev-f-note").textContent = err.message;
+          submit.disabled = false;
+          submit.textContent = "儲存";
         }
       };
       showModal(closeModal);
@@ -533,8 +551,108 @@ const CalendarApp = (() => {
       tw.hidden = data.subs.some((s) => s.name === "台灣國定假日");
       tw.onclick = () => add("台灣國定假日", data.holidays_url);
       f.querySelector(".ev-s-close").onclick = closeModal;
-      dlg.append(list, f);
+      dlg.append(list, f, googleSection());
       showModal(closeModal);
+    }
+
+    // ---- 寫回 Google 日曆 ----
+    /** 訂閱視窗下面的一段: 狀態, 設定/停用 */
+    function googleSection() {
+      const box = h("div", "ev-google");
+      const paint = () => {
+        const g = data.google || { configured: false };
+        box.replaceChildren(h("h3", null, "寫回 Google 日曆"));
+        const txt = h(
+          "div",
+          "ev-f-note",
+          g.configured
+            ? `已開啟: 新增的行程會寫到 Google 日曆${g.calendar ? `「${g.calendar}」` : ""}(Apps Script ${g.url_hint || ""}), 不存在這台。之後從上面 Google 日曆的訂閱看到。`
+            : "還沒開啟: 新增的行程存在這台(cluster 的機器共用)。開啟後會直接寫到你的 Google 日曆。",
+        );
+        const btns = h("div", "ev-dlg-btns");
+        const setup = h("button", "ev-btn ghost", g.configured ? "重新設定" : "設定");
+        setup.type = "button";
+        setup.onclick = googleForm;
+        btns.append(setup);
+        if (g.configured) {
+          const off = h("button", "ev-btn ghost danger", "停用");
+          off.type = "button";
+          off.onclick = async () => {
+            if (!confirm("停用寫回 Google 日曆?\n之後新增的行程會存在這台; 已經寫到 Google 的不受影響。")) return;
+            try {
+              await send("DELETE", "/api/calendar/google");
+              data.google = { configured: false };
+              paint();
+              toast("已停用寫回 Google 日曆");
+            } catch (e) {
+              toast(e.message, false);
+            }
+          };
+          btns.append(off);
+        }
+        box.append(txt, btns);
+      };
+      paint();
+      return box;
+    }
+
+    /** 設定步驟: 複製 Apps Script → 部署 → 貼網址與密語 */
+    function googleForm() {
+      dlg.replaceChildren();
+      const f = h("form", "ev-form");
+      f.innerHTML = `
+        <h3>寫回 Google 日曆</h3>
+        <ol class="ev-g-steps">
+          <li>用電腦打開 <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> 新增專案, 把程式碼整個貼上去 <button type="button" class="ev-btn ghost small ev-g-copy">複製程式碼</button></li>
+          <li>把程式碼裡的 <code>SECRET</code> 改成你自己想的密語(至少 8 個字, 越長越好), 下面要填一樣的</li>
+          <li>存檔 →「部署」→「新增部署作業」→ 類型「網頁應用程式」, 執行身分「我」、誰可以存取「所有人」→ 授權存取日曆(出現「尚未驗證」時按「進階」→「前往」)</li>
+          <li>複製「網頁應用程式網址」貼到下面</li>
+        </ol>
+        <input class="ev-in ev-g-url" placeholder="https://script.google.com/macros/s/…/exec" required>
+        <input class="ev-in ev-g-secret" type="password" placeholder="密語(和 Apps Script 的 SECRET 一樣)" autocomplete="off" required>
+        <div class="ev-f-note">寫到 Google 的行程在這裡是唯讀的。新增後要等 Google 日曆的訂閱更新才會換成 Google 那份(通常幾分鐘, 有時比較久), 在那之前標「同步中」。重複的「每月 29–31 號」在 Google 會跳過沒有那天的月份。</div>
+        <div class="ev-f-note ev-g-msg"></div>
+        <div class="ev-dlg-btns">
+          <span class="ev-flex"></span>
+          <button type="button" class="ev-btn ghost ev-g-back">返回</button>
+          <button type="submit" class="ev-btn">測試並儲存</button>
+        </div>`;
+      const msg = f.querySelector(".ev-g-msg");
+      const submit = f.querySelector('button[type="submit"]');
+      f.querySelector(".ev-g-copy").onclick = async (e) => {
+        try {
+          const r = await fetch("/api/calendar/google/script", { cache: "no-store" });
+          await navigator.clipboard.writeText(await r.text());
+          e.target.textContent = "已複製";
+        } catch {
+          // 不是 HTTPS 或瀏覽器不讓複製: 直接打開讓人自己複製
+          window.open("/api/calendar/google/script", "_blank");
+        }
+      };
+      f.querySelector(".ev-g-back").onclick = showSubs;
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        msg.classList.remove("err");
+        msg.textContent = "連到 Google 測試中…";
+        submit.disabled = true;
+        try {
+          const d = await send("POST", "/api/calendar/google", {
+            url: f.querySelector(".ev-g-url").value.trim(),
+            secret: f.querySelector(".ev-g-secret").value,
+          });
+          data.google = await req("/api/calendar/google");
+          toast(`已開啟: 新增的行程會寫到 Google 日曆${d.calendar ? `「${d.calendar}」` : ""}`);
+          showSubs();
+        } catch (err) {
+          msg.textContent = err.message;
+          msg.classList.add("err");
+        } finally {
+          submit.disabled = false;
+        }
+      };
+      dlg.append(f);
+      showModal(closeModal);
+      setTimeout(() => f.querySelector(".ev-g-url").focus(), 30);
     }
 
     // ---- 按鈕 ----

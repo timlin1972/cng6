@@ -8,6 +8,10 @@
 //! - POST   /api/calendar/subs     {name, url} → {events}(馬上下載一次)
 //! - DELETE /api/calendar/subs/{name}
 //! - POST   /api/calendar/refresh  重新下載訂閱
+//! - GET    /api/calendar/google   寫回 Google 日曆的設定 → {configured, url_hint?, calendar?}
+//! - POST   /api/calendar/google   {url, secret} 先試一次, 成功才存 → {calendar}
+//! - DELETE /api/calendar/google   停用(之後新增的存在本機)
+//! - GET    /api/calendar/google/script  Apps Script 的程式碼(貼到 script.google.com)
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -75,7 +79,8 @@ pub async fn list(State(s): State<CalState>, Query(q): Query<RangeQ>) -> Respons
             })
             .map(|i| json!({ "id": i.id, "title": i.title, "due": i.due, "priority": i.priority, "repeat": i.repeat }))
             .collect();
-        Ok(json!({ "items": items, "todos": todos, "subs": s.cal.sub_views(), "holidays_url": TW_HOLIDAYS }))
+        Ok(json!({ "items": items, "todos": todos, "subs": s.cal.sub_views(), "holidays_url": TW_HOLIDAYS,
+            "google": s.cal.google_view() }))
     })
     .await;
     match r {
@@ -135,4 +140,34 @@ pub async fn refresh(State(s): State<CalState>) -> Response {
         Ok(v) => Json(json!({ "subs": v })).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+// ---------------------------------------------------------------- 寫回 Google 日曆
+
+pub async fn google(State(s): State<CalState>) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(s.cal.google_view())).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct GoogleReq {
+    url: String,
+    secret: String,
+}
+
+pub async fn set_google(State(s): State<CalState>, Json(r): Json<GoogleReq>) -> Response {
+    match blocking(move || s.cal.set_google(&r.url, &r.secret)).await {
+        Ok(name) => Json(json!({ "calendar": name })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+pub async fn clear_google(State(s): State<CalState>) -> Response {
+    match blocking(move || s.cal.clear_google()).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+pub async fn google_script() -> Response {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], calendar::google::SCRIPT).into_response()
 }

@@ -319,6 +319,11 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/calendar/subs", post(calendar_api::add_sub))
         .route("/api/calendar/subs/{name}", axum::routing::delete(calendar_api::remove_sub))
         .route("/api/calendar/refresh", post(calendar_api::refresh))
+        .route(
+            "/api/calendar/google",
+            get(calendar_api::google).post(calendar_api::set_google).delete(calendar_api::clear_google),
+        )
+        .route("/api/calendar/google/script", get(calendar_api::google_script))
         .route("/api/calendar/{id}", put(calendar_api::update).delete(calendar_api::remove))
         .with_state(calendar_api::CalState { cal: state.services.calendar.clone(), todo: state.services.todo.clone() });
     let notes = Router::new()
