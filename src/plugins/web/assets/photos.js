@@ -2,8 +2,12 @@
 //
 // - 三個分頁: 照片(依拍攝時間, 每個月一段)、相簿(自己建的、依地點、依年份)、地圖(有 GPS 的照片)
 // - 那年今日: 往年今天拍的照片, 顯示在照片分頁最上面(伺服器每天早上也會推播)
+// - 電腦的格子下面寫拍攝地點(有 GPS 的照片)
+// - 「收合已加入相簿的照片」: 照片分頁裡, 已經在自己建的相簿裡的照片每個月每本相簿收成一格, 點開才展開(記在這個瀏覽器);
+//   在好幾本相簿的照片每本都算
 // - 點照片全螢幕檢視: ← → 鍵或左右滑動換張, 空白鍵或 ▶ 幻燈片, Esc 關閉
 // - 選取好幾張: 加入相簿、移出相簿、刪除(丟到資源回收桶, 可以在檔案管理員還原)
+//   每個月的標題有「全選」; 電腦按住 Shift 點選一整段; 手機長按縮圖開始選, 不放開滑過去連續選
 // - 上傳: 按「上傳」或把檔案拖進來(電腦); 手機可以從相簿 App 的分享選單選這個網站(要先安裝成 App)
 //   放到 photos/上傳/YYYY-MM/, 已經有的(同名同大小)會略過
 // - HEIC(iPhone)也可以看: 伺服器轉成 JPEG
@@ -92,7 +96,7 @@ const PhotosApp = (() => {
       <header class="ph-head"><div class="ph-head-text"><h2>相簿</h2><span class="ph-count"></span></div>
         <div class="ph-actions ph-main-actions">
           <button class="ph-btn ghost ph-upload" title="上傳照片或影片">${ICON.upload}<span>上傳</span></button>
-          <button class="ph-btn ghost ph-select">選取</button>
+          <button class="ph-btn ghost ph-select" title="選取(按住 Shift 點可以選一整段; 手機長按縮圖)">選取</button>
           <button class="ph-btn ph-slides">幻燈片</button>
         </div>
         <div class="ph-actions ph-sel-actions" hidden>
@@ -156,6 +160,14 @@ const PhotosApp = (() => {
     let lastAlbums = "";
     let selecting = false;
     const selected = new Set();
+    /** Shift 點選的起點(上一次點的那張) */
+    let anchor = null;
+    /** 收合已加入相簿的照片; expanded: 點開的那幾格(相簿 id|月份) */
+    let foldOn = false;
+    try {
+      foldOn = localStorage.getItem("ph-fold") === "1";
+    } catch {}
+    const expanded = new Set();
 
     function toast(msg, ok = true) {
       flash($(".ph-toast"), msg, ok, 3000);
@@ -232,8 +244,9 @@ const PhotosApp = (() => {
       else {
         if (open) renderAlbumHead();
         else if (!selecting && !q) renderMemoriesBanner();
+        if (!open && !q) renderFoldBar();
         if (q) renderSearchHead(q);
-        renderGrid(list);
+        renderGrid(list, !open && !q && foldOn);
       }
       body.scrollTop = top;
     }
@@ -314,7 +327,52 @@ const PhotosApp = (() => {
       await load(true);
     }
 
-    function renderGrid(arr) {
+    /** 照片分頁上面的開關: 收合已加入相簿的照片(有相簿裡有照片才出現) */
+    function renderFoldBar() {
+      if (!albums.some((a) => a.paths.length)) return;
+      const l = h("label", "ph-fold");
+      const c = h("input");
+      c.type = "checkbox";
+      c.checked = foldOn;
+      c.onchange = () => {
+        foldOn = c.checked;
+        try {
+          localStorage.setItem("ph-fold", foldOn ? "1" : "");
+        } catch {}
+        expanded.clear();
+        render();
+      };
+      l.append(c, h("span", null, "收合已加入相簿的照片"));
+      body.append(l);
+    }
+
+    /** 收合的一格: 相簿名稱與張數, 點了展開; 展開後這格變成「收合」 */
+    function stackCell(a, key, cover, n) {
+      const isOpen = expanded.has(key);
+      const b = h("button", `ph-stack${isOpen ? " open" : ""}`);
+      b.title = isOpen ? `收合「${a.name}」` : `相簿「${a.name}」的 ${n} 張照片, 點了展開`;
+      const th = h("span", "ph-thumb");
+      const t = h("img");
+      t.loading = "lazy";
+      t.decoding = "async";
+      t.alt = "";
+      t.draggable = false;
+      t.src = thumbUrl(cover, "s");
+      t.onerror = () => (t.style.visibility = "hidden");
+      const lab = h("span", "ph-stack-label");
+      lab.append(h("b", null, a.name), h("span", null, isOpen ? "收合 ▲" : `${n} 張`));
+      th.append(t, lab);
+      b.append(th);
+      if (!mobile) b.append(h("span", "ph-place", ""));
+      b.onclick = () => {
+        if (isOpen) expanded.delete(key);
+        else expanded.add(key);
+        render();
+      };
+      return b;
+    }
+
+    function renderGrid(arr, fold = false) {
       if (!arr.length) {
         const msg = searchEl.value.trim()
           ? "找不到符合的照片"
@@ -327,16 +385,50 @@ const PhotosApp = (() => {
         return;
       }
       const now = new Date().getFullYear();
+      const monthOf = (p) => {
+        const d = new Date(p.taken * 1000);
+        return open && open.kind === "memories" ? `${now - d.getFullYear()} 年前 · ${d.getFullYear()}` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+      };
+      // 收合: 照片 → 它所在的每一本相簿(在好幾本就每本都算); 每個月每本相簿幾張
+      const albumOf = new Map();
+      const counts = new Map();
+      if (fold) {
+        for (const a of albums) for (const x of new Set(a.paths)) albumOf.set(x, [...(albumOf.get(x) || []), a]);
+        for (const p of arr) {
+          for (const a of albumOf.get(p.path) || []) {
+            const key = `${a.id}|${monthOf(p)}`;
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
+        }
+      }
+      const placed = new Set();
       let month = null;
       let grid = null;
       arr.forEach((p, i) => {
-        const d = new Date(p.taken * 1000);
-        const m = open && open.kind === "memories" ? `${now - d.getFullYear()} 年前 · ${d.getFullYear()}` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+        const m = monthOf(p);
         if (m !== month) {
           month = m;
-          body.append(h("h3", "ph-month", m));
+          const head = h("h3", "ph-month");
+          const all = h("button", "ph-msel", "全選");
+          head.append(h("span", null, m), all);
           grid = h("div", "ph-grid");
-          body.append(grid);
+          body.append(head, grid);
+          const g = grid;
+          all.onclick = () => selectGroup(g);
+        }
+        const as = albumOf.get(p.path);
+        if (as) {
+          let show1 = false;
+          for (const a of as) {
+            const key = `${a.id}|${m}`;
+            if (!placed.has(key)) {
+              placed.add(key);
+              grid.append(stackCell(a, key, p, counts.get(key)));
+            }
+            if (expanded.has(key)) show1 = true;
+          }
+          // 有任何一本展開就顯示(只顯示一次)
+          if (!show1) return;
         }
         grid.append(cell(p, () => show(i)));
       });
@@ -344,21 +436,34 @@ const PhotosApp = (() => {
 
     function cell(p, onOpen) {
       const b = h("button", `ph-cell ${selected.has(p.path) ? "sel" : ""}`);
+      b.dataset.path = p.path;
       b.title = `${p.path}\n${dateText(p.taken)}${p.place ? ` · ${p.place}` : ""}`;
       const t = h("img");
       t.loading = "lazy";
       t.decoding = "async";
       t.alt = p.path;
       t.src = thumbUrl(p, "s");
+      t.draggable = false;
       t.onerror = () => b.classList.add("broken");
-      b.append(t);
-      if (p.video) b.append(h("span", "ph-badge", `▶ ${fmtDur(p.duration)}`));
-      else if (p.live) b.append(h("span", "ph-badge live", "LIVE"));
-      b.onclick = () => {
+      const th = h("span", "ph-thumb");
+      th.append(t);
+      if (p.video) th.append(h("span", "ph-badge", `▶ ${fmtDur(p.duration)}`));
+      else if (p.live) th.append(h("span", "ph-badge live", "LIVE"));
+      b.append(th);
+      // 電腦: 縮圖下面寫拍攝地點(手機格子小, 不放)
+      if (!mobile) b.append(h("span", "ph-place", p.place || ""));
+      b.onclick = (e) => {
+        if (eatClick) return;
+        // Shift: 從上一次點的那張選到這張(還沒開始選取就直接開始)
+        if (e.shiftKey && !selecting) startSelecting();
         if (!selecting) return onOpen();
-        if (selected.has(p.path)) selected.delete(p.path);
-        else selected.add(p.path);
-        b.classList.toggle("sel", selected.has(p.path));
+        const cs = e.shiftKey && anchor ? cellList() : null;
+        const a = cs ? cs.findIndex((c) => c.dataset.path === anchor) : -1;
+        if (a >= 0) {
+          const i = cs.indexOf(b);
+          for (let k = Math.min(a, i); k <= Math.max(a, i); k++) setSel(cs[k], true);
+        } else setSel(b, !selected.has(p.path));
+        anchor = p.path;
         paintSelect();
       };
       return b;
@@ -703,13 +808,123 @@ const PhotosApp = (() => {
       $(".ph-add-sel").disabled = !n;
       $(".ph-rm-sel").disabled = !n;
       setCount();
+      // 每個月的「全選」: 整個月都選了就變「取消全選」
+      body.querySelectorAll(".ph-msel").forEach((btn) => {
+        const g = btn.parentElement.nextElementSibling;
+        const cs = g ? [...g.querySelectorAll(".ph-cell")] : [];
+        btn.textContent = cs.length && cs.every((c) => selected.has(c.dataset.path)) ? "取消全選" : "全選";
+      });
     }
     function setSelecting(on) {
       selecting = on;
+      anchor = null;
       selected.clear();
       body.querySelectorAll(".ph-cell.sel").forEach((c) => c.classList.remove("sel"));
       paintSelect();
     }
+    const cellList = () => [...body.querySelectorAll(".ph-cell")];
+    function setSel(c, on) {
+      const p = c.dataset.path;
+      if (on) selected.add(p);
+      else selected.delete(p);
+      c.classList.toggle("sel", on);
+    }
+    /** 開始選取但不重畫(長按、Shift 點的時候格子要留著); 那年今日的橫幅拿掉 */
+    function startSelecting() {
+      setSelecting(true);
+      body.querySelector(".ph-memories")?.remove();
+    }
+    /** 一個月全選; 已經全選了就全部取消 */
+    function selectGroup(g) {
+      if (!selecting) startSelecting();
+      const cs = [...g.querySelectorAll(".ph-cell")];
+      const on = !cs.every((c) => selected.has(c.dataset.path));
+      cs.forEach((c) => setSel(c, on));
+      anchor = null;
+      paintSelect();
+    }
+
+    // 手機: 長按縮圖開始選取, 不放開滑過去把一整段選起來(拉到上下邊緣會自動捲動)
+    let press = null;
+    let drag = null;
+    let eatClick = false;
+    function dragTo(x, y) {
+      const c = document.elementFromPoint(x, y)?.closest(".ph-cell");
+      const i = c ? drag.cells.indexOf(c) : -1;
+      if (i < 0 || i === drag.last) return;
+      drag.last = i;
+      const lo = Math.min(drag.start, i);
+      const hi = Math.max(drag.start, i);
+      drag.cells.forEach((cc, k) => setSel(cc, k >= lo && k <= hi ? drag.on : drag.before.has(cc.dataset.path)));
+      paintSelect();
+    }
+    function dragScroll() {
+      if (!drag) return;
+      const r = body.getBoundingClientRect();
+      const edge = 56;
+      const v = drag.y < r.top + edge ? -Math.ceil((r.top + edge - drag.y) / 4) : drag.y > r.bottom - edge ? Math.ceil((drag.y - r.bottom + edge) / 4) : 0;
+      if (v) {
+        body.scrollTop += v;
+        dragTo(drag.x, drag.y);
+      }
+      requestAnimationFrame(dragScroll);
+    }
+    function endPress() {
+      if (press) clearTimeout(press.timer);
+      press = null;
+      if (drag) {
+        drag = null;
+        // 長按放開後瀏覽器可能還會送一個 click, 不要讓它又切換一次
+        eatClick = true;
+        setTimeout(() => (eatClick = false), 400);
+      }
+    }
+    body.addEventListener(
+      "touchstart",
+      (e) => {
+        endPress();
+        const c = e.touches.length === 1 && e.target.closest(".ph-cell");
+        if (!c) return;
+        const t = e.touches[0];
+        press = {
+          x: t.clientX,
+          y: t.clientY,
+          timer: setTimeout(() => {
+            press = null;
+            if (!c.isConnected) return;
+            if (!selecting) startSelecting();
+            navigator.vibrate?.(15);
+            const cells = cellList();
+            const p = c.dataset.path;
+            drag = { cells, start: cells.indexOf(c), last: -1, on: !selected.has(p), before: new Set(selected), x: t.clientX, y: t.clientY };
+            anchor = p;
+            dragTo(t.clientX, t.clientY);
+            requestAnimationFrame(dragScroll);
+          }, 450),
+        };
+      },
+      { passive: true },
+    );
+    body.addEventListener(
+      "touchmove",
+      (e) => {
+        const t = e.touches[0];
+        if (press && Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) endPress();
+        if (!drag) return;
+        e.preventDefault();
+        drag.x = t.clientX;
+        drag.y = t.clientY;
+        dragTo(t.clientX, t.clientY);
+      },
+      { passive: false },
+    );
+    body.addEventListener("touchend", endPress);
+    body.addEventListener("touchcancel", endPress);
+    // 長按不要跳出圖片的選單
+    body.addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".ph-cell") && (press || drag || selecting)) e.preventDefault();
+    });
+
     // 那年今日的橫幅在選取時不顯示
     $(".ph-select").onclick = () => {
       setSelecting(true);
