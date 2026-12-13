@@ -12,6 +12,7 @@
   --tr-from: #1f9e5a;
   --tr-to: #d03b3b;
   --tr-danger: #d03b3b;
+  --tr-map: #fbfbfa;
 
   display: flex;
   height: 100%;
@@ -31,6 +32,7 @@
     --tr-text-3: #6e6e73;
     --tr-accent: #4aa3ff;
     --tr-danger: #ff6b6b;
+    --tr-map: #18181a;
   }
 }
 
@@ -44,6 +46,7 @@
   --tr-text-3: #6e6e73;
   --tr-accent: #4aa3ff;
   --tr-danger: #ff6b6b;
+  --tr-map: #18181a;
 }
 
 .tr-root button,
@@ -91,19 +94,82 @@
 .tr-map {
   position: absolute;
   inset: 0;
-  background: #dfe7ec;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--tr-map);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.tr-note {
+.tr-map:active {
+  cursor: grabbing;
+}
+
+.tr-line,
+.tr-hiline {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tr-line {
+  stroke-width: 5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.tr-base,
+.tr-st {
+  transition: opacity 0.2s;
+}
+
+.tr-base.dim {
+  opacity: 0.22;
+}
+
+.tr-sdot {
+  fill: var(--tr-map);
+}
+
+.tr-st.dim .tr-sdot:not(.on):not(.from):not(.to) {
+  opacity: 0.35;
+}
+
+.tr-sdot.from {
+  fill: var(--tr-from);
+  stroke: #fff;
+}
+
+.tr-sdot.to {
+  fill: var(--tr-to);
+  stroke: #fff;
+}
+
+.tr-label {
+  fill: var(--tr-text);
+  stroke: var(--tr-map);
+  stroke-linejoin: round;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.tr-label.end {
+  font-weight: 700;
+}
+
+.tr-zoom {
   position: absolute;
-  top: 16px;
-  left: 50%;
-  z-index: 500;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: rgba(30, 30, 32, 0.85);
-  color: #fff;
-  transform: translateX(-50%);
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tr-zoom .tr-ib {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
 }
 
 .tr-side {
@@ -389,9 +455,16 @@
   gap: 8px;
 }
 
-/* ---- 地圖上的車站 ---- */
+/* ---- 路線圖上的車站 ---- */
 .tr-pop {
-  min-width: 150px;
+  position: absolute;
+  z-index: 2;
+  min-width: 170px;
+  padding: 10px 12px;
+  border: 1px solid var(--tr-line);
+  border-radius: 12px;
+  background: var(--tr-card);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   font-size: 13px;
 }
 
@@ -401,7 +474,7 @@
 
 .tr-pop-en {
   margin: 2px 0 6px;
-  color: #6e6e73;
+  color: var(--tr-text-2);
   font-size: 12px;
 }
 
@@ -437,15 +510,12 @@
   background: #d03b3b;
 }
 
-.leaflet-tooltip.tr-endtip {
-  padding: 2px 6px;
-  border: 0;
-  background: rgba(30, 30, 32, 0.85);
-  color: #fff;
+.tr-plan-fare {
+  margin-left: auto;
   font-weight: 600;
-  box-shadow: none;
+  font-size: 13px;
 }
 
-.leaflet-tooltip.tr-endtip::before {
-  display: none;
+.tr-fares {
+  margin-top: 0 !important;
 }
