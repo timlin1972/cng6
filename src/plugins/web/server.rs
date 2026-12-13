@@ -443,12 +443,25 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
 }
 
 /// 台北交通的車站、路線資料(編進執行檔, 改版才會變)
-async fn transit_data() -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")],
-        crate::plugins::transit::DATA,
-    )
-        .into_response()
+/// 台北交通的車站資料: 瀏覽器每次都問一下有沒有變(ETag), 沒變就回 304;
+/// 不能讓瀏覽器直接用舊的, 不然換版後路線圖還是舊的位置
+async fn transit_data(headers: HeaderMap) -> Response {
+    static ETAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let etag = ETAG.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        crate::plugins::transit::DATA.hash(&mut h);
+        format!("\"{:016x}\"", h.finish())
+    });
+    let cache = [(header::CACHE_CONTROL, "no-cache"), (header::ETAG, etag.as_str())];
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag))
+    {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    (cache, [(header::CONTENT_TYPE, "application/json; charset=utf-8")], crate::plugins::transit::DATA).into_response()
 }
 
 async fn backup_status() -> Response {
@@ -799,4 +812,23 @@ pub fn local_ips() -> Vec<IpAddr> {
 /// 互傳的文字請求上限(文字本身最多 200 KB, JSON 跳脫後可能變大)
 fn drop_api_text_limit() -> usize {
     crate::plugins::drop::MAX_TEXT * 8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transit_data_revalidates() {
+        let r = transit_data(HeaderMap::new()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-cache");
+        let etag = r.headers()[header::ETAG].clone();
+        let mut h = HeaderMap::new();
+        h.insert(header::IF_NONE_MATCH, etag);
+        assert_eq!(transit_data(h).await.status(), StatusCode::NOT_MODIFIED);
+        let mut h = HeaderMap::new();
+        h.insert(header::IF_NONE_MATCH, "\"old\"".parse().unwrap());
+        assert_eq!(transit_data(h).await.status(), StatusCode::OK);
+    }
 }
