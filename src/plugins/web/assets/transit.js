@@ -43,7 +43,7 @@ const TransitApp = (() => {
   let dataP = null;
   function loadData() {
     if (!dataP) {
-      dataP = fetch("/transit/data.json")
+      dataP = fetch("/transit/data.json?v=2") // ?v=2: 2.32.1 以前瀏覽器會留一天的舊資料, 換網址才不會拿到它
         .then((r) => {
           if (!r.ok) throw new Error(`無法讀取車站資料 (${r.status})`);
           return r.json();
