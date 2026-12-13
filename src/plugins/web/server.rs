@@ -360,6 +360,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/photos/albums", get(photos_api::albums).post(photos_api::album_op))
         .route("/api/photos/dups", get(photos_api::dups).post(photos_api::dups_ignore))
         .route("/photos/leaflet/{name}", get(photos_api::leaflet))
+        .route("/transit/data.json", get(transit_data))
         // 上傳串流寫入檔案, 不限大小(影片可能很大)
         .route("/api/photos/upload", put(photos_api::upload).layer(DefaultBodyLimit::disable()))
         .with_state(state.services.photos.clone());
@@ -439,6 +440,15 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(super::assets_api::router(state.services.assets.clone(), state.services.ai.clone()))
         .merge(books)
         .merge(files)
+}
+
+/// 台北交通的車站、路線資料(編進執行檔, 改版才會變)
+async fn transit_data() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400")],
+        crate::plugins::transit::DATA,
+    )
+        .into_response()
 }
 
 async fn backup_status() -> Response {

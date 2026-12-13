@@ -1,0 +1,451 @@
+/* cng6 台北交通(PC 視窗與手機共用) */
+
+.tr-root {
+  --tr-bg: #ffffff;
+  --tr-side: #f5f5f7;
+  --tr-card: #ffffff;
+  --tr-line: rgba(0, 0, 0, 0.09);
+  --tr-text: #1d1d1f;
+  --tr-text-2: #6e6e73;
+  --tr-text-3: #a1a1a6;
+  --tr-accent: #0070bd;
+  --tr-from: #1f9e5a;
+  --tr-to: #d03b3b;
+  --tr-danger: #d03b3b;
+
+  display: flex;
+  height: 100%;
+  background: var(--tr-bg);
+  color: var(--tr-text);
+  font-size: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tr-root {
+    --tr-bg: #1e1e20;
+    --tr-side: #232326;
+    --tr-card: #2c2c2f;
+    --tr-line: rgba(255, 255, 255, 0.09);
+    --tr-text: #f5f5f7;
+    --tr-text-2: #a1a1a6;
+    --tr-text-3: #6e6e73;
+    --tr-accent: #4aa3ff;
+    --tr-danger: #ff6b6b;
+  }
+}
+
+:root[data-theme="dark"] .tr-root {
+  --tr-bg: #1e1e20;
+  --tr-side: #232326;
+  --tr-card: #2c2c2f;
+  --tr-line: rgba(255, 255, 255, 0.09);
+  --tr-text: #f5f5f7;
+  --tr-text-2: #a1a1a6;
+  --tr-text-3: #6e6e73;
+  --tr-accent: #4aa3ff;
+  --tr-danger: #ff6b6b;
+}
+
+.tr-root button,
+.tr-root input {
+  font: inherit;
+  color: inherit;
+}
+
+.tr-root [hidden] {
+  display: none !important;
+}
+
+/* ---- 版面: PC 左邊規劃、右邊地圖; 手機上面地圖、下面規劃 ---- */
+.tr-pc {
+  flex-direction: row-reverse;
+}
+
+.tr-pc .tr-side {
+  flex: none;
+  width: 340px;
+  overflow-y: auto;
+  border-right: 1px solid var(--tr-line);
+}
+
+.tr-pc .tr-mapwrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.tr-mobile {
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.tr-mobile .tr-mapwrap {
+  flex: none;
+  height: 48vh;
+}
+
+.tr-mapwrap {
+  position: relative;
+  isolation: isolate;
+}
+
+.tr-map {
+  position: absolute;
+  inset: 0;
+  background: #dfe7ec;
+}
+
+.tr-note {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 500;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(30, 30, 32, 0.85);
+  color: #fff;
+  transform: translateX(-50%);
+}
+
+.tr-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--tr-side);
+}
+
+/* ---- 起站 / 終站 ---- */
+.tr-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tr-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tr-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tr-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.tr-dot-from {
+  background: var(--tr-from);
+}
+
+.tr-dot-to {
+  background: var(--tr-to);
+}
+
+.tr-field input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--tr-line);
+  border-radius: 10px;
+  background: var(--tr-card);
+  font-size: 16px !important;
+  outline: none;
+}
+
+.tr-field input:focus {
+  border-color: var(--tr-accent);
+}
+
+.tr-field input.bad {
+  border-color: var(--tr-danger);
+}
+
+.tr-ib {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--tr-line);
+  border-radius: 10px;
+  background: var(--tr-card);
+  font-size: 18px !important;
+  cursor: pointer;
+}
+
+.tr-tools {
+  display: flex;
+  justify-content: space-between;
+}
+
+.tr-link {
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--tr-accent) !important;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tr-msg {
+  color: var(--tr-text-2);
+  font-size: 13px;
+}
+
+.tr-msg.bad {
+  color: var(--tr-danger);
+}
+
+.tr-help {
+  margin: 0;
+  color: var(--tr-text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---- 走法 ---- */
+.tr-plans {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tr-plans:empty {
+  display: none;
+}
+
+.tr-plan {
+  border: 1px solid var(--tr-line);
+  border-radius: 12px;
+  background: var(--tr-card);
+  overflow: hidden;
+}
+
+.tr-plan.on {
+  border-color: var(--tr-accent);
+}
+
+.tr-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tr-plan-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--tr-line);
+  color: var(--tr-text-2);
+  font-size: 12px;
+}
+
+.tr-plan.on .tr-plan-tag {
+  background: var(--tr-accent);
+  color: #fff;
+}
+
+.tr-plan-time {
+  font-size: 17px;
+}
+
+.tr-plan-sum {
+  color: var(--tr-text-2);
+  font-size: 13px;
+}
+
+.tr-plan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+}
+
+.tr-chip {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--c);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.35);
+}
+
+.tr-steps {
+  margin: 0;
+  padding: 2px 12px 12px;
+  list-style: none;
+}
+
+.tr-steps li {
+  position: relative;
+  padding: 3px 0 3px 22px;
+  line-height: 1.45;
+}
+
+.tr-stop::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--tr-text-2);
+  border-radius: 50%;
+  background: var(--tr-card);
+}
+
+.tr-stop.first::before {
+  border-color: var(--tr-from);
+  background: var(--tr-from);
+}
+
+.tr-stop.last::before {
+  border-color: var(--tr-to);
+  background: var(--tr-to);
+}
+
+.tr-codes {
+  margin-left: 6px;
+  color: var(--tr-text-3);
+  font-size: 12px;
+}
+
+.tr-ride {
+  color: var(--tr-text-2);
+  font-size: 13px;
+}
+
+.tr-ride::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 7px;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--c);
+}
+
+.tr-mid summary {
+  color: var(--tr-text-3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tr-mid div {
+  font-size: 12px;
+}
+
+.tr-xfer {
+  color: var(--tr-text-2);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.tr-total {
+  margin-top: 6px;
+  padding-left: 0 !important;
+  color: var(--tr-text-3);
+  font-size: 12px;
+}
+
+/* ---- 路線一覽 ---- */
+.tr-legend summary {
+  color: var(--tr-text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tr-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  font-size: 12px;
+}
+
+.tr-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- 地圖上的車站 ---- */
+.tr-pop {
+  min-width: 150px;
+  font-size: 13px;
+}
+
+.tr-pop b {
+  font-size: 15px;
+}
+
+.tr-pop-en {
+  margin: 2px 0 6px;
+  color: #6e6e73;
+  font-size: 12px;
+}
+
+.tr-pop-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.tr-pop-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.tr-btn {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff !important;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tr-btn.from {
+  background: #1f9e5a;
+}
+
+.tr-btn.to {
+  background: #d03b3b;
+}
+
+.leaflet-tooltip.tr-endtip {
+  padding: 2px 6px;
+  border: 0;
+  background: rgba(30, 30, 32, 0.85);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.leaflet-tooltip.tr-endtip::before {
+  display: none;
+}
