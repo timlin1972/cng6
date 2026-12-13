@@ -1,7 +1,7 @@
 // cng6 台北交通(PC 視窗與手機共用): 台北捷運、新北捷運(環狀線、輕軌、三鶯線)、桃園機場捷運的路線圖和路線規劃
 //
-// - 路線圖: 車站保持真實的相對位置(以台北車站為中心, 市區放大、郊區縮小), 可以縮放、拖動
-//   (滾輪 / 兩指、拖曳、點兩下放大, 右上角 + − 和全圖); 站名太擠時先藏起來, 放大就會出現
+// - 路線圖: 示意圖(像捷運公司的路網圖), 線只走水平、垂直、45 度, 每個站和站名都會顯示; 方位和大致位置跟真實的一樣; 可以縮放、拖動
+//   (滾輪 / 兩指、拖曳、點兩下放大, 右上角 + − 和全圖); 一開始以台北車站為中心
 // - 點車站可以設成起站或終站, 也可以在上面的欄位打站名、英文或站號(BL12)
 // - 「最近的站」用目前位置找最近的車站當起站
 // - 路線: 找最快的走法(含平均等車和轉乘走路), 也列出轉乘比較少的走法; 點一個走法, 圖上只亮那條
@@ -475,148 +475,168 @@ const TransitApp = (() => {
       return ol;
     }
 
-    // ---- 路線圖 ----
-    const isXfer = (st) => new Set(st.lines.map((l) => l.fam)).size > 1;
-    const isEnd = (st) => st.lines.some((l) => !l.express && (l.st[0] === st || l.st.at(-1) === st));
-    const DIRS = [
-      [1, 0],
-      [-1, 0],
-      [0, -1],
-      [0, 1],
-      [1, -1],
-      [1, 1],
-      [-1, -1],
-      [-1, 1],
-    ];
+    // ---- 路線圖(示意圖: 位置在資料裡排好, 線只走水平、垂直、45 度) ----
+    const BOX_W = 22; // 一個站號方塊的寬、高(路線圖單位)
+    const BOX_H = 26;
+    const FONT = 14;
+    const codeColor = new Map(); // 站號 → 線的顏色
+    const lineOfCode = (c) => codeColor.get(c) || "#888";
+
+    /** 折線 → 轉角是圓角的 path */
+    function roundPath(pts, r = 16) {
+      let d = `M${pts[0][0]},${pts[0][1]}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [x0, y0] = pts[i - 1];
+        const [x1, y1] = pts[i];
+        const [x2, y2] = pts[i + 1];
+        const l1 = Math.hypot(x1 - x0, y1 - y0);
+        const l2 = Math.hypot(x2 - x1, y2 - y1);
+        const rr = Math.min(r, l1 / 2, l2 / 2);
+        if (!l1 || !l2) continue;
+        const ax = x1 - ((x1 - x0) / l1) * rr;
+        const ay = y1 - ((y1 - y0) / l1) * rr;
+        const bx = x1 + ((x2 - x1) / l2) * rr;
+        const by = y1 + ((y2 - y1) / l2) * rr;
+        d += ` L${ax},${ay} Q${x1},${y1} ${bx},${by}`;
+      }
+      const [xe, ye] = pts.at(-1);
+      return `${d} L${xe},${ye}`;
+    }
+
+    /** 一條線從第 a 站到第 b 站(a < b)經過的點(含轉角) */
+    function linePts(l, a, b) {
+      const pts = [[l.st[a].x, l.st[a].y]];
+      for (let k = a; k < b; k++) {
+        for (const v of l.via?.[k] || []) pts.push(v);
+        pts.push([l.st[k + 1].x, l.st[k + 1].y]);
+      }
+      return pts;
+    }
+
+    /** 站號拆成「線」和「號碼」: BR16 → BR / 16, R22A → R / 22A */
+    const splitCode = (c) => {
+      const m = /^([A-Z]+)(\d.*)$/.exec(c);
+      return m ? [m[1], m[2]] : [c, ""];
+    };
 
     function drawBase() {
+      for (const l of data.lines.values()) for (const c of l.stops) if (!codeColor.has(c)) codeColor.set(c, l.color);
       const drawn = new Set();
       for (const l of data.lines.values()) {
         if (l.express) continue;
-        // 跟前面的線共用的區段只畫一次
-        let run = [];
+        // 跟前面的線共用的區段只畫一次; 連續的區段接成一條 path(轉角才會順)
+        let run = null;
         const flush = () => {
-          if (run.length > 1) {
-            gBase.append(sv("polyline", { points: run.join(" "), stroke: l.color, class: "tr-line" }));
-          }
-          run = [];
+          if (run && run.length > 1) gBase.append(sv("path", { d: roundPath(run), stroke: l.color, class: "tr-line" }));
+          run = null;
         };
-        for (let i = 0; i < l.st.length - 1; i++) {
-          const a = l.st[i];
-          const b = l.st[i + 1];
-          const k = [a.name, b.name].sort().join("|");
-          if (drawn.has(k)) {
+        for (let k = 0; k < l.st.length - 1; k++) {
+          const key = [l.st[k].name, l.st[k + 1].name].sort().join("|");
+          if (drawn.has(key)) {
             flush();
             continue;
           }
-          drawn.add(k);
-          if (!run.length) run.push(`${a.x},${a.y}`);
-          run.push(`${b.x},${b.y}`);
+          drawn.add(key);
+          const seg = linePts(l, k, k + 1);
+          run = run ? run.concat(seg.slice(1)) : seg;
         }
         flush();
       }
       for (const st of data.stations) {
-        const c = sv("circle", { cx: st.x, cy: st.y, class: isXfer(st) ? "tr-sdot xfer" : "tr-sdot", stroke: isXfer(st) ? "#333" : st.lines[0].color });
-        gSt.append(c);
-        dots.set(st.name, c);
+        const g = sv("g", { class: "tr-mk" });
+        const n = st.codes.length;
+        const w = n * BOX_W;
+        const x0 = st.x - w / 2;
+        const y0 = st.y - BOX_H / 2;
+        g.append(sv("rect", { class: "tr-ring", x: x0 - 5, y: y0 - 5, width: w + 10, height: BOX_H + 10, rx: 9 }));
+        st.codes.forEach((c, i) => {
+          const [ln, num] = splitCode(c);
+          const bx = x0 + i * BOX_W;
+          g.append(sv("rect", { class: "tr-box", x: bx + 1, y: y0, width: BOX_W - 2, height: BOX_H, rx: 5, stroke: lineOfCode(c) }));
+          const t1 = sv("text", { class: "tr-code1", x: bx + BOX_W / 2, y: y0 + 10.5 });
+          t1.textContent = ln;
+          const t2 = sv("text", { class: `tr-code2${num.length > 2 ? " long" : ""}`, x: bx + BOX_W / 2, y: y0 + 22 });
+          t2.textContent = num;
+          g.append(t1, t2);
+        });
+        gSt.append(g);
+        dots.set(st.name, g);
+        // 站名
+        const side = st.lp || "r";
+        const hw = w / 2;
         const t = sv("text", { class: "tr-label" });
         t.textContent = st.name;
+        let x = st.x;
+        let y = st.y + FONT * 0.36;
+        let anchor = "middle";
+        if (side === "l" || side === "r") {
+          x = side === "l" ? st.x - hw - 5 : st.x + hw + 5;
+          anchor = side === "l" ? "end" : "start";
+        } else {
+          y = side[0] === "t" ? st.y - BOX_H / 2 - 6 : st.y + BOX_H / 2 + FONT + 3;
+          if (side.length > 1) {
+            x = side[1] === "l" ? st.x - hw * 0.4 : st.x + hw * 0.4;
+            anchor = side[1] === "l" ? "end" : "start";
+          }
+        }
+        Object.entries({ x, y, "text-anchor": anchor, "font-size": FONT }).forEach(([k, v]) => t.setAttribute(k, v));
         gLb.append(t);
         labels.set(st.name, t);
       }
       const xs = data.stations.map((s) => s.x);
       const ys = data.stations.map((s) => s.y);
-      full = { x: Math.min(...xs) - 30, y: Math.min(...ys) - 20, w: Math.max(...xs) - Math.min(...xs) + 60, h: Math.max(...ys) - Math.min(...ys) + 40 };
+      full = { x: Math.min(...xs) - 70, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 160, h: Math.max(...ys) - Math.min(...ys) + 80 };
     }
 
     /** 每一個螢幕像素是多少路線圖單位 */
     const unit = () => view.w / Math.max(1, svg.clientWidth);
 
-    /** 把 box(路線圖單位)放進畫面, 保持比例 */
-    function fit(box, pad = 0.06) {
+    /** 把 box(路線圖單位)放進畫面, 保持比例; 最多放大到 maxScale(螢幕像素 / 路線圖單位) */
+    function fit(box, pad = 0.04, maxScale = 1.3) {
       const W = Math.max(1, svg.clientWidth);
       const H = Math.max(1, svg.clientHeight);
-      let w = box.w * (1 + 2 * pad);
-      let h = box.h * (1 + 2 * pad);
+      let w = Math.max(box.w * (1 + 2 * pad), W / maxScale);
+      let h = Math.max(box.h * (1 + 2 * pad), H / maxScale);
       if (w / h > W / H) h = (w * H) / W;
       else w = (h * W) / H;
       setView({ x: box.x + box.w / 2 - w / 2, y: box.y + box.h / 2 - h / 2, w, h });
     }
 
+    /** 一開始: 以台北車站為中心, 字大約 11 像素 */
+    function home() {
+      const c = data.byName.get("台北車站");
+      const sc = 0.8;
+      const w = Math.max(1, svg.clientWidth) / sc;
+      const h2 = Math.max(1, svg.clientHeight) / sc;
+      setView({ x: c.x - w / 2, y: c.y - h2 / 2, w, h: h2 });
+    }
+
     function setView(v) {
-      // 最多放大到一個站距佔半個畫面, 最小到全圖的 1.5 倍
+      // 最多放大到 3 倍, 最小到全圖再小一點
       const W = Math.max(1, svg.clientWidth);
-      const minW = 120;
-      const maxW = full.w * 1.5;
+      const minW = W / 3;
+      const maxW = Math.max(full.w, (full.h * W) / Math.max(1, svg.clientHeight)) * 1.3;
       if (v.w < minW || v.w > maxW) {
         const nw = Math.min(maxW, Math.max(minW, v.w));
         const cx = v.x + v.w / 2;
         const cy = v.y + v.h / 2;
-        v = { w: nw, h: (v.h * nw) / v.w, x: cx - nw / 2, y: cy - (v.h * nw) / v.w / 2 };
+        const nh = (v.h * nw) / v.w;
+        v = { w: nw, h: nh, x: cx - nw / 2, y: cy - nh / 2 };
       }
       view = v;
       svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
-      if (W > 1) paintSizes();
     }
 
-    /** 站點和站名維持一樣的螢幕大小; 站名疊到的先藏起來(重要的站先放) */
-    let sizeRaf = 0;
-    function paintSizes() {
-      if (sizeRaf) return;
-      sizeRaf = requestAnimationFrame(() => {
-        sizeRaf = 0;
-        const u = unit();
-        for (const [name, c] of dots) {
-          const st = data.byName.get(name);
-          const end = st === from || st === to;
-          c.setAttribute("r", (end ? 7 : isXfer(st) ? 4.5 : 3.2) * u);
-          c.setAttribute("stroke-width", (end ? 2.5 : isXfer(st) ? 2 : 1.5) * u);
-        }
-        const fs = (mobile ? 12 : 12) * u;
-        const placed = [];
-        const order = [...data.stations].sort((a, b) => rank(a) - rank(b));
-        const vx0 = view.x;
-        const vy0 = view.y;
-        const vx1 = view.x + view.w;
-        const vy1 = view.y + view.h;
-        for (const st of order) {
-          const t = labels.get(st.name);
-          const [dx, dy] = DIRS[st.lp ?? 0];
-          const w = st.name.length * fs * 1.02;
-          const gap = 6 * u;
-          const x = st.x + dx * gap;
-          const y = st.y + dy * (gap + fs / 2) + fs * 0.36;
-          const x0 = dx > 0 ? x : dx < 0 ? x - w : x - w / 2;
-          const box = [x0, y - fs * 0.9, x0 + w, y + fs * 0.15];
-          const must = st === from || st === to;
-          const inView = box[2] > vx0 && box[0] < vx1 && box[3] > vy0 && box[1] < vy1;
-          const clash = placed.some((b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3]);
-          const show = inView && (must || !clash);
-          t.style.display = show ? "" : "none";
-          if (!show) continue;
-          placed.push(box);
-          t.setAttribute("x", x);
-          t.setAttribute("y", y);
-          t.setAttribute("font-size", fs);
-          t.setAttribute("stroke-width", 3 * u);
-          t.setAttribute("text-anchor", dx > 0 ? "start" : dx < 0 ? "end" : "middle");
-          t.classList.toggle("end", must);
-        }
-        // 選的路線線寬跟著縮放
-        for (const pl of gHi.querySelectorAll("polyline")) pl.setAttribute("stroke-width", Number(pl.dataset.w) * u);
-      });
-    }
-    const rank = (st) => (st === from || st === to ? 0 : routeSt.has(st) ? 1 : isXfer(st) ? 2 : isEnd(st) ? 3 : 4);
     let routeSt = new Set();
 
     function paintMarks() {
       if (!view) return;
-      for (const [name, c] of dots) {
+      for (const [name, g] of dots) {
         const st = data.byName.get(name);
-        c.classList.toggle("from", st === from);
-        c.classList.toggle("to", st === to);
+        g.classList.toggle("from", st === from);
+        g.classList.toggle("to", st === to);
+        labels.get(name).classList.toggle("end", st === from || st === to);
       }
-      paintSizes();
     }
 
     function drawRoute() {
@@ -625,9 +645,14 @@ const TransitApp = (() => {
       const p = found[chosen];
       gBase.classList.toggle("dim", !!p);
       gSt.classList.toggle("dim", !!p);
+      gLb.classList.toggle("dim", !!p);
       routeSt = new Set();
-      if (!p) return paintSizes();
-      const pts = [];
+      if (!p) {
+        for (const g of dots.values()) g.classList.remove("on");
+        for (const t of labels.values()) t.classList.remove("on");
+        return;
+      }
+      const all = [];
       for (const g of p.legs) {
         const a = Math.min(g.i0, g.i1);
         const b = Math.max(g.i0, g.i1);
@@ -635,28 +660,20 @@ const TransitApp = (() => {
         const line = g.line.express ? data.lines.get("A") : g.line;
         const i0 = line.st.indexOf(g.line.st[a]);
         const i1 = line.st.indexOf(g.line.st[b]);
-        const sts = line.st.slice(i0, i1 + 1);
-        sts.forEach((s) => routeSt.add(s));
-        const pt = sts.map((s) => `${s.x},${s.y}`).join(" ");
-        const casing = sv("polyline", { points: pt, stroke: "#fff", class: "tr-hiline" });
-        casing.dataset.w = 11;
-        const line2 = sv("polyline", { points: pt, stroke: g.line.color, class: "tr-hiline" });
-        line2.dataset.w = 7;
-        gHi.append(casing, line2);
-        pts.push(...sts);
+        line.st.slice(i0, i1 + 1).forEach((s) => routeSt.add(s));
+        const pts = linePts(line, i0, i1);
+        all.push(...pts);
+        const d = roundPath(pts);
+        gHi.append(sv("path", { d, stroke: "#fff", class: "tr-hiline casing" }), sv("path", { d, stroke: g.line.color, class: "tr-hiline" }));
       }
-      for (const s of routeSt) dots.get(s.name)?.classList.add("on");
-      for (const [name, c] of dots) if (!routeSt.has(data.byName.get(name))) c.classList.remove("on");
-      const xs = pts.map((s) => s.x);
-      const ys = pts.map((s) => s.y);
-      const bx = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-      // 太小的路線不要放太大
-      if (bx.w < 160 && bx.h < 120) {
-        const cx = bx.x + bx.w / 2;
-        const cy = bx.y + bx.h / 2;
-        Object.assign(bx, { x: cx - 80, y: cy - 60, w: 160, h: 120 });
+      for (const [name, g] of dots) {
+        const on = routeSt.has(data.byName.get(name));
+        g.classList.toggle("on", on);
+        labels.get(name).classList.toggle("on", on);
       }
-      fit(bx, 0.12);
+      const xs = all.map((q) => q[0]);
+      const ys = all.map((q) => q[1]);
+      fit({ x: Math.min(...xs) - 60, y: Math.min(...ys) - 30, w: Math.max(...xs) - Math.min(...xs) + 120, h: Math.max(...ys) - Math.min(...ys) + 60 }, 0.04, 1.2);
     }
 
     // 點車站: 跳出「設為起站 / 終站」
@@ -699,7 +716,8 @@ const TransitApp = (() => {
       const pw = pop.offsetWidth;
       const ph = pop.offsetHeight;
       pop.style.left = `${Math.max(6, Math.min(W - pw - 6, px - pw / 2))}px`;
-      pop.style.top = `${py - ph - 14 > 6 ? py - ph - 14 : Math.min(H - ph - 6, py + 14)}px`;
+      const off = (BOX_H / 2 + 4) / u;
+      pop.style.top = `${py - ph - off > 6 ? py - ph - off : Math.min(H - ph - 6, py + off)}px`;
     }
 
     // 縮放、拖動(滑鼠、觸控)
@@ -785,7 +803,7 @@ const TransitApp = (() => {
       const mx = view.x + (e.clientX - r.left) * u;
       const my = view.y + (e.clientY - r.top) * u;
       let best = null;
-      let bd = (18 * u) ** 2;
+      let bd = Math.max(18 * u, 16) ** 2;
       for (const st of data.stations) {
         const d = (st.x - mx) ** 2 + (st.y - my) ** 2;
         if (d < bd) {
@@ -878,7 +896,7 @@ const TransitApp = (() => {
       paintMarks();
       plan();
       pop.hidden = true;
-      if (view) fit(full, 0);
+      if (view) home();
     });
     $(".tr-near").addEventListener("click", () => {
       if (!navigator.geolocation) return msg("這個瀏覽器不能取得位置", true);
@@ -912,7 +930,7 @@ const TransitApp = (() => {
         }
         legend();
         drawBase();
-        fit(full, 0);
+        home();
         let saved = {};
         try {
           saved = JSON.parse(localStorage.getItem(KEY) || "{}");

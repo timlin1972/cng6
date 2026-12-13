@@ -116,40 +116,78 @@
 }
 
 .tr-line {
-  stroke-width: 5px;
-  vector-effect: non-scaling-stroke;
+  stroke-width: 7;
+}
+
+.tr-hiline {
+  stroke-width: 10;
+}
+
+.tr-hiline.casing {
+  stroke-width: 16;
 }
 
 .tr-base,
-.tr-st {
+.tr-st,
+.tr-lb {
   transition: opacity 0.2s;
 }
 
 .tr-base.dim {
-  opacity: 0.22;
+  opacity: 0.2;
 }
 
-.tr-sdot {
-  fill: var(--tr-map);
+.tr-st.dim .tr-mk:not(.on),
+.tr-lb.dim .tr-label:not(.on) {
+  opacity: 0.3;
 }
 
-.tr-st.dim .tr-sdot:not(.on):not(.from):not(.to) {
-  opacity: 0.35;
+/* 站號方塊 */
+.tr-box {
+  fill: #fff;
+  stroke-width: 2.4;
 }
 
-.tr-sdot.from {
-  fill: var(--tr-from);
-  stroke: #fff;
+.tr-code1,
+.tr-code2 {
+  fill: #333;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
 }
 
-.tr-sdot.to {
-  fill: var(--tr-to);
-  stroke: #fff;
+.tr-code1 {
+  font-size: 8.5px;
+}
+
+.tr-code2 {
+  font-size: 10px;
+}
+
+.tr-code2.long {
+  font-size: 8.5px;
+}
+
+.tr-ring {
+  display: none;
+  fill: none;
+  stroke-width: 4;
+}
+
+.tr-mk.from .tr-ring {
+  display: block;
+  stroke: var(--tr-from);
+}
+
+.tr-mk.to .tr-ring {
+  display: block;
+  stroke: var(--tr-to);
 }
 
 .tr-label {
   fill: var(--tr-text);
   stroke: var(--tr-map);
+  stroke-width: 4;
   stroke-linejoin: round;
   paint-order: stroke;
   pointer-events: none;
