@@ -142,36 +142,20 @@
   opacity: 0.3;
 }
 
-/* 站號方塊 */
-.tr-box {
+/* 車站: 白色圓圈, 外框是線的顏色; 轉乘站大一點、深色外框 */
+.tr-dot2 {
   fill: #fff;
-  stroke-width: 2.4;
+  stroke-width: 3;
 }
 
-.tr-code1,
-.tr-code2 {
-  fill: #333;
-  font-weight: 700;
-  text-anchor: middle;
-  pointer-events: none;
-}
-
-.tr-code1 {
-  font-size: 8.5px;
-}
-
-.tr-code2 {
-  font-size: 10px;
-}
-
-.tr-code2.long {
-  font-size: 8.5px;
+.tr-dot2.xfer {
+  stroke-width: 2.6;
 }
 
 .tr-ring {
   display: none;
   fill: none;
-  stroke-width: 4;
+  stroke-width: 3.5;
 }
 
 .tr-mk.from .tr-ring {
