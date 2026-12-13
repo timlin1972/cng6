@@ -1,9 +1,13 @@
-// cng6 台北交通(PC 視窗與手機共用): 台北捷運、新北捷運(環狀線、輕軌)、桃園機場捷運的地圖和路線規劃
+// cng6 台北交通(PC 視窗與手機共用): 台北捷運、新北捷運(環狀線、輕軌、三鶯線)、桃園機場捷運的路線圖和路線規劃
 //
-// - 地圖上畫出每條線和車站; 點車站可以設成起站或終站, 也可以在上面的欄位打站名、英文或站號(BL12)
+// - 路線圖: 車站保持真實的相對位置(以台北車站為中心, 市區放大、郊區縮小), 可以縮放、拖動
+//   (滾輪 / 兩指、拖曳、點兩下放大, 右上角 + − 和全圖); 站名太擠時先藏起來, 放大就會出現
+// - 點車站可以設成起站或終站, 也可以在上面的欄位打站名、英文或站號(BL12)
 // - 「最近的站」用目前位置找最近的車站當起站
-// - 路線: 找最快的走法(含平均等車和轉乘走路), 也列出轉乘比較少的走法; 點一個走法, 地圖只亮那條
+// - 路線: 找最快的走法(含平均等車和轉乘走路), 也列出轉乘比較少的走法; 點一個走法, 圖上只亮那條
 // - 時間是估計值(每條線全程時間依站距分配 + 平均等車), 不是時刻表; 機捷有直達車和普通車
+// - 票價(全票, 單程): 台北捷運用官方票價表; 新北捷運(輕軌、三鶯線)依公告費率用站距估;
+//   機捷只有台北車站—機場航廈; 不同系統分開算, 沒算轉乘優惠
 // - 車站資料: /transit/data.json(utils/transit-data.py 產生)
 "use strict";
 
@@ -29,29 +33,11 @@ const TransitApp = (() => {
     松江南京: 2,
     忠孝新生: 2,
     民權西路: 2,
+    頂埔: 4,
   };
-
-  let leafletP = null;
-  function loadLeaflet() {
-    if (window.L) return Promise.resolve(window.L);
-    if (!leafletP) {
-      leafletP = new Promise((ok, fail) => {
-        const css = document.createElement("link");
-        css.rel = "stylesheet";
-        css.href = "/photos/leaflet/leaflet.css";
-        document.head.append(css);
-        const s = document.createElement("script");
-        s.src = "/photos/leaflet/leaflet.js";
-        s.onload = () => ok(window.L);
-        s.onerror = () => {
-          leafletP = null;
-          fail(new Error("無法載入地圖"));
-        };
-        document.head.append(s);
-      });
-    }
-    return leafletP;
-  }
+  const SYS_NAME = { TRTC: "台北捷運", NTMC: "新北捷運", TYMC: "機場捷運" };
+  // 新北捷運每條線最多多少錢(公告)
+  const NTMC_CAP = { K: 25, LB: 35 };
 
   let dataP = null;
   function loadData() {
@@ -82,7 +68,8 @@ const TransitApp = (() => {
       lines.set(l.id, l);
       for (const s of l.st) if (!s.lines.includes(l)) s.lines.push(l);
     }
-    return { ...d, byCode, byName, lines };
+    const fareIdx = new Map(d.trtc.st.map((n, i) => [n, i]));
+    return { ...d, byCode, byName, lines, fareIdx };
   }
 
   function walkMin(st, a, b) {
@@ -210,6 +197,60 @@ const TransitApp = (() => {
     return out;
   }
 
+  /**
+   * 票價(全票): 連續坐同一個系統的併成一段, 每段分開算
+   * 回傳 {parts: [{sys, fare|null, est}], total, est, unknown}
+   */
+  function fareOf(data, p) {
+    const parts = [];
+    for (const g of p.legs) {
+      const last = parts.at(-1);
+      if (last && last.sys === g.line.sys) last.legs.push(g);
+      else parts.push({ sys: g.line.sys, legs: [g] });
+    }
+    for (const part of parts) {
+      const a = part.legs[0].from;
+      const b = part.legs.at(-1).to;
+      part.from = a;
+      part.to = b;
+      part.est = false;
+      part.fare = null;
+      if (part.sys === "TRTC") {
+        const i = data.fareIdx.get(a.name);
+        const j = data.fareIdx.get(b.name);
+        if (i != null && j != null) part.fare = 20 + 5 * Number(data.trtc.fare[i * data.trtc.st.length + j]);
+      } else if (part.sys === "NTMC") {
+        // 公告費率: 5 公里內 20 元, 之後每 3 公里加 5 元
+        let km = 0;
+        let cap = Infinity;
+        for (const g of part.legs) {
+          const lo = Math.min(g.i0, g.i1);
+          const hi = Math.max(g.i0, g.i1);
+          for (let k = lo; k < hi; k++) km += g.line.km[k];
+          cap = Math.min(cap, NTMC_CAP[g.line.id] ?? Infinity);
+        }
+        part.fare = Math.min(cap, 20 + 5 * Math.ceil(Math.max(0, km - 5) / 3));
+        part.est = true;
+      } else if (part.sys === "TYMC") {
+        const names = [a.name, b.name].sort().join("|");
+        if (["台北車站|機場第一航廈", "台北車站|機場第二航廈"].includes(names)) part.fare = 160;
+      }
+    }
+    const known = parts.filter((x) => x.fare != null);
+    return {
+      parts,
+      total: known.reduce((s, x) => s + x.fare, 0),
+      est: parts.some((x) => x.est),
+      unknown: parts.some((x) => x.fare == null),
+    };
+  }
+
+  function fareText(f) {
+    if (!f.parts.length) return "";
+    if (f.unknown && !f.total) return "票價請看現場";
+    return `${f.est ? "約 " : ""}${f.total} 元${f.unknown ? " + 機捷另計" : ""}`;
+  }
+
   /** 往哪個方向: 終點站名; 共用區段(例如中和新蘆線古亭到大橋頭)兩種車都可以坐, 列出每種車的終點 */
   function dirOf(data, g) {
     const ends = new Set();
@@ -228,7 +269,15 @@ const TransitApp = (() => {
     const mobile = device === "mobile";
     const root = h("div", `tr-root ${mobile ? "tr-mobile" : "tr-pc"}`);
     root.innerHTML = `
-      <div class="tr-mapwrap"><div class="tr-map"></div><div class="tr-note" hidden></div></div>
+      <div class="tr-mapwrap">
+        <svg class="tr-map" xmlns="http://www.w3.org/2000/svg"><g class="tr-base"></g><g class="tr-hi"></g><g class="tr-st"></g><g class="tr-lb"></g></svg>
+        <div class="tr-zoom">
+          <button class="tr-ib tr-zin" type="button" title="放大">+</button>
+          <button class="tr-ib tr-zout" type="button" title="縮小">−</button>
+          <button class="tr-ib tr-zfit" type="button" title="全圖">⤢</button>
+        </div>
+        <div class="tr-pop" hidden></div>
+      </div>
       <aside class="tr-side">
         <form class="tr-form" autocomplete="off">
           <div class="tr-fields">
@@ -247,7 +296,7 @@ const TransitApp = (() => {
         </div>
         <div class="tr-msg" hidden></div>
         <section class="tr-plans"></section>
-        <p class="tr-help">也可以在地圖上點車站, 設成起站或終站。<br>時間是估計值(含平均等車和轉乘走路), 實際以車站公告為準。</p>
+        <p class="tr-help">也可以在路線圖上點車站, 設成起站或終站; 圖可以縮放、拖動。<br>時間是估計值(含平均等車和轉乘走路)。票價是單程全票: 台北捷運是官方票價, 新北捷運(輕軌、三鶯線)是依費率估的; 不同系統分開算, 沒有算轉乘優惠。實際以車站公告為準。</p>
         <details class="tr-legend"><summary>路線</summary><div class="tr-legend-list"></div></details>
       </aside>`;
     el.replaceChildren(root);
@@ -267,12 +316,22 @@ const TransitApp = (() => {
     let found = [];
     let chosen = 0;
     let closed = false;
-    let map = null;
-    let L = null;
-    let base = null; // 所有線和車站
-    let hi = null; // 選的路線
-    const baseLines = [];
-    const marks = new Map(); // 站名 → circleMarker
+    // 路線圖
+    const svg = $(".tr-map");
+    const NS = "http://www.w3.org/2000/svg";
+    const sv = (tag, attrs = {}) => {
+      const e = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+      return e;
+    };
+    const gBase = $(".tr-base");
+    const gHi = $(".tr-hi");
+    const gSt = $(".tr-st");
+    const gLb = $(".tr-lb");
+    const dots = new Map(); // 站名 → circle
+    const labels = new Map(); // 站名 → text
+    let view = null; // {x, y, w, h}(路線圖單位)
+    let full = null; // 全圖的範圍
 
     const msg = (t, bad = false) => {
       const m = $(".tr-msg");
@@ -341,6 +400,7 @@ const TransitApp = (() => {
           h("span", "tr-plan-tag", tag),
           h("b", "tr-plan-time", `約 ${fmtMin(p.total)}`),
           h("span", "tr-plan-sum", `${p.transfers ? `轉乘 ${p.transfers} 次` : "不用轉乘"} · ${stops} 站`),
+          h("span", "tr-plan-fare", fareText(fareOf(data, p))),
         );
         const chips = h("span", "tr-plan-chips");
         for (const g of p.legs) chips.append(chip(g.line));
@@ -402,19 +462,43 @@ const TransitApp = (() => {
         `坐車約 ${fmtMin(p.ride)}, 等車約 ${fmtMin(p.wait)}${p.walk ? `, 轉乘走路約 ${fmtMin(p.walk)}` : ""}`,
       );
       ol.append(sum);
+      // 票價明細
+      const f = fareOf(data, p);
+      const fl = h("li", "tr-total tr-fares");
+      fl.textContent = `票價(全票): ${f.parts
+        .map((x) => {
+          const amt = x.fare == null ? "請看現場" : `${x.est ? "約 " : ""}${x.fare} 元`;
+          return f.parts.length > 1 ? `${SYS_NAME[x.sys]} ${x.from.name}→${x.to.name} ${amt}` : amt;
+        })
+        .join("; ")}`;
+      ol.append(fl);
       return ol;
     }
 
-    // ---- 地圖 ----
+    // ---- 路線圖 ----
+    const isXfer = (st) => new Set(st.lines.map((l) => l.fam)).size > 1;
+    const isEnd = (st) => st.lines.some((l) => !l.express && (l.st[0] === st || l.st.at(-1) === st));
+    const DIRS = [
+      [1, 0],
+      [-1, 0],
+      [0, -1],
+      [0, 1],
+      [1, -1],
+      [1, 1],
+      [-1, -1],
+      [-1, 1],
+    ];
+
     function drawBase() {
-      base = L.layerGroup().addTo(map);
       const drawn = new Set();
       for (const l of data.lines.values()) {
         if (l.express) continue;
         // 跟前面的線共用的區段只畫一次
         let run = [];
         const flush = () => {
-          if (run.length > 1) baseLines.push(L.polyline(run, { color: l.color, weight: 5, opacity: 0.9, interactive: false }).addTo(base));
+          if (run.length > 1) {
+            gBase.append(sv("polyline", { points: run.join(" "), stroke: l.color, class: "tr-line" }));
+          }
           run = [];
         };
         for (let i = 0; i < l.st.length - 1; i++) {
@@ -426,100 +510,312 @@ const TransitApp = (() => {
             continue;
           }
           drawn.add(k);
-          if (!run.length) run.push([a.lat, a.lng]);
-          run.push([b.lat, b.lng]);
+          if (!run.length) run.push(`${a.x},${a.y}`);
+          run.push(`${b.x},${b.y}`);
         }
         flush();
       }
-      for (const s of data.stations) {
-        const xfer = new Set(s.lines.map((l) => l.fam)).size > 1;
-        const m = L.circleMarker([s.lat, s.lng], {
-          radius: xfer ? 6 : 4.5,
-          color: xfer ? "#333" : s.lines[0].color,
-          weight: xfer ? 2.5 : 2,
-          fillColor: "#fff",
-          fillOpacity: 1,
-        }).addTo(base);
-        m.bindTooltip(`${s.name} ${s.codes.join(" ")}`, { direction: "top", offset: [0, -4] });
-        m.on("click", () => stationPopup(s, m));
-        marks.set(s.name, m);
+      for (const st of data.stations) {
+        const c = sv("circle", { cx: st.x, cy: st.y, class: isXfer(st) ? "tr-sdot xfer" : "tr-sdot", stroke: isXfer(st) ? "#333" : st.lines[0].color });
+        gSt.append(c);
+        dots.set(st.name, c);
+        const t = sv("text", { class: "tr-label" });
+        t.textContent = st.name;
+        gLb.append(t);
+        labels.set(st.name, t);
       }
+      const xs = data.stations.map((s) => s.x);
+      const ys = data.stations.map((s) => s.y);
+      full = { x: Math.min(...xs) - 30, y: Math.min(...ys) - 20, w: Math.max(...xs) - Math.min(...xs) + 60, h: Math.max(...ys) - Math.min(...ys) + 40 };
     }
 
-    function stationPopup(s, m) {
-      const box = h("div", "tr-pop");
-      box.append(h("b", null, s.name), h("div", "tr-pop-en", `${s.en} · ${s.codes.join(" ")}`));
-      const chips = h("div", "tr-pop-lines");
-      for (const l of s.lines) if (!l.express) chips.append(chip(l));
-      box.append(chips);
-      const btns = h("div", "tr-pop-btns");
-      const a = h("button", "tr-btn from", "設為起站");
-      const b = h("button", "tr-btn to", "設為終站");
-      a.type = b.type = "button";
-      a.addEventListener("click", () => {
-        map.closePopup();
-        setEnd("from", s);
-      });
-      b.addEventListener("click", () => {
-        map.closePopup();
-        setEnd("to", s);
-      });
-      btns.append(a, b);
-      box.append(btns);
-      m.unbindPopup();
-      m.bindPopup(box, { closeButton: false, offset: [0, -2] }).openPopup();
+    /** 每一個螢幕像素是多少路線圖單位 */
+    const unit = () => view.w / Math.max(1, svg.clientWidth);
+
+    /** 把 box(路線圖單位)放進畫面, 保持比例 */
+    function fit(box, pad = 0.06) {
+      const W = Math.max(1, svg.clientWidth);
+      const H = Math.max(1, svg.clientHeight);
+      let w = box.w * (1 + 2 * pad);
+      let h = box.h * (1 + 2 * pad);
+      if (w / h > W / H) h = (w * H) / W;
+      else w = (h * W) / H;
+      setView({ x: box.x + box.w / 2 - w / 2, y: box.y + box.h / 2 - h / 2, w, h });
     }
+
+    function setView(v) {
+      // 最多放大到一個站距佔半個畫面, 最小到全圖的 1.5 倍
+      const W = Math.max(1, svg.clientWidth);
+      const minW = 120;
+      const maxW = full.w * 1.5;
+      if (v.w < minW || v.w > maxW) {
+        const nw = Math.min(maxW, Math.max(minW, v.w));
+        const cx = v.x + v.w / 2;
+        const cy = v.y + v.h / 2;
+        v = { w: nw, h: (v.h * nw) / v.w, x: cx - nw / 2, y: cy - (v.h * nw) / v.w / 2 };
+      }
+      view = v;
+      svg.setAttribute("viewBox", `${v.x} ${v.y} ${v.w} ${v.h}`);
+      if (W > 1) paintSizes();
+    }
+
+    /** 站點和站名維持一樣的螢幕大小; 站名疊到的先藏起來(重要的站先放) */
+    let sizeRaf = 0;
+    function paintSizes() {
+      if (sizeRaf) return;
+      sizeRaf = requestAnimationFrame(() => {
+        sizeRaf = 0;
+        const u = unit();
+        for (const [name, c] of dots) {
+          const st = data.byName.get(name);
+          const end = st === from || st === to;
+          c.setAttribute("r", (end ? 7 : isXfer(st) ? 4.5 : 3.2) * u);
+          c.setAttribute("stroke-width", (end ? 2.5 : isXfer(st) ? 2 : 1.5) * u);
+        }
+        const fs = (mobile ? 12 : 12) * u;
+        const placed = [];
+        const order = [...data.stations].sort((a, b) => rank(a) - rank(b));
+        const vx0 = view.x;
+        const vy0 = view.y;
+        const vx1 = view.x + view.w;
+        const vy1 = view.y + view.h;
+        for (const st of order) {
+          const t = labels.get(st.name);
+          const [dx, dy] = DIRS[st.lp ?? 0];
+          const w = st.name.length * fs * 1.02;
+          const gap = 6 * u;
+          const x = st.x + dx * gap;
+          const y = st.y + dy * (gap + fs / 2) + fs * 0.36;
+          const x0 = dx > 0 ? x : dx < 0 ? x - w : x - w / 2;
+          const box = [x0, y - fs * 0.9, x0 + w, y + fs * 0.15];
+          const must = st === from || st === to;
+          const inView = box[2] > vx0 && box[0] < vx1 && box[3] > vy0 && box[1] < vy1;
+          const clash = placed.some((b) => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3]);
+          const show = inView && (must || !clash);
+          t.style.display = show ? "" : "none";
+          if (!show) continue;
+          placed.push(box);
+          t.setAttribute("x", x);
+          t.setAttribute("y", y);
+          t.setAttribute("font-size", fs);
+          t.setAttribute("stroke-width", 3 * u);
+          t.setAttribute("text-anchor", dx > 0 ? "start" : dx < 0 ? "end" : "middle");
+          t.classList.toggle("end", must);
+        }
+        // 選的路線線寬跟著縮放
+        for (const pl of gHi.querySelectorAll("polyline")) pl.setAttribute("stroke-width", Number(pl.dataset.w) * u);
+      });
+    }
+    const rank = (st) => (st === from || st === to ? 0 : routeSt.has(st) ? 1 : isXfer(st) ? 2 : isEnd(st) ? 3 : 4);
+    let routeSt = new Set();
 
     function paintMarks() {
-      if (!map) return;
-      for (const [name, m] of marks) {
-        const s = data.byName.get(name);
-        const end = s === from ? "#1f9e5a" : s === to ? "#d03b3b" : null;
-        const xfer = new Set(s.lines.map((l) => l.fam)).size > 1;
-        m.setStyle(
-          end
-            ? { radius: 9, color: "#fff", weight: 3, fillColor: end, fillOpacity: 1 }
-            : { radius: xfer ? 6 : 4.5, color: xfer ? "#333" : s.lines[0].color, weight: xfer ? 2.5 : 2, fillColor: "#fff", fillOpacity: 1 },
-        );
-        if (end) m.bringToFront();
-        if (end) {
-          m.unbindTooltip();
-          m.bindTooltip(`${s === from ? "起" : "終"} ${s.name}`, { permanent: true, direction: "auto", offset: [0, 0], className: "tr-endtip" });
-        } else if (m.getTooltip()?.options.permanent) {
-          m.unbindTooltip();
-          m.bindTooltip(`${s.name} ${s.codes.join(" ")}`, { direction: "top", offset: [0, -4] });
-        }
+      if (!view) return;
+      for (const [name, c] of dots) {
+        const st = data.byName.get(name);
+        c.classList.toggle("from", st === from);
+        c.classList.toggle("to", st === to);
       }
+      paintSizes();
     }
 
     function drawRoute() {
-      if (!map) return;
-      hi?.remove();
-      hi = null;
+      if (!view) return;
+      gHi.replaceChildren();
       const p = found[chosen];
-      // 有路線時其他線淡一點
-      for (const pl of baseLines) pl.setStyle({ opacity: p ? 0.3 : 0.9 });
-      if (!p) return;
-      hi = L.layerGroup().addTo(map);
+      gBase.classList.toggle("dim", !!p);
+      gSt.classList.toggle("dim", !!p);
+      routeSt = new Set();
+      if (!p) return paintSizes();
       const pts = [];
       for (const g of p.legs) {
         const a = Math.min(g.i0, g.i1);
         const b = Math.max(g.i0, g.i1);
         // 直達車沒有每一站: 用普通車的站畫線
-        let line = g.line;
-        if (line.express) line = data.lines.get("A");
+        const line = g.line.express ? data.lines.get("A") : g.line;
         const i0 = line.st.indexOf(g.line.st[a]);
         const i1 = line.st.indexOf(g.line.st[b]);
-        const ll = line.st.slice(i0, i1 + 1).map((s) => [s.lat, s.lng]);
-        L.polyline(ll, { color: "#fff", weight: 11, opacity: 0.95, interactive: false }).addTo(hi);
-        L.polyline(ll, { color: g.line.color, weight: 7, opacity: 1, interactive: false }).addTo(hi);
-        pts.push(...ll);
+        const sts = line.st.slice(i0, i1 + 1);
+        sts.forEach((s) => routeSt.add(s));
+        const pt = sts.map((s) => `${s.x},${s.y}`).join(" ");
+        const casing = sv("polyline", { points: pt, stroke: "#fff", class: "tr-hiline" });
+        casing.dataset.w = 11;
+        const line2 = sv("polyline", { points: pt, stroke: g.line.color, class: "tr-hiline" });
+        line2.dataset.w = 7;
+        gHi.append(casing, line2);
+        pts.push(...sts);
       }
-      // 車站點要在路線上面
-      for (const m of marks.values()) m.bringToFront();
-      for (const s of [from, to]) marks.get(s.name)?.bringToFront();
-      map.fitBounds(L.latLngBounds(pts), { padding: mobile ? [40, 40] : [60, 60], maxZoom: 15 });
+      for (const s of routeSt) dots.get(s.name)?.classList.add("on");
+      for (const [name, c] of dots) if (!routeSt.has(data.byName.get(name))) c.classList.remove("on");
+      const xs = pts.map((s) => s.x);
+      const ys = pts.map((s) => s.y);
+      const bx = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      // 太小的路線不要放太大
+      if (bx.w < 160 && bx.h < 120) {
+        const cx = bx.x + bx.w / 2;
+        const cy = bx.y + bx.h / 2;
+        Object.assign(bx, { x: cx - 80, y: cy - 60, w: 160, h: 120 });
+      }
+      fit(bx, 0.12);
     }
+
+    // 點車站: 跳出「設為起站 / 終站」
+    const pop = $(".tr-pop");
+    function showPop(st) {
+      pop.replaceChildren();
+      pop.append(h("b", null, st.name), h("div", "tr-pop-en", `${st.en} · ${st.codes.join(" ")}`));
+      const chips = h("div", "tr-pop-lines");
+      const seen = new Set();
+      for (const l of st.lines) {
+        if (l.express || seen.has(l.name.replace(/\(.*\)/, ""))) continue;
+        seen.add(l.name.replace(/\(.*\)/, ""));
+        chips.append(chip(l));
+      }
+      pop.append(chips);
+      const btns = h("div", "tr-pop-btns");
+      const a = h("button", "tr-btn from", "設為起站");
+      const b = h("button", "tr-btn to", "設為終站");
+      a.type = b.type = "button";
+      a.addEventListener("click", () => {
+        pop.hidden = true;
+        setEnd("from", st);
+      });
+      b.addEventListener("click", () => {
+        pop.hidden = true;
+        setEnd("to", st);
+      });
+      btns.append(a, b);
+      pop.append(btns);
+      pop.hidden = false;
+      placePop(st);
+      pop.dataset.st = st.name;
+    }
+    function placePop(st) {
+      const u = unit();
+      const W = svg.clientWidth;
+      const H = svg.clientHeight;
+      const px = (st.x - view.x) / u;
+      const py = (st.y - view.y) / u;
+      const pw = pop.offsetWidth;
+      const ph = pop.offsetHeight;
+      pop.style.left = `${Math.max(6, Math.min(W - pw - 6, px - pw / 2))}px`;
+      pop.style.top = `${py - ph - 14 > 6 ? py - ph - 14 : Math.min(H - ph - 6, py + 14)}px`;
+    }
+
+    // 縮放、拖動(滑鼠、觸控)
+    function zoomAt(f, sx, sy) {
+      const u = unit();
+      const mx = view.x + sx * u;
+      const my = view.y + sy * u;
+      setView({ x: mx - (mx - view.x) / f, y: my - (my - view.y) / f, w: view.w / f, h: view.h / f });
+      if (!pop.hidden) placePop(data.byName.get(pop.dataset.st));
+    }
+    const ptrs = new Map();
+    let drag = null;
+    let moved = false;
+    svg.addEventListener(
+      "wheel",
+      (e) => {
+        if (!view) return;
+        e.preventDefault();
+        const r = svg.getBoundingClientRect();
+        zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+      },
+      { passive: false },
+    );
+    svg.addEventListener("pointerdown", (e) => {
+      if (!view) return;
+      try {
+        svg.setPointerCapture(e.pointerId);
+      } catch {}
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      moved = false;
+      drag = { x: e.clientX, y: e.clientY, view: { ...view }, dist: null };
+      if (ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()];
+        drag.dist = Math.hypot(a.x - b.x, a.y - b.y);
+        drag.mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      }
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (!drag || !ptrs.has(e.pointerId)) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const r = svg.getBoundingClientRect();
+      if (ptrs.size >= 2 && drag.dist) {
+        // 兩指縮放
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        const f = d / drag.dist;
+        drag.dist = d;
+        moved = true;
+        zoomAt(f, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+        return;
+      }
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true;
+      const u = drag.view.w / Math.max(1, svg.clientWidth);
+      setView({ ...drag.view, x: drag.view.x - dx * u, y: drag.view.y - dy * u });
+      if (!pop.hidden) placePop(data.byName.get(pop.dataset.st));
+    });
+    const up = (e) => {
+      ptrs.delete(e.pointerId);
+      if (ptrs.size === 1) {
+        // 兩指放開一指: 從剩下那指接著拖
+        const [p] = [...ptrs.values()];
+        drag = { x: p.x, y: p.y, view: { ...view }, dist: null };
+        return;
+      }
+      if (ptrs.size) return;
+      if (drag && !moved && e.type === "pointerup") tap(e);
+      drag = null;
+    };
+    svg.addEventListener("pointerup", up);
+    svg.addEventListener("pointercancel", up);
+    svg.addEventListener("dblclick", (e) => {
+      if (!view) return;
+      const r = svg.getBoundingClientRect();
+      zoomAt(2, e.clientX - r.left, e.clientY - r.top);
+    });
+    /** 點一下: 找最近的車站(螢幕上 18 像素內) */
+    function tap(e) {
+      const r = svg.getBoundingClientRect();
+      const u = unit();
+      const mx = view.x + (e.clientX - r.left) * u;
+      const my = view.y + (e.clientY - r.top) * u;
+      let best = null;
+      let bd = (18 * u) ** 2;
+      for (const st of data.stations) {
+        const d = (st.x - mx) ** 2 + (st.y - my) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = st;
+        }
+      }
+      if (best) showPop(best);
+      else pop.hidden = true;
+    }
+    const zoomBtn = (f) => () => {
+      pop.hidden = true;
+      zoomAt(f, svg.clientWidth / 2, svg.clientHeight / 2);
+    };
+    $(".tr-zin").addEventListener("click", zoomBtn(1.6));
+    $(".tr-zout").addEventListener("click", zoomBtn(1 / 1.6));
+    $(".tr-zfit").addEventListener("click", () => {
+      pop.hidden = true;
+      fit(full, 0);
+    });
+    // 視窗大小變了: 維持看著同一個中心
+    const ro = new ResizeObserver(() => {
+      if (!view || !svg.clientWidth) return;
+      const cx = view.x + view.w / 2;
+      const cy = view.y + view.h / 2;
+      const w = view.w;
+      const h2 = (w * svg.clientHeight) / svg.clientWidth;
+      setView({ x: cx - w / 2, y: cy - h2 / 2, w, h: h2 });
+    });
+    ro.observe(svg);
 
     function legend() {
       const box = $(".tr-legend-list");
@@ -581,7 +877,8 @@ const TransitApp = (() => {
       save();
       paintMarks();
       plan();
-      if (map) map.fitBounds(L.latLngBounds(data.stations.map((s) => [s.lat, s.lng])), { padding: [20, 20] });
+      pop.hidden = true;
+      if (view) fit(full, 0);
     });
     $(".tr-near").addEventListener("click", () => {
       if (!navigator.geolocation) return msg("這個瀏覽器不能取得位置", true);
@@ -603,8 +900,8 @@ const TransitApp = (() => {
     });
 
     // ---- 開始 ----
-    Promise.all([loadData(), loadLeaflet().catch((e) => e)]).then(
-      ([d, Lx]) => {
+    loadData().then(
+      (d) => {
         if (closed) return;
         data = d;
         for (const s of d.stations) {
@@ -614,21 +911,8 @@ const TransitApp = (() => {
           dl.append(o);
         }
         legend();
-        if (Lx instanceof Error) {
-          const n = $(".tr-note");
-          n.textContent = Lx.message;
-          n.hidden = false;
-        } else {
-          L = Lx;
-          map = L.map($(".tr-map"), { zoomControl: !mobile, minZoom: 9 });
-          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            maxZoom: 18,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · 車站: Wikidata',
-          }).addTo(map);
-          map.fitBounds(L.latLngBounds(d.stations.map((s) => [s.lat, s.lng])), { padding: [20, 20] });
-          drawBase();
-          new ResizeObserver(() => map && map.invalidateSize()).observe($(".tr-map"));
-        }
+        drawBase();
+        fit(full, 0);
         let saved = {};
         try {
           saved = JSON.parse(localStorage.getItem(KEY) || "{}");
@@ -645,11 +929,11 @@ const TransitApp = (() => {
 
     return () => {
       closed = true;
-      map?.remove();
+      ro.disconnect();
     };
   }
 
-  return { mount, _route: route, _plans: plans, _prepare: prepare, _dirOf: dirOf };
+  return { mount, _route: route, _plans: plans, _prepare: prepare, _dirOf: dirOf, _fareOf: fareOf };
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("transit", TransitApp);

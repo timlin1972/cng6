@@ -1,4 +1,4 @@
-//! 台北交通: 只有網頁畫面; 台北捷運、新北捷運、桃園機場捷運的地圖和路線規劃(都在瀏覽器裡算)。
+//! 台北交通: 只有網頁畫面; 台北捷運、新北捷運、桃園機場捷運的路線圖、路線規劃和票價(都在瀏覽器裡算)。
 //!
 //! 車站資料 `assets/transit-data.json` 由 `utils/transit-data.py` 產生, 網頁從 `/transit/data.json` 讀。
 
@@ -19,7 +19,7 @@ impl Plugin for Transit {
     }
 
     fn description(&self) -> &str {
-        "台北交通: 捷運、機捷路線規劃(網頁)"
+        "台北交通: 捷運、機捷路線規劃和票價(網頁)"
     }
 
     fn is_group(&self) -> bool {
