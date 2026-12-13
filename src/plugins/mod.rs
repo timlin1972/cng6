@@ -23,6 +23,7 @@ pub mod shared_dir;
 pub mod system;
 pub mod terminal;
 pub mod todo;
+pub mod transit;
 pub mod update;
 pub mod wallpaper;
 pub mod weather;
