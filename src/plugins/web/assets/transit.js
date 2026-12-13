@@ -1,6 +1,7 @@
 // cng6 台北交通(PC 視窗與手機共用): 台北捷運、新北捷運(環狀線、輕軌、三鶯線)、桃園機場捷運的路線圖和路線規劃
 //
-// - 路線圖: 示意圖(像捷運公司的路網圖), 線只走水平、垂直、45 度, 每個站和站名都會顯示; 方位和大致位置跟真實的一樣; 可以縮放、拖動
+// - 路線圖: 示意圖(像捷運公司的路網圖), 線只走水平、垂直、45 度, 車站是圓圈(轉乘站大一點), 站距盡量一樣,
+//   每個站和站名都會顯示; 方位和大致位置跟真實的一樣; 可以縮放、拖動
 //   (滾輪 / 兩指、拖曳、點兩下放大, 右上角 + − 和全圖); 一開始以台北車站為中心
 // - 點車站可以設成起站或終站, 也可以在上面的欄位打站名、英文或站號(BL12)
 // - 「最近的站」用目前位置找最近的車站當起站
@@ -476,11 +477,9 @@ const TransitApp = (() => {
     }
 
     // ---- 路線圖(示意圖: 位置在資料裡排好, 線只走水平、垂直、45 度) ----
-    const BOX_W = 22; // 一個站號方塊的寬、高(路線圖單位)
-    const BOX_H = 26;
+    const DOT_R = 6; // 車站圓圈的半徑(路線圖單位); 轉乘站大一點
+    const XFER_R = 8;
     const FONT = 14;
-    const codeColor = new Map(); // 站號 → 線的顏色
-    const lineOfCode = (c) => codeColor.get(c) || "#888";
 
     /** 折線 → 轉角是圓角的 path */
     function roundPath(pts, r = 16) {
@@ -513,14 +512,9 @@ const TransitApp = (() => {
       return pts;
     }
 
-    /** 站號拆成「線」和「號碼」: BR16 → BR / 16, R22A → R / 22A */
-    const splitCode = (c) => {
-      const m = /^([A-Z]+)(\d.*)$/.exec(c);
-      return m ? [m[1], m[2]] : [c, ""];
-    };
-
     function drawBase() {
-      for (const l of data.lines.values()) for (const c of l.stops) if (!codeColor.has(c)) codeColor.set(c, l.color);
+      const colorOf = new Map(); // 站號 → 線的顏色
+      for (const l of data.lines.values()) for (const c of l.stops) if (!colorOf.has(c)) colorOf.set(c, l.color);
       const drawn = new Set();
       for (const l of data.lines.values()) {
         if (l.express) continue;
@@ -543,39 +537,29 @@ const TransitApp = (() => {
         flush();
       }
       for (const st of data.stations) {
+        const xfer = st.codes.length > 1;
+        const r = xfer ? XFER_R : DOT_R;
         const g = sv("g", { class: "tr-mk" });
-        const n = st.codes.length;
-        const w = n * BOX_W;
-        const x0 = st.x - w / 2;
-        const y0 = st.y - BOX_H / 2;
-        g.append(sv("rect", { class: "tr-ring", x: x0 - 5, y: y0 - 5, width: w + 10, height: BOX_H + 10, rx: 9 }));
-        st.codes.forEach((c, i) => {
-          const [ln, num] = splitCode(c);
-          const bx = x0 + i * BOX_W;
-          g.append(sv("rect", { class: "tr-box", x: bx + 1, y: y0, width: BOX_W - 2, height: BOX_H, rx: 5, stroke: lineOfCode(c) }));
-          const t1 = sv("text", { class: "tr-code1", x: bx + BOX_W / 2, y: y0 + 10.5 });
-          t1.textContent = ln;
-          const t2 = sv("text", { class: `tr-code2${num.length > 2 ? " long" : ""}`, x: bx + BOX_W / 2, y: y0 + 22 });
-          t2.textContent = num;
-          g.append(t1, t2);
-        });
+        g.append(
+          sv("circle", { class: "tr-ring", cx: st.x, cy: st.y, r: r + 5 }),
+          sv("circle", { class: `tr-dot2${xfer ? " xfer" : ""}`, cx: st.x, cy: st.y, r, stroke: xfer ? "#333" : colorOf.get(st.codes[0]) }),
+        );
         gSt.append(g);
         dots.set(st.name, g);
         // 站名
         const side = st.lp || "r";
-        const hw = w / 2;
         const t = sv("text", { class: "tr-label" });
         t.textContent = st.name;
         let x = st.x;
         let y = st.y + FONT * 0.36;
         let anchor = "middle";
         if (side === "l" || side === "r") {
-          x = side === "l" ? st.x - hw - 5 : st.x + hw + 5;
+          x = side === "l" ? st.x - r - 5 : st.x + r + 5;
           anchor = side === "l" ? "end" : "start";
         } else {
-          y = side[0] === "t" ? st.y - BOX_H / 2 - 6 : st.y + BOX_H / 2 + FONT + 3;
+          y = side[0] === "t" ? st.y - r - 5 : st.y + r + FONT + 1;
           if (side.length > 1) {
-            x = side[1] === "l" ? st.x - hw * 0.4 : st.x + hw * 0.4;
+            x = side[1] === "l" ? st.x - r * 0.4 : st.x + r * 0.4;
             anchor = side[1] === "l" ? "end" : "start";
           }
         }
@@ -716,7 +700,7 @@ const TransitApp = (() => {
       const pw = pop.offsetWidth;
       const ph = pop.offsetHeight;
       pop.style.left = `${Math.max(6, Math.min(W - pw - 6, px - pw / 2))}px`;
-      const off = (BOX_H / 2 + 4) / u;
+      const off = (XFER_R + 6) / u;
       pop.style.top = `${py - ph - off > 6 ? py - ph - off : Math.min(H - ph - 6, py + off)}px`;
     }
 
