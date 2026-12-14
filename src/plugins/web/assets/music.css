@@ -15,7 +15,7 @@
 
   position: relative;
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 0;
+  grid-template-columns: var(--mu-side-w, 210px) minmax(0, 1fr) 0;
   grid-template-rows: minmax(0, 1fr) auto;
   grid-template-areas:
     "side main lyrics"
@@ -56,7 +56,43 @@
 }
 
 .mu-root.mu-show-lyrics.mu-pc {
-  grid-template-columns: 210px minmax(0, 1fr) 320px;
+  grid-template-columns: var(--mu-side-w, 210px) minmax(0, 1fr) 320px;
+}
+
+/* 側欄和中間的分隔線: 疊在側欄的右邊緣, 拉左右改變寬度 */
+.mu-split {
+  grid-area: side;
+  justify-self: end;
+  position: relative;
+  z-index: 3;
+  width: 9px;
+  margin-right: -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.mu-split::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+}
+
+.mu-split:hover::after,
+.mu-resizing .mu-split::after {
+  background: var(--mu-accent);
+  box-shadow: 0 0 0 1px var(--mu-accent);
+}
+
+.mu-resizing,
+.mu-resizing * {
+  cursor: col-resize !important;
+}
+
+.mu-mobile .mu-split {
+  display: none;
 }
 
 .mu-root button {
