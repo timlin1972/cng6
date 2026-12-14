@@ -1,11 +1,22 @@
 // Claude 5H / 7D: Claude Code 訂閱額度還剩多少(cng6 的 /api/claude/usage, 資料來自 statusLine)。
+// 7D 用得比時間快(超過從上次重置到現在等比例的量)時, 百分比和橫線變橘色(跟 cng6 網站狀態列一樣的算法)。
 // 按一下立即更新。
 import { SIZE, PAD, COLORS, badge, frame } from '../render.js';
 
-/** 依剩下的額度上色: 剩 10% 以下紅, 30% 以下黃 */
-function color(left) {
+/** 每週用得比時間快時的顏色(橘) */
+const OVER = '#ff8a1f';
+const WEEK = 7 * 86400;
+
+/** 每週額度照時間等比例: 到現在「應該」用掉幾 %(重置時間是 Claude Code 給的, 每週四 22:00) */
+export function pace(w, now) {
+  return Math.min(100, Math.max(0, ((now - (w.resets_at - WEEK)) / WEEK) * 100));
+}
+
+/** 依剩下的額度上色: 剩 10% 以下紅; 每週的用得比時間快(超過等比例的量)橘; 30% 以下黃 */
+function color(left, over) {
   if (left == null) return COLORS.dim;
   if (left <= 10) return COLORS.crit;
+  if (over) return OVER;
   if (left <= 30) return COLORS.warn;
   return COLORS.ok;
 }
@@ -23,7 +34,9 @@ function section(y, h, label, w, now) {
   const R = SIZE - PAD.side;
   // 顯示剩下的額度(沒有資料的時段 view() 已歸零, 等於剩 100%)
   const rest = w ? Math.max(0, 100 - Math.round(w.used)) : null;
-  const c = color(rest);
+  // 只有每週的看等比例(已經重置的視窗 used 是 0, 不會超過)
+  const over = label === '7D' && w != null && w.resets_at > now && w.used > pace(w, now);
+  const c = color(rest, over);
   const left = w && w.resets_at > now ? fmtLeft(w.resets_at - now) : '--';
   const bw = R - L;
   const fill = rest == null ? 0 : (bw * Math.min(100, rest)) / 100;

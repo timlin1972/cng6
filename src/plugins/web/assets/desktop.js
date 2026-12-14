@@ -974,6 +974,9 @@ const ccPop = ccWrap.querySelector(".cc-pop");
 let ccData = null;
 // 顏色依用掉的比例: 剩 30% 以下橘色, 剩 10% 以下紅色
 const ccLevel = (p) => (p >= 90 ? "bad" : p >= 70 ? "warn" : "");
+const CC_WEEK = 7 * 86400;
+/** 每週額度照時間等比例: 到現在「應該」用掉幾 %(重置時間是 Claude Code 給的, 每週四 22:00) */
+const ccPace = (w, now) => Math.min(100, Math.max(0, ((now - (w.resets_at - CC_WEEK)) / CC_WEEK) * 100));
 /** 剩下的時間: 45 分、2 小時 10 分、3 天 4 小時 */
 function ccLeft(secs) {
   const m = Math.max(0, Math.ceil(secs / 60));
@@ -1002,7 +1005,9 @@ function ccRender() {
   for (const [short, , w] of wins) {
     const used = now >= w.resets_at ? 0 : w.used;
     const it = document.createElement("span");
-    it.className = "cc-item " + ccLevel(used);
+    // 每週的: 用得比時間快(超過等比例的量)就把外框換成橘色
+    const over = short === "7d" && used > ccPace(w, now);
+    it.className = `cc-item ${ccLevel(used)}${over ? " over" : ""}`;
     // 數字疊兩層: 下層一般顏色, 上層反色且只露出填色的範圍(壓在填色上也看得清楚)
     it.innerHTML = `<span class="cc-k"></span><span class="cc-bar"><i></i><b></b><b class="on"></b></span>`;
     it.querySelector(".cc-k").textContent = short;
@@ -1015,6 +1020,7 @@ function ccRender() {
       n.replaceChildren(t);
     }
     it.title = `${short === "5h" ? "5 小時" : "每週"}: 剩 ${Math.round(left)}%`;
+    if (short === "7d") it.title += `; 照時間比例到現在可以用 ${Math.round(ccPace(w, now))}%, 已用 ${Math.round(used)}%${over ? "(超過了)" : ""}`;
     ccBtn.append(it);
   }
   if (ccPop.hidden) return;
@@ -1034,6 +1040,13 @@ function ccRender() {
     row.querySelector(".cc-pct").textContent = `剩 ${left.toFixed(0)}%`;
     row.querySelector("i").style.width = `${left}%`;
     row.querySelector("small").textContent = reset ? "已經重置" : `${ccLeft(w.resets_at - now)}後重置 · ${ccWhen(w.resets_at)}`;
+    if (w === u.seven_day && !reset) {
+      const pace = ccPace(w, now);
+      const p = document.createElement("small");
+      p.className = `cc-pace${used > pace ? " over" : ""}`;
+      p.textContent = `照時間比例到現在可以用 ${pace.toFixed(0)}%, 已用 ${used.toFixed(0)}%${used > pace ? ", 用得比較快" : ""}`;
+      row.append(p);
+    }
     ccPop.append(row);
   }
   const foot = document.createElement("div");
