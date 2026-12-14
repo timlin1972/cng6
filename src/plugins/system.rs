@@ -135,8 +135,8 @@ impl SystemInfo {
             }
         }
 
-        // 磁碟
-        for d in self.disks.iter().filter(|d| d.total_space() > 0) {
+        // 磁碟; 唯讀的不列(WSL 的 kernel headers、snap 映像本來就是 100%, 看起來像滿了)
+        for d in self.disks.iter().filter(|d| d.total_space() > 0 && !d.is_read_only()) {
             let total = d.total_space();
             let used = total - d.available_space();
             out.push(bar_line(
