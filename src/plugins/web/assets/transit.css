@@ -165,6 +165,36 @@
   pointer-events: none;
 }
 
+/* 轉乘: 連通道虛線、站外轉乘點線 */
+.tr-xlink,
+.tr-hilink {
+  fill: none;
+  stroke: var(--tr-text-3);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.tr-xlink.passage,
+.tr-hilink.passage {
+  stroke-dasharray: 4 4;
+  stroke-linecap: butt;
+}
+
+.tr-xlink.outside,
+.tr-hilink.outside {
+  stroke-dasharray: 0.1 5.5;
+  stroke-width: 3.6;
+}
+
+.tr-hilink {
+  stroke: var(--tr-text);
+  stroke-width: 4;
+}
+
+.tr-hilink.outside {
+  stroke-width: 4.6;
+}
+
 .tr-line,
 .tr-hiline {
   fill: none;
@@ -232,6 +262,10 @@
   stroke-linejoin: round;
   paint-order: stroke;
   pointer-events: none;
+}
+
+.tr-label.alt {
+  fill: var(--tr-text-2);
 }
 
 .tr-label.end {
@@ -577,6 +611,12 @@
   flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 8px;
+}
+
+.tr-pop-link {
+  margin: -2px 0 8px;
+  color: var(--tr-text-2);
+  font-size: 12px;
 }
 
 .tr-pop-btns {

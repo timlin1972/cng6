@@ -8,6 +8,8 @@
 // - 河(淡水河、基隆河、新店溪、大漢溪、景美溪)淡淡地畫在最底下: 過河的兩站之間通常比較久, 也常常換了行政區
 // - PC: 左邊和路線圖中間的分隔線可以左右拉(點兩下回到原來的寬度)
 // - 左邊「路線」點一條線: 圖上只亮那條線(再點一次取消)
+// - 轉乘: 同一個車站(一個大圓圈)、連通道(虛線, 例如機捷台北車站 ↔ 台北車站 / 北門)、站外轉乘(點線, 例如板橋、
+//   新埔 ↔ 新埔民生), 跟臺北捷運官方路網圖一樣; 起站 / 終站選站名時, 同名的車站都算
 // - 路線: 找最快的走法(含平均等車和轉乘走路), 也列出轉乘比較少的走法; 點一個走法, 圖上只亮那條
 // - 時間是估計值(每條線全程時間依站距分配 + 平均等車), 不是時刻表; 機捷有直達車和普通車
 // - 票價(全票, 單程): 台北捷運用官方票價表; 新北捷運(輕軌、三鶯線)依公告費率用站距估;
@@ -19,13 +21,10 @@ const TransitApp = (() => {
   const KEY = "cng6.transit";
   // 轉乘要走多久(分鐘): 預設 3; 同一個系統(例如機捷直達 / 普通車、蘆洲 / 新莊)在同一個月台不用走
   const WALK_DEFAULT = 3;
+  // 這裡只有同一個車站裡換線; 不同車站之間(連通道、站外轉乘)的走路時間在資料的 xfers
   const WALK = {
-    台北車站: { A: 8, R_BL: 4 },
-    板橋: 5,
+    台北車站: 4,
     頭前庄: 4,
-    新北產業園區: 4,
-    三重: 4,
-    紅樹林: 5,
     大坪林: 4,
     忠孝復興: 5,
     南京復興: 5,
@@ -37,7 +36,6 @@ const TransitApp = (() => {
     松江南京: 2,
     忠孝新生: 2,
     民權西路: 2,
-    頂埔: 4,
   };
   const SYS_NAME = { TRTC: "台北捷運", NTMC: "新北捷運", TYMC: "機場捷運" };
   // 新北捷運每條線最多多少錢(公告)
@@ -46,7 +44,7 @@ const TransitApp = (() => {
   let dataP = null;
   function loadData() {
     if (!dataP) {
-      dataP = fetch("/transit/data.json?v=2") // ?v=2: 2.32.1 以前瀏覽器會留一天的舊資料, 換網址才不會拿到它
+      dataP = fetch("/transit/data.json?v=3") // 換網址: 2.32.1 以前瀏覽器會留一天的舊資料; v3 起車站有 id
         .then((r) => {
           if (!r.ok) throw new Error(`無法讀取車站資料 (${r.status})`);
           return r.json();
@@ -57,14 +55,30 @@ const TransitApp = (() => {
     return dataP;
   }
 
-  /** 整理資料: 站號 → 車站, 每個車站經過哪些線 */
+  /**
+   * 整理資料: 站號 → 車站, 每個車站經過哪些線、跟哪些車站有連通道 / 站外轉乘(links)
+   * 站名一樣的不一定是同一個車站(例如機捷的台北車站): groups 是站名 → 這些車站, byName 是站名 → 主要的那個
+   */
   function prepare(d) {
     const byCode = new Map();
     const byName = new Map();
+    const byId = new Map();
+    const groups = new Map();
     for (const s of d.stations) {
       s.lines = [];
-      byName.set(s.name, s);
+      s.links = [];
+      byId.set(s.id, s);
+      if (!byName.has(s.name) || (byName.get(s.name).alt && !s.alt)) byName.set(s.name, s);
+      if (!groups.has(s.name)) groups.set(s.name, []);
+      groups.get(s.name).push(s);
       for (const c of s.codes) byCode.set(c, s);
+    }
+    for (const x of d.xfers || []) {
+      const a = byId.get(x.a);
+      const b = byId.get(x.b);
+      const base = { kind: x.kind, min: x.min, note: x.note || "" };
+      a.links.push({ ...base, from: a, to: b });
+      b.links.push({ ...base, from: b, to: a });
     }
     const lines = new Map();
     for (const l of d.lines) {
@@ -73,25 +87,25 @@ const TransitApp = (() => {
       for (const s of l.st) if (!s.lines.includes(l)) s.lines.push(l);
     }
     const fareIdx = new Map(d.trtc.st.map((n, i) => [n, i]));
-    return { ...d, byCode, byName, lines, fareIdx };
+    return { ...d, byCode, byName, byId, groups, lines, fareIdx };
   }
 
   function walkMin(st, a, b) {
     if (a.fam === b.fam) return 0;
-    const w = WALK[st.name];
-    if (w == null) return WALK_DEFAULT;
-    if (typeof w === "number") return w;
-    if (a.fam === "A" || b.fam === "A") return w.A;
-    return w.R_BL ?? WALK_DEFAULT;
+    return WALK[st.name] ?? WALK_DEFAULT;
   }
 
   /**
    * 找路線: 最短時間(含等車、轉乘), 每次轉乘再加 penalty 分鐘(用來找轉乘少的走法)
-   * 回傳 {legs: [{line, from, to, i0, i1, min, stops}], ride, wait, walk, total, transfers} 或 null
+   * 起站 / 終站是站名: 同名的每個車站都可以(例如台北車站含機捷的), 也可以先 / 最後走連通道到旁邊的站
+   * 回傳 {legs: [{line, from, to, i0, i1, min, stops, via}], pre, post, walkOnly, ride, wait, walk, total, transfers} 或 null
+   *   via / pre / post: 走連通道 / 站外轉乘 {from, to, kind, min, note}
    */
   function route(data, from, to, penalty = 0) {
-    if (from === to) return null;
-    // 節點: 「在某站、在某條線上」; key = 站名|線
+    if (from.name === to.name) return null;
+    const starts = data.groups.get(from.name) || [from];
+    const ends = new Set(data.groups.get(to.name) || [to]);
+    // 節點: 「在某站、在某條線上」; key = 站 id|線; 終點是 END
     const dist = new Map();
     const prev = new Map();
     const heap = [];
@@ -131,38 +145,63 @@ const TransitApp = (() => {
         push(k, d);
       }
     };
-    // 起點: 上車要等半個班距
-    for (const l of from.lines) relax(`${from.name}|${l.id}`, l.hw / 2, null);
-    let best = null;
+    // 起點: 上車要等半個班距; 也可以先走到有連通道的站再上車
+    const startSet = new Set(starts);
+    for (const s of starts) {
+      for (const l of s.lines) relax(`${s.id}|${l.id}`, l.hw / 2, null);
+      for (const x of s.links) {
+        if (startSet.has(x.to)) continue;
+        for (const o of x.to.lines) relax(`${x.to.id}|${o.id}`, x.min + o.hw / 2, { pre: x });
+      }
+    }
+    let found = false;
     while (heap.length) {
       const [d, k] = pop();
       if (d > (dist.get(k) ?? Infinity)) continue;
-      const [name, lid] = k.split("|");
-      if (name === to.name) {
-        best = k;
+      if (k === "END") {
+        found = true;
         break;
       }
-      const st = data.byName.get(name);
+      const [id, lid] = k.split("|");
+      const st = data.byId.get(id);
       const l = data.lines.get(lid);
+      if (ends.has(st)) {
+        relax("END", d, { k });
+        continue;
+      }
+      // 下車後走連通道到終點
+      for (const x of st.links) if (ends.has(x.to)) relax("END", d + x.min, { k, post: x });
       // 坐到前一站 / 下一站(同一個站在一條線上只會出現一次)
       const i = l.st.indexOf(st);
-      if (i > 0) relax(`${l.st[i - 1].name}|${lid}`, d + l.min[i - 1], { k, ride: true });
-      if (i < l.st.length - 1) relax(`${l.st[i + 1].name}|${lid}`, d + l.min[i], { k, ride: true });
-      // 換車: 走路 + 等半個班距
+      if (i > 0) relax(`${l.st[i - 1].id}|${lid}`, d + l.min[i - 1], { k, ride: true });
+      if (i < l.st.length - 1) relax(`${l.st[i + 1].id}|${lid}`, d + l.min[i], { k, ride: true });
+      // 同一站換車: 走路 + 等半個班距
       for (const o of st.lines) {
         if (o === l) continue;
-        relax(`${name}|${o.id}`, d + walkMin(st, l, o) + o.hw / 2 + penalty, { k, ride: false });
+        relax(`${id}|${o.id}`, d + walkMin(st, l, o) + o.hw / 2 + penalty, { k, ride: false });
+      }
+      // 走連通道 / 站外轉乘到別的站換車
+      for (const x of st.links) {
+        for (const o of x.to.lines) relax(`${x.to.id}|${o.id}`, d + x.min + o.hw / 2 + penalty, { k, ride: false });
       }
     }
-    if (!best) return null;
+    if (!found) return null;
+    const fin = prev.get("END");
+    const post = fin.post || null;
+    let pre = null;
     // 走回去, 把連續坐同一條線的併成一段
     const path = [];
-    for (let k = best; k; k = prev.get(k)?.k) path.unshift(k);
+    for (let k = fin.k; k; ) {
+      path.unshift(k);
+      const p = prev.get(k);
+      if (p?.pre) pre = p.pre;
+      k = p?.k;
+    }
     const legs = [];
     let cur = null;
     for (let n = 0; n < path.length; n++) {
-      const [name, lid] = path[n].split("|");
-      const st = data.byName.get(name);
+      const [id, lid] = path[n].split("|");
+      const st = data.byId.get(id);
       const l = data.lines.get(lid);
       if (!cur || cur.line !== l) {
         if (cur && cur.from === cur.to) legs.pop(); // 只是在這站換線, 沒坐
@@ -177,20 +216,30 @@ const TransitApp = (() => {
     }
     for (const g of legs) g.stops = Math.abs(g.i1 - g.i0);
     const real = legs.filter((g) => g.stops > 0);
+    // 不用坐車: 走連通道就到(例如台北車站 → 北門)
+    if (!real.length) {
+      const w = pre || post;
+      if (!w) return null;
+      return { legs: [], walkOnly: w, pre: null, post: null, ride: 0, wait: 0, walk: w.min, total: w.min, transfers: 0 };
+    }
     const ride = real.reduce((a, g) => a + g.min, 0);
-    let wait = real.length ? real[0].line.hw / 2 : 0;
-    let walk = 0;
+    let wait = real[0].line.hw / 2;
+    let walk = (pre?.min || 0) + (post?.min || 0);
     for (let n = 1; n < real.length; n++) {
-      walk += walkMin(real[n].from, real[n - 1].line, real[n].line);
+      const a = real[n - 1].to;
+      const b = real[n].from;
+      real[n].via = a === b ? null : a.links.find((x) => x.to === b) || null;
+      walk += real[n].via ? real[n].via.min : walkMin(b, real[n - 1].line, real[n].line);
       wait += real[n].line.hw / 2;
     }
-    return { legs: real, ride, wait, walk, total: ride + wait + walk, transfers: real.length - 1 };
+    return { legs: real, pre, post, walkOnly: null, ride, wait, walk, total: ride + wait + walk, transfers: real.length - 1 };
   }
 
   /** 幾種走法: 最快的, 再找轉乘少的(不同的才列) */
   function plans(data, from, to) {
     const out = [];
-    const sig = (p) => p.legs.map((g) => `${g.line.id}:${g.from.name}>${g.to.name}`).join(",");
+    const sig = (p) =>
+      p.walkOnly ? `walk:${p.walkOnly.from.id}>${p.walkOnly.to.id}` : p.legs.map((g) => `${g.line.id}:${g.from.id}>${g.to.id}`).join(",");
     for (const pen of [0, 6, 20, 60]) {
       const p = route(data, from, to, pen);
       if (!p || out.some((q) => sig(q) === sig(p))) continue;
@@ -364,8 +413,8 @@ const TransitApp = (() => {
         data.byCode.get(t.toUpperCase()) ||
         data.stations.find((s) => s.en.toLowerCase() === lower);
       if (exact) return exact;
-      const part = data.stations.filter((s) => s.name.includes(t) || s.en.toLowerCase().includes(lower));
-      return part.length === 1 ? part[0] : null;
+      const part = new Set(data.stations.filter((s) => s.name.includes(t) || s.en.toLowerCase().includes(lower)).map((s) => s.name));
+      return part.size === 1 ? data.byName.get([...part][0]) : null;
     }
 
     function setEnd(which, st, { fromInput = false } = {}) {
@@ -383,7 +432,7 @@ const TransitApp = (() => {
       found = [];
       chosen = 0;
       pickLine(null, false);
-      if (from && to && from === to) {
+      if (from && to && from.name === to.name) {
         msg("起站和終站是同一站");
       } else if (from && to) {
         found = plans(data, from, to);
@@ -404,10 +453,11 @@ const TransitApp = (() => {
         head.type = "button";
         const tag = n === 0 ? "最快" : p.transfers < found[0].transfers ? "轉乘少" : "其他";
         const stops = p.legs.reduce((a, g) => a + g.stops, 0);
+        const sum = p.walkOnly ? `走${p.walkOnly.kind === "passage" ? "連通道" : "路"}就到` : `${p.transfers ? `轉乘 ${p.transfers} 次` : "不用轉乘"} · ${stops} 站`;
         head.append(
           h("span", "tr-plan-tag", tag),
           h("b", "tr-plan-time", `約 ${fmtMin(p.total)}`),
-          h("span", "tr-plan-sum", `${p.transfers ? `轉乘 ${p.transfers} 次` : "不用轉乘"} · ${stops} 站`),
+          h("span", "tr-plan-sum", sum),
           h("span", "tr-plan-fare", fareText(fareOf(data, p))),
         );
         const chips = h("span", "tr-plan-chips");
@@ -431,6 +481,14 @@ const TransitApp = (() => {
       return c;
     }
 
+    /** 走連通道 / 站外轉乘的那一步 */
+    function walkStep(w) {
+      const to = `「${w.to.name}」${w.to.codes.join(" ")}`;
+      const t =
+        w.kind === "passage" ? `走連通道到${to}, 約 ${w.min} 分` : `出站, 走路到${to}, 約 ${w.min} 分(站外轉乘)`;
+      return h("li", `tr-xfer tr-walk ${w.kind}`, w.note ? `${t}; ${w.note}` : t);
+    }
+
     function steps(p) {
       const ol = h("ol", "tr-steps");
       const stop = (st, cls) => {
@@ -438,8 +496,14 @@ const TransitApp = (() => {
         li.append(h("b", null, st.name), h("span", "tr-codes", st.codes.join(" ")));
         return li;
       };
+      if (p.walkOnly) {
+        ol.append(stop(p.walkOnly.from, "first"), walkStep(p.walkOnly), stop(p.walkOnly.to, "last"));
+        return ol;
+      }
+      if (p.pre) ol.append(stop(p.pre.from, "first"), walkStep(p.pre));
       p.legs.forEach((g, n) => {
-        if (n === 0) ol.append(stop(g.from, "first"));
+        if (n === 0) ol.append(stop(g.from, p.pre ? "mid" : "first"));
+        else if (g.via) ol.append(walkStep(g.via), stop(g.from, "mid"));
         else {
           const w = walkMin(g.from, p.legs[n - 1].line, g.line);
           const t = h("li", "tr-xfer", `在「${g.from.name}」轉乘${w ? `, 走路約 ${w} 分` : "(同月台或同一條線)"}`);
@@ -463,8 +527,9 @@ const TransitApp = (() => {
           ride.append(mid);
         }
         ol.append(ride);
-        ol.append(stop(g.to, n === p.legs.length - 1 ? "last" : "mid"));
+        ol.append(stop(g.to, n === p.legs.length - 1 && !p.post ? "last" : "mid"));
       });
+      if (p.post) ol.append(walkStep(p.post), stop(p.post.to, "last"));
       const sum = h(
         "li",
         "tr-total",
@@ -480,6 +545,7 @@ const TransitApp = (() => {
           return f.parts.length > 1 ? `${SYS_NAME[x.sys]} ${x.from.name}→${x.to.name} ${amt}` : amt;
         })
         .join("; ")}`;
+      if ([p.pre, p.post, ...p.legs.map((g) => g.via)].some((w) => w?.kind === "outside")) fl.textContent += "; 站外轉乘的票價以現場為準";
       ol.append(fl);
       return ol;
     }
@@ -488,6 +554,7 @@ const TransitApp = (() => {
     const DOT_R = 6; // 車站圓圈的半徑(路線圖單位); 轉乘站大一點
     const XFER_R = 8;
     const FONT = 14;
+    const ALT_FONT = 11;
 
     /** 折線 → 轉角是圓角的 path */
     function roundPath(pts, r = 16) {
@@ -554,6 +621,12 @@ const TransitApp = (() => {
         }
         flush();
       }
+      // 連通道(虛線)、站外轉乘(點線)
+      for (const x of data.xfers || []) {
+        const a = data.byId.get(x.a);
+        const b = data.byId.get(x.b);
+        gBase.append(sv("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `tr-xlink ${x.kind}` }));
+      }
       for (const st of data.stations) {
         const xfer = st.codes.length > 1;
         const r = xfer ? XFER_R : DOT_R;
@@ -563,27 +636,29 @@ const TransitApp = (() => {
           sv("circle", { class: `tr-dot2${xfer ? " xfer" : ""}`, cx: st.x, cy: st.y, r, stroke: xfer ? "#333" : colorOf.get(st.codes[0]) }),
         );
         gSt.append(g);
-        dots.set(st.name, g);
+        dots.set(st.id, g);
         // 站名
         const side = st.lp || "r";
-        const t = sv("text", { class: "tr-label" });
+        // 跟同名的站不是同一個車站的(例如機捷的台北車站): 字小一點、灰色(跟官方路網圖一樣)
+        const f = st.alt ? ALT_FONT : FONT;
+        const t = sv("text", { class: `tr-label${st.alt ? " alt" : ""}` });
         t.textContent = st.name;
         let x = st.x;
-        let y = st.y + FONT * 0.36;
+        let y = st.y + f * 0.36;
         let anchor = "middle";
         if (side === "l" || side === "r") {
           x = side === "l" ? st.x - r - 5 : st.x + r + 5;
           anchor = side === "l" ? "end" : "start";
         } else {
-          y = side[0] === "t" ? st.y - r - 5 : st.y + r + FONT + 1;
+          y = side[0] === "t" ? st.y - r - 5 : st.y + r + f + 1;
           if (side.length > 1) {
             x = side[1] === "l" ? st.x - r * 0.4 : st.x + r * 0.4;
             anchor = side[1] === "l" ? "end" : "start";
           }
         }
-        Object.entries({ x, y, "text-anchor": anchor, "font-size": FONT }).forEach(([k, v]) => t.setAttribute(k, v));
+        Object.entries({ x, y, "text-anchor": anchor, "font-size": f }).forEach(([k, v]) => t.setAttribute(k, v));
         gLb.append(t);
-        labels.set(st.name, t);
+        labels.set(st.id, t);
       }
       const xs = data.stations.map((s) => s.x);
       const ys = data.stations.map((s) => s.y);
@@ -635,11 +710,14 @@ const TransitApp = (() => {
 
     function paintMarks() {
       if (!view) return;
-      for (const [name, g] of dots) {
-        const st = data.byName.get(name);
-        g.classList.toggle("from", st === from);
-        g.classList.toggle("to", st === to);
-        labels.get(name).classList.toggle("end", st === from || st === to);
+      // 同名的車站一起標(起站 / 終站選的是站名)
+      for (const [id, g] of dots) {
+        const st = data.byId.get(id);
+        const isFrom = !!from && st.name === from.name;
+        const isTo = !!to && st.name === to.name;
+        g.classList.toggle("from", isFrom);
+        g.classList.toggle("to", isTo);
+        labels.get(id).classList.toggle("end", isFrom || isTo);
       }
     }
 
@@ -667,6 +745,14 @@ const TransitApp = (() => {
         const d = roundPath(pts);
         gHi.append(sv("path", { d, stroke: "#fff", class: "tr-hiline casing" }), sv("path", { d, stroke: l.color, class: "tr-hiline" }));
       }
+      // 走連通道 / 站外轉乘的地方
+      for (const w of p ? [p.walkOnly, p.pre, p.post, ...p.legs.map((g) => g.via)] : []) {
+        if (!w) continue;
+        routeSt.add(w.from);
+        routeSt.add(w.to);
+        all.push([w.from.x, w.from.y], [w.to.x, w.to.y]);
+        gHi.append(sv("line", { x1: w.from.x, y1: w.from.y, x2: w.to.x, y2: w.to.y, class: `tr-hilink ${w.kind}` }));
+      }
       for (const g of p?.legs || []) {
         const a = Math.min(g.i0, g.i1);
         const b = Math.max(g.i0, g.i1);
@@ -680,10 +766,10 @@ const TransitApp = (() => {
         const d = roundPath(pts);
         gHi.append(sv("path", { d, stroke: "#fff", class: "tr-hiline casing" }), sv("path", { d, stroke: g.line.color, class: "tr-hiline" }));
       }
-      for (const [name, g] of dots) {
-        const on = routeSt.has(data.byName.get(name));
+      for (const [id, g] of dots) {
+        const on = routeSt.has(data.byId.get(id));
         g.classList.toggle("on", on);
-        labels.get(name).classList.toggle("on", on);
+        labels.get(id).classList.toggle("on", on);
       }
       const xs = all.map((q) => q[0]);
       const ys = all.map((q) => q[1]);
@@ -703,6 +789,10 @@ const TransitApp = (() => {
         chips.append(chip(l));
       }
       pop.append(chips);
+      for (const x of st.links) {
+        const kind = x.kind === "passage" ? "連通道" : "站外轉乘";
+        pop.append(h("div", "tr-pop-link", `${kind}到 ${x.to.name} ${x.to.codes.join(" ")} · 走路約 ${x.min} 分`));
+      }
       const btns = h("div", "tr-pop-btns");
       const a = h("button", "tr-btn from", "設為起站");
       const b = h("button", "tr-btn to", "設為終站");
@@ -719,7 +809,7 @@ const TransitApp = (() => {
       pop.append(btns);
       pop.hidden = false;
       placePop(st);
-      pop.dataset.st = st.name;
+      pop.dataset.st = st.id;
     }
     function placePop(st) {
       const u = unit();
@@ -740,7 +830,7 @@ const TransitApp = (() => {
       const mx = view.x + sx * u;
       const my = view.y + sy * u;
       setView({ x: mx - (mx - view.x) / f, y: my - (my - view.y) / f, w: view.w / f, h: view.h / f });
-      if (!pop.hidden) placePop(data.byName.get(pop.dataset.st));
+      if (!pop.hidden) placePop(data.byId.get(pop.dataset.st));
     }
     const ptrs = new Map();
     let drag = null;
@@ -789,7 +879,7 @@ const TransitApp = (() => {
       moved = true;
       const u = drag.view.w / Math.max(1, svg.clientWidth);
       setView({ ...drag.view, x: drag.view.x - dx * u, y: drag.view.y - dy * u });
-      if (!pop.hidden) placePop(data.byName.get(pop.dataset.st));
+      if (!pop.hidden) placePop(data.byId.get(pop.dataset.st));
     });
     const up = (e) => {
       ptrs.delete(e.pointerId);
@@ -994,10 +1084,10 @@ const TransitApp = (() => {
       (d) => {
         if (closed) return;
         data = d;
-        for (const s of d.stations) {
+        for (const [name, g] of d.groups) {
           const o = h("option");
-          o.value = s.name;
-          o.label = `${s.codes.join(" ")} ${s.en}`;
+          o.value = name;
+          o.label = `${g.flatMap((s) => s.codes).join(" ")} ${g[0].en}`;
           dl.append(o);
         }
         legend();
