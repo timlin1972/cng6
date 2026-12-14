@@ -5,6 +5,7 @@
 // - 歌詞: <名稱>.<語言>.srt|lrc|vtt, 依播放時間同步捲動; 沒有歌詞的歌播放時自動從網路(LRCLIB)找
 // - 依歌手、專輯瀏覽(歌手沒有標籤時從歌名「歌手 - 歌名」判斷); 依資料夾瀏覽(music 裡的子資料夾)
 // - 下載、刪除、播放清單都執行 music 指令(和 CLI 相同, TUI 的 Message 會留紀錄)
+// - PC: 側欄和中間的分隔線可以左右拉(記住寬度, 點兩下回到原來的)
 // - 收音機: 公開的電台目錄(Radio Browser), 預設列出台灣的電台; 我的最愛存在伺服器(每台裝置共用)
 "use strict";
 
@@ -152,7 +153,8 @@ const MusicApp = (() => {
         <div class="mu-lyrics-head"><b>歌詞</b><select class="mu-lang" aria-label="歌詞語言"></select></div>
         <div class="mu-lyrics-box"></div>
       </aside>
-      <footer class="mu-bar"></footer>`;
+      <footer class="mu-bar"></footer>
+      <div class="mu-split" title="拖曳調整寬度; 點兩下回到原來的寬度"></div>`;
     const nav = el.querySelector(".mu-nav");
     const head = el.querySelector(".mu-head");
     const body = el.querySelector(".mu-body");
@@ -162,6 +164,50 @@ const MusicApp = (() => {
     const langSel = el.querySelector(".mu-lang");
     let view = { kind: "all" }; // all | playlist(name) | downloads | playlists(手機)
     let closed = false;
+
+    // ---------------------------------------------------------- 分隔線(PC): 拉左右改變側欄寬度
+    const SIDE_KEY = "cng6.music.side";
+    const split = el.querySelector(".mu-split");
+    const setSide = (w) => {
+      // 中間至少留 360(開著歌詞時再扣掉歌詞的寬度)
+      const lyW = lyPanel.hidden ? 0 : lyPanel.offsetWidth;
+      const max = Math.max(160, Math.min(480, el.clientWidth - lyW - 360));
+      el.style.setProperty("--mu-side-w", `${Math.round(Math.min(max, Math.max(160, w)))}px`);
+    };
+    if (!mobile) {
+      try {
+        const w = Number(localStorage.getItem(SIDE_KEY));
+        if (w) setSide(w);
+      } catch {}
+      split.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        try {
+          split.setPointerCapture(e.pointerId);
+        } catch {}
+        el.classList.add("mu-resizing");
+        const left = el.getBoundingClientRect().left;
+        const move = (ev) => setSide(ev.clientX - left);
+        const up = () => {
+          split.removeEventListener("pointermove", move);
+          split.removeEventListener("pointerup", up);
+          split.removeEventListener("pointercancel", up);
+          el.classList.remove("mu-resizing");
+          try {
+            localStorage.setItem(SIDE_KEY, String(el.querySelector(".mu-side").offsetWidth));
+          } catch {}
+        };
+        split.addEventListener("pointermove", move);
+        split.addEventListener("pointerup", up);
+        split.addEventListener("pointercancel", up);
+      });
+      split.addEventListener("dblclick", () => {
+        el.style.removeProperty("--mu-side-w");
+        try {
+          localStorage.removeItem(SIDE_KEY);
+        } catch {}
+      });
+    }
 
     // ---------------------------------------------------------- 側欄
     function renderNav() {
@@ -1273,6 +1319,7 @@ const MusicApp = (() => {
     renderBar();
 
     return () => {
+      el.style.removeProperty("--mu-side-w");
       if (volCleanup) volCleanup();
       closed = true;
       clearTimeout(timer);
