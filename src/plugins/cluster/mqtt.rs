@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS, TlsConfiguration, Transport};
+use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS, Request, TlsConfiguration, Transport};
 use serde::Serialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -386,6 +386,12 @@ async fn session(c: &Config, rx: &mut UnboundedReceiver<Cmd>, w: &mut Worker) ->
                 Ok(_) => {}
                 Err(e) => {
                     w.bus.set_conn(None);
+                    // rumqttc 的 bug: 重連時 state.clean() 不會清掉卡住的 collision,
+                    // 之後新的訊息全部送不出去, 每隔一陣子又 CollisionTimeout 斷線, 永遠出不來。
+                    // 把那個 publish 放回待送的佇列, 重連後照順序重送
+                    if let Some(p) = eventloop.state.collision.take() {
+                        eventloop.pending.push_back(Request::Publish(p));
+                    }
                     let text = e.to_string();
                     let was = std::mem::replace(&mut state.write().unwrap().connected, false);
                     state.write().unwrap().error = Some(text.clone());
