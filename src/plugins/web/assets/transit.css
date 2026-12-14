@@ -13,6 +13,8 @@
   --tr-to: #d03b3b;
   --tr-danger: #d03b3b;
   --tr-map: #fbfbfa;
+  --tr-river: #dbe9f4;
+  --tr-river-text: #8fb3cf;
 
   display: flex;
   height: 100%;
@@ -33,6 +35,8 @@
     --tr-accent: #4aa3ff;
     --tr-danger: #ff6b6b;
     --tr-map: #18181a;
+    --tr-river: #1f2c38;
+    --tr-river-text: #4a6880;
   }
 }
 
@@ -47,6 +51,8 @@
   --tr-accent: #4aa3ff;
   --tr-danger: #ff6b6b;
   --tr-map: #18181a;
+  --tr-river: #1f2c38;
+  --tr-river-text: #4a6880;
 }
 
 .tr-root button,
@@ -66,9 +72,43 @@
 
 .tr-pc .tr-side {
   flex: none;
-  width: 340px;
+  box-sizing: border-box;
+  width: 368px;
+  max-width: calc(100% - 320px);
   overflow-y: auto;
-  border-right: 1px solid var(--tr-line);
+}
+
+/* 中間的分隔線: 拉左右改變寬度 */
+.tr-split {
+  flex: none;
+  position: relative;
+  z-index: 3;
+  width: 1px;
+  background: var(--tr-line);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.tr-split::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.tr-split:hover,
+.tr-resizing .tr-split {
+  background: var(--tr-accent);
+  box-shadow: 0 0 0 1px var(--tr-accent);
+}
+
+.tr-resizing {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tr-mobile .tr-split {
+  display: none;
 }
 
 .tr-pc .tr-mapwrap {
@@ -106,6 +146,23 @@
 
 .tr-map:active {
   cursor: grabbing;
+}
+
+/* 河: 最底下、淡淡的, 一樣寬 */
+.tr-river-line {
+  fill: none;
+  stroke: var(--tr-river);
+  stroke-width: 11;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tr-river-name {
+  fill: var(--tr-river-text);
+  font-size: 12px;
+  font-style: italic;
+  letter-spacing: 2px;
+  pointer-events: none;
 }
 
 .tr-line,
@@ -466,7 +523,7 @@
 .tr-legend-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   padding-top: 6px;
   font-size: 12px;
 }
@@ -475,6 +532,21 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tr-legend-row:hover {
+  background: var(--tr-line);
+}
+
+.tr-legend-row.on {
+  background: var(--tr-card);
+  box-shadow: inset 0 0 0 1.5px var(--tr-accent);
 }
 
 /* ---- 路線圖上的車站 ---- */

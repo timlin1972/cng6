@@ -11,6 +11,8 @@
 - 路線圖: 示意圖(像捷運公司的路網圖), 線只走水平、垂直、45 度, 每個站和站名都畫得下;
   方位和大致位置跟真實的一樣, 但不照比例; 形狀寫在下面的 SCHEMA / VIA, 轉乘站之間的站平均分開
   (站距盡量一樣, 大約 52), 站名自動找不會疊到的那一邊
+- 河(淡水河、基隆河、新店溪、大漢溪、景美溪)畫在路線圖最底下: 形狀寫在 RIVERS, 哪兩站之間過河
+  寫在 RIVER_CROSS, 產生時會檢查(過河的兩站之間通常比較久, 也常常換了行政區)
 """
 import json, math, re, sys, urllib.parse, urllib.request
 from pathlib import Path
@@ -74,7 +76,7 @@ SCHEMA = {
     # 板南線
     "頂埔": (354, 1642, "r"), "永寧": (354, 1590, "l"), "土城": (354, 1538, "l"), "海山": (354, 1486, "l"),
     "亞東醫院": (354, 1434, "l"), "府中": (354, 1382, "l"), "板橋": (354, 1330, "l"), "新埔": (354, 1260, "r"),
-    "江子翠": (354, 1190, "r"), "龍山寺": (381, 1148, "r"), "善導寺": (560, 1148, "b"), "忠孝復興": (716, 1148, "tr"),
+    "江子翠": (354, 1205, "r"), "龍山寺": (420, 1148, "r"), "善導寺": (560, 1148, "b"), "忠孝復興": (716, 1148, "tr"),
     "忠孝敦化": (768, 1148, "b"), "國父紀念館": (820, 1148, "t"), "市政府": (872, 1148, "b"), "永春": (924, 1148, "b"),
     "後山埤": (976, 1148, "r"), "昆陽": (1006, 1126, "r"), "南港": (1006, 1074, "r"), "南港展覽館": (1006, 1022, "l"),
     # 文湖線
@@ -113,7 +115,7 @@ VIA = {
     "G": {"G04": [(747, 1491)], "G10": [(451, 1252)], "G13": [(451, 1082)]},
     "O": {"O09": [(612, 978)], "O14": [(330, 978)], "O17": [(301, 1172)], "O18": [(278, 1195)], "O20": [(199, 1275)]},
     "OL": {"O09": [(612, 978)], "O12": [(433, 978)]},
-    "BL": {"BL09": [(354, 1148)], "BL20": [(1006, 1148)]},
+    "BL": {"BL09": [(354, 1194), (400, 1148)], "BL20": [(1006, 1148)]},
     "Y": {"Y08": [(667, 1509)], "Y09": [(617, 1460)], "Y12": [(484, 1460)], "Y16": [(330, 1305)], "Y18": [(330, 1126)]},
     "A": {"A1": [(400, 1040)], "A16": [(-245, 551)]},
     "V": {"V05": [(588, 394)]},
@@ -121,6 +123,25 @@ VIA = {
     "K": {"K04": [(583, 1699)], "K05": [(645, 1637)], "K07": [(645, 1542)], "K08": [(663, 1542)]},
 }
 SHIFT_X = 140  # 讓最左邊(機場捷運)的站名也在畫面裡
+
+# 路線圖上的河(畫在最底下, 一樣寬): 名字、經過的點(跟 SCHEMA 同一個座標)、名字放哪裡(文字的左下角)
+# 示意而已: 位置不準, 但哪兩站之間過河要對(下面的 RIVER_CROSS 會檢查)
+RIVERS = [
+    ("淡水河", [(295, 60), (295, 600), (345, 650), (470, 650), (470, 944), (360, 1054), (360, 1145)], (238, 455)),
+    ("基隆河", [(470, 900), (634, 900), (680, 946), (1220, 946)], (842, 936)),
+    ("新店溪", [(360, 1145), (400, 1185), (400, 1290), (444, 1334), (560, 1334), (677, 1451), (677, 1700), (777, 1800)], (690, 1705)),
+    ("大漢溪", [(360, 1145), (312, 1193), (312, 1230), (150, 1392), (150, 1560), (115, 1595), (30, 1595), (-175, 1800)], (162, 1485)),
+    ("景美溪", [(677, 1482), (790, 1482), (838, 1530), (883, 1530), (883, 1440), (1220, 1440)], (930, 1432)),
+]
+# 每條河要剛好穿過這些相鄰的兩站之間(其他地方都不能穿過路線)
+RIVER_CROSS = {
+    "淡水河": {("大橋頭", "台北橋"), ("大橋頭", "三重國小"), ("台北車站", "三重")},
+    "基隆河": {("劍潭", "圓山"), ("大直", "松山機場"), ("東湖", "南港軟體園區")},
+    "新店溪": {("龍山寺", "江子翠"), ("古亭", "頂溪"), ("秀朗橋", "十四張"), ("十四張", "新和國小")},
+    "大漢溪": {("頭前庄", "新埔民生"), ("台北大學", "鶯歌")},
+    "景美溪": {("景美", "大坪林"), ("木柵", "動物園")},
+}
+RIVER_W = 11  # 河的寬度(跟 transit.js 一樣)
 
 # 哪個營運系統(票價分開算)
 SYSTEM = {"A": "TYMC", "AX": "TYMC", "V": "NTMC", "VB": "NTMC", "K": "NTMC", "LB": "NTMC"}  # 其他: TRTC
@@ -301,7 +322,49 @@ def layout(stations, lines):
             l["via"].append([] if not c else c[1] if c[0] == na else c[1][::-1])
         if l.get("express"):
             l["via"] = [[] for _ in l["stops"][:-1]]
-    place_labels(stations, lines, name_of)
+    rivers = [{"name": n, "pts": [[x + SHIFT_X, y] for x, y in pts], "at": [at[0] + SHIFT_X, at[1]]} for n, pts, at in RIVERS]
+    check_rivers(stations, lines, name_of, rivers)
+    place_labels(stations, lines, name_of, rivers)
+    return rivers
+
+
+def _cross(p, q, a, b):
+    """線段 pq 和 ab 有沒有交叉"""
+    def side(o, s, t):
+        return (s[0] - o[0]) * (t[1] - o[1]) - (s[1] - o[1]) * (t[0] - o[0])
+    d1, d2, d3, d4 = side(a, b, p), side(a, b, q), side(p, q, a), side(p, q, b)
+    return (d1 > 0) != (d2 > 0) and (d3 > 0) != (d4 > 0)
+
+
+def _dist(pt, p, q):
+    """點到線段的距離"""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    t = 0 if not dx and not dy else max(0, min(1, ((pt[0] - p[0]) * dx + (pt[1] - p[1]) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(pt[0] - p[0] - t * dx, pt[1] - p[1] - t * dy)
+
+
+def check_rivers(stations, lines, name_of, rivers):
+    """每條河只在 RIVER_CROSS 寫的兩站之間穿過路線, 也不能壓到車站"""
+    tracks = {}
+    for l in lines:
+        if l.get("express"):
+            continue
+        for k, (a, b) in enumerate(zip(l["stops"], l["stops"][1:])):
+            sa, sb = stations[name_of[a]], stations[name_of[b]]
+            tracks[frozenset((sa["name"], sb["name"]))] = [(sa["x"], sa["y"])] + [tuple(p) for p in l["via"][k]] + [(sb["x"], sb["y"])]
+    bad = []
+    for r in rivers:
+        segs = list(zip(r["pts"], r["pts"][1:]))
+        got = {key for key, pts in tracks.items() if any(_cross(p, q, a, b) for p, q in segs for a, b in zip(pts, pts[1:]))}
+        want = {frozenset(x) for x in RIVER_CROSS[r["name"]]}
+        for key in got ^ want:
+            bad.append(f"{r['name']} {'不該' if key in got else '沒有'}穿過 {'—'.join(sorted(key))}")
+        for s in stations.values():
+            d = min(_dist((s["x"], s["y"]), p, q) for p, q in segs)
+            if d < RIVER_W / 2 + (8 if len(s["codes"]) > 1 else 6) + 2:
+                bad.append(f"{r['name']} 太靠近 {s['name']}({d:.0f})")
+    if bad:
+        sys.exit("河的位置不對:\n  " + "\n  ".join(bad))
 
 
 FONT = 14  # 站名字的大小; 跟 transit.js 一樣
@@ -321,8 +384,13 @@ def label_box(s, side):
     return (x0, y0, x0 + w, y0 + FONT)
 
 
-def place_labels(stations, lines, name_of):
-    """站名放哪邊: 先照 SCHEMA 寫的, 會疊到線、別的站或站名就換一邊"""
+def box_pts(bx):
+    """站名範圍裡的幾個點(檢查有沒有壓到河)"""
+    return [(bx[0] + (bx[2] - bx[0]) * i / 4, bx[1] + (bx[3] - bx[1]) * j / 2) for i in range(5) for j in range(3)]
+
+
+def place_labels(stations, lines, name_of, rivers=()):
+    """站名放哪邊: 先照 SCHEMA 寫的, 會疊到線、別的站或站名就換一邊; 能不壓到河就不壓"""
     segs = []
     for l in lines:
         if l.get("express"):
@@ -352,6 +420,7 @@ def place_labels(stations, lines, name_of):
             cost = 10 * sum(hits_seg(bx, p, q) for p, q in near)
             cost += 10 * sum(overlap(bx, (o["x"] - 9, o["y"] - 9, o["x"] + 9, o["y"] + 9), 0) for o in stations.values())
             cost += 30 * sum(overlap(bx, b) for b in placed.values())
+            cost += 4 * any(_dist(c, p, q) < RIVER_W / 2 + 1 for r in rivers for p, q in zip(r["pts"], r["pts"][1:]) for c in box_pts(bx))
             cost += 0 if side == want else 1 if len(side) == len(want) else 2
             if best is None or cost < best[0]:
                 best = (cost, side, bx)
@@ -363,7 +432,7 @@ def relayout():
     """只重排路線圖(不用上網): python3 -I utils/transit-data.py --layout"""
     d = json.loads(OUT.read_text())
     stations = {s["name"]: s for s in d["stations"]}
-    layout(stations, d["lines"])
+    d["rivers"] = layout(stations, d["lines"])
     OUT.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"重排了 {len(stations)} 個車站 → {OUT}")
 
@@ -417,12 +486,13 @@ def build(items, fares=None):
         lines.append({"id": lid, "name": name, "color": color, "fam": fam, "hw": hw, "sys": SYSTEM.get(lid, "TRTC"), "stops": [c for c, _ in sts], "min": mins, "km": km_})
     a = next(l for l in lines if l["id"] == "A")
     lines.append({"id": "AX", "name": "機場捷運直達車", "color": a["color"], "fam": "A", "hw": 15, "sys": "TYMC", "stops": [c for c, _ in EXPRESS], "min": [m for _, m in EXPRESS[1:]], "km": [0] * (len(EXPRESS) - 1), "express": True})
-    layout(stations, lines)  # lat / lng 留著: 「最近的站」要用
+    rivers = layout(stations, lines)  # lat / lng 留著: 「最近的站」要用
     out = {
         "source": "車站位置、英文站名: Wikidata(CC0); 台北捷運票價: 臺北大眾捷運股份有限公司(政府資料開放授權); 行車時間為估計值",
         "trtc": fare_table(fares, stations),
         "stations": sorted(stations.values(), key=lambda s: s["codes"][0]),
         "lines": lines,
+        "rivers": rivers,
     }
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"{len(stations)} 個車站, {len(lines)} 條路線 → {OUT}")

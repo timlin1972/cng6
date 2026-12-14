@@ -295,6 +295,12 @@ html {
   border-color: #ff9f0a;
 }
 
+/* 每週的用得比時間快(超過等比例的量): 外框橘色; 剩 10% 以下的紅色優先 */
+.cc-item.over .cc-bar {
+  border-color: #ff9f0a;
+  border-width: 1.6px;
+}
+
 .cc-item.bad .cc-bar {
   border-color: #ff453a;
 }
@@ -372,6 +378,15 @@ html {
   margin-top: 5px;
   font-size: 11px;
   opacity: 0.65;
+}
+
+.cc-row small.cc-pace {
+  margin-top: 2px;
+}
+
+.cc-row small.cc-pace.over {
+  color: #ff9f0a;
+  opacity: 1;
 }
 
 .cc-foot {
