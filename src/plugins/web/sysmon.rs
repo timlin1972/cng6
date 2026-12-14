@@ -179,7 +179,8 @@ impl Collector {
                 write += u.written_bytes;
             }
             let mount = d.mount_point().display().to_string();
-            if d.total_space() > 0 && seen_mount.insert(mount.clone()) {
+            // 唯讀的不列(WSL 的 kernel headers、snap 映像本來就是 100%, 看起來像滿了)
+            if d.total_space() > 0 && !d.is_read_only() && seen_mount.insert(mount.clone()) {
                 disks.push(DiskSpace { mount, used: d.total_space() - d.available_space(), total: d.total_space() });
             }
         }
