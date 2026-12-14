@@ -5,6 +5,9 @@
 //   (滾輪 / 兩指、拖曳、點兩下放大, 右上角 + − 和全圖); 一開始以台北車站為中心
 // - 點車站可以設成起站或終站, 也可以在上面的欄位打站名、英文或站號(BL12)
 // - 「最近的站」用目前位置找最近的車站當起站
+// - 河(淡水河、基隆河、新店溪、大漢溪、景美溪)淡淡地畫在最底下: 過河的兩站之間通常比較久, 也常常換了行政區
+// - PC: 左邊和路線圖中間的分隔線可以左右拉(點兩下回到原來的寬度)
+// - 左邊「路線」點一條線: 圖上只亮那條線(再點一次取消)
 // - 路線: 找最快的走法(含平均等車和轉乘走路), 也列出轉乘比較少的走法; 點一個走法, 圖上只亮那條
 // - 時間是估計值(每條線全程時間依站距分配 + 平均等車), 不是時刻表; 機捷有直達車和普通車
 // - 票價(全票, 單程): 台北捷運用官方票價表; 新北捷運(輕軌、三鶯線)依公告費率用站距估;
@@ -271,7 +274,7 @@ const TransitApp = (() => {
     const root = h("div", `tr-root ${mobile ? "tr-mobile" : "tr-pc"}`);
     root.innerHTML = `
       <div class="tr-mapwrap">
-        <svg class="tr-map" xmlns="http://www.w3.org/2000/svg"><g class="tr-base"></g><g class="tr-hi"></g><g class="tr-st"></g><g class="tr-lb"></g></svg>
+        <svg class="tr-map" xmlns="http://www.w3.org/2000/svg"><defs><clipPath class="tr-clip"><rect></rect></clipPath></defs><g class="tr-river"></g><g class="tr-base"></g><g class="tr-hi"></g><g class="tr-st"></g><g class="tr-lb"></g></svg>
         <div class="tr-zoom">
           <button class="tr-ib tr-zin" type="button" title="放大">+</button>
           <button class="tr-ib tr-zout" type="button" title="縮小">−</button>
@@ -279,6 +282,7 @@ const TransitApp = (() => {
         </div>
         <div class="tr-pop" hidden></div>
       </div>
+      <div class="tr-split" title="拖曳調整寬度; 點兩下回到原來的寬度"></div>
       <aside class="tr-side">
         <form class="tr-form" autocomplete="off">
           <div class="tr-fields">
@@ -316,6 +320,7 @@ const TransitApp = (() => {
     let to = null;
     let found = [];
     let chosen = 0;
+    let showLine = null; // 「路線」裡點的那條線(id); 有的話圖上只亮它
     let closed = false;
     // 路線圖
     const svg = $(".tr-map");
@@ -325,6 +330,7 @@ const TransitApp = (() => {
       for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
       return e;
     };
+    const gRiver = $(".tr-river");
     const gBase = $(".tr-base");
     const gHi = $(".tr-hi");
     const gSt = $(".tr-st");
@@ -376,6 +382,7 @@ const TransitApp = (() => {
     function plan() {
       found = [];
       chosen = 0;
+      pickLine(null, false);
       if (from && to && from === to) {
         msg("起站和終站是同一站");
       } else if (from && to) {
@@ -408,6 +415,7 @@ const TransitApp = (() => {
         head.append(chips);
         head.addEventListener("click", () => {
           chosen = n;
+          pickLine(null, false);
           renderPlans();
           drawRoute();
         });
@@ -513,6 +521,16 @@ const TransitApp = (() => {
     }
 
     function drawBase() {
+      // 河: 在最底下, 一樣寬; 超出全圖的部分切掉
+      const clipId = `tr-clip-${Math.random().toString(36).slice(2)}`;
+      $(".tr-clip").id = clipId;
+      gRiver.setAttribute("clip-path", `url(#${clipId})`);
+      for (const r of data.rivers || []) {
+        gRiver.append(sv("path", { d: roundPath(r.pts, 30), class: "tr-river-line" }));
+        const t = sv("text", { x: r.at[0], y: r.at[1], class: "tr-river-name" });
+        t.textContent = r.name;
+        gRiver.append(t);
+      }
       const colorOf = new Map(); // 站號 → 線的顏色
       for (const l of data.lines.values()) for (const c of l.stops) if (!colorOf.has(c)) colorOf.set(c, l.color);
       const drawn = new Set();
@@ -570,6 +588,8 @@ const TransitApp = (() => {
       const xs = data.stations.map((s) => s.x);
       const ys = data.stations.map((s) => s.y);
       full = { x: Math.min(...xs) - 70, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 160, h: Math.max(...ys) - Math.min(...ys) + 80 };
+      const m = 60; // 河多畫一點, 全圖時看起來是流出去的
+      Object.entries({ x: full.x - m, y: full.y - m, width: full.w + 2 * m, height: full.h + 2 * m }).forEach(([k, v]) => $(".tr-clip rect").setAttribute(k, v));
     }
 
     /** 每一個螢幕像素是多少路線圖單位 */
@@ -626,18 +646,28 @@ const TransitApp = (() => {
     function drawRoute() {
       if (!view) return;
       gHi.replaceChildren();
-      const p = found[chosen];
-      gBase.classList.toggle("dim", !!p);
-      gSt.classList.toggle("dim", !!p);
-      gLb.classList.toggle("dim", !!p);
+      const p = showLine ? null : found[chosen];
+      // 「路線」裡點的線(中和新蘆線兩個方向一起)
+      const shown = showLine ? [...data.lines.values()].filter((l) => !l.express && (l.id === showLine || (showLine === "O" && l.id === "OL"))) : [];
+      const on = !!p || shown.length > 0;
+      gBase.classList.toggle("dim", on);
+      gSt.classList.toggle("dim", on);
+      gLb.classList.toggle("dim", on);
       routeSt = new Set();
-      if (!p) {
+      if (!on) {
         for (const g of dots.values()) g.classList.remove("on");
         for (const t of labels.values()) t.classList.remove("on");
         return;
       }
       const all = [];
-      for (const g of p.legs) {
+      for (const l of shown) {
+        l.st.forEach((s) => routeSt.add(s));
+        const pts = linePts(l, 0, l.st.length - 1);
+        all.push(...pts);
+        const d = roundPath(pts);
+        gHi.append(sv("path", { d, stroke: "#fff", class: "tr-hiline casing" }), sv("path", { d, stroke: l.color, class: "tr-hiline" }));
+      }
+      for (const g of p?.legs || []) {
         const a = Math.min(g.i0, g.i1);
         const b = Math.max(g.i0, g.i1);
         // 直達車沒有每一站: 用普通車的站畫線
@@ -819,14 +849,72 @@ const TransitApp = (() => {
     });
     ro.observe(svg);
 
+    // PC: 中間的分隔線拉左右(記住寬度; 點兩下回到原來的)
+    const side = $(".tr-side");
+    const split = $(".tr-split");
+    const SIDE_KEY = `${KEY}.side`;
+    const setSide = (w) => {
+      const max = Math.max(260, root.clientWidth - 320);
+      side.style.width = `${Math.round(Math.min(max, Math.max(260, w)))}px`;
+    };
+    if (!mobile) {
+      try {
+        const w = Number(localStorage.getItem(SIDE_KEY));
+        if (w) setSide(w);
+      } catch {}
+      split.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        try {
+          split.setPointerCapture(e.pointerId);
+        } catch {}
+        root.classList.add("tr-resizing");
+        const left = root.getBoundingClientRect().left;
+        const move = (ev) => setSide(ev.clientX - left);
+        const up = () => {
+          split.removeEventListener("pointermove", move);
+          split.removeEventListener("pointerup", up);
+          split.removeEventListener("pointercancel", up);
+          root.classList.remove("tr-resizing");
+          try {
+            localStorage.setItem(SIDE_KEY, String(side.offsetWidth));
+          } catch {}
+        };
+        split.addEventListener("pointermove", move);
+        split.addEventListener("pointerup", up);
+        split.addEventListener("pointercancel", up);
+      });
+      split.addEventListener("dblclick", () => {
+        side.style.width = "";
+        try {
+          localStorage.removeItem(SIDE_KEY);
+        } catch {}
+      });
+    }
+
     function legend() {
       const box = $(".tr-legend-list");
       for (const l of data.lines.values()) {
         if (l.express || l.id === "OL") continue;
-        const row = h("div", "tr-legend-row");
-        row.append(chip(l), h("span", null, `${l.st[0].name} — ${l.st.at(-1).name}`));
+        const row = h("button", "tr-legend-row");
+        row.type = "button";
+        row.dataset.id = l.id;
+        row.title = "在圖上只看這條線(再點一次取消)";
+        const ends = l.id === "O" ? `${l.st[0].name} — ${l.st.at(-1).name} / 蘆洲` : `${l.st[0].name} — ${l.st.at(-1).name}`;
+        row.append(chip(l), h("span", null, ends));
+        row.addEventListener("click", () => {
+          pop.hidden = true;
+          pickLine(showLine === l.id ? null : l.id);
+        });
         box.append(row);
       }
+    }
+
+    /** 只看某一條線(null: 取消); draw = false 時只改狀態, 由呼叫的人重畫 */
+    function pickLine(id, draw = true) {
+      showLine = id;
+      for (const r of root.querySelectorAll(".tr-legend-row")) r.classList.toggle("on", r.dataset.id === id);
+      if (draw) drawRoute();
     }
 
     // ---- 欄位 ----
