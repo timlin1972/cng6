@@ -11,6 +11,10 @@
 - 路線圖: 示意圖(像捷運公司的路網圖), 線只走水平、垂直、45 度, 每個站和站名都畫得下;
   方位和大致位置跟真實的一樣, 但不照比例; 形狀寫在下面的 SCHEMA / VIA, 轉乘站之間的站平均分開
   (站距盡量一樣, 大約 52), 站名自動找不會疊到的那一邊
+- 轉乘: 站名一樣的不一定是同一個車站。同一個車站(轉乘站)合成一個; 不同的車站(SPLIT 裡的站號)
+  各自一個, 用 XFERS 連起來: 連通道(passage, 地下 / 天橋走過去, 不同公司要先刷卡出站再進站)或
+  站外轉乘(outside, 出站走一段路), 都寫走路幾分鐘; 名字不同的也可以(新埔 ↔ 新埔民生)。
+  照臺北捷運官方路網圖的標示
 - 河(淡水河、基隆河、新店溪、大漢溪、景美溪)畫在路線圖最底下: 形狀寫在 RIVERS, 哪兩站之間過河
   寫在 RIVER_CROSS, 產生時會檢查(過河的兩站之間通常比較久, 也常常換了行政區)
 """
@@ -48,15 +52,32 @@ TIMING = {
 # 機捷直達車: 只停這幾站, 每段分鐘
 EXPRESS = [("A1", 0), ("A3", 11), ("A8", 13), ("A12", 11), ("A13", 3)]
 
+# 跟同名的站不是同一個車站的站號(各自一個站; 站的 id 用站號, 其他的站 id 用站名)
+SPLIT = {"A1", "A2", "A3", "LB01", "V01", "K09", "Y16"}
+# 不同車站之間的轉乘: (站號, 站號, passage 連通道 | outside 站外轉乘, 走路幾分鐘[, 說明])
+XFERS = [
+    ("A1", "R10", "passage", 8),  # 機捷台北車站 ↔ 台北車站(淡水信義線、板南線)
+    ("A1", "G13", "passage", 6),  # 機捷台北車站 ↔ 北門(比較近)
+    ("A2", "O15", "passage", 5),
+    ("A3", "Y20", "passage", 4),
+    ("LB01", "BL01", "passage", 3),
+    ("V01", "R27", "passage", 5, "不同公司, 要先刷卡出站再進站"),
+    ("K09", "Y08", "passage", 3),
+    ("Y16", "BL07", "outside", 6),
+    ("Y17", "BL08", "outside", 7),  # 新埔民生 ↔ 新埔
+]
+# 照 SCHEMA 的位置擺、不平均分開的站(站的 id)
+PIN = {"A2", "A3", "Y16", "板橋", "三重", "紅樹林", "十四張", "龍山寺"}
+
 # 路線圖上每個站的位置和站名想放哪邊(l 左、r 右、t 上、b 下、tl / tr / bl / br 斜角; 會疊到就換)
 # 單位: 大約 1 像素; 轉乘站、端點站照這裡擺, 中間的站只用來決定線的形狀(最後會平均分開)
 SCHEMA = {
     # 淡水信義線
-    "淡水": (364, 342, "l"), "紅樹林": (364, 394, "l"), "竹圍": (364, 446, "l"), "關渡": (364, 498, "l"),
+    "淡水": (364, 342, "l"), "紅樹林": (364, 394, "l"), "V01": (388, 394, "b"), "竹圍": (364, 446, "l"), "關渡": (364, 498, "l"),
     "忠義": (364, 550, "bl"), "復興崗": (372, 594, "b"), "北投": (424, 594, "b"), "新北投": (424, 542, "t"),
     "奇岩": (476, 594, "b"), "唭哩岸": (508, 614, "b"), "石牌": (508, 666, "r"), "明德": (508, 718, "r"),
     "芝山": (508, 770, "r"), "士林": (508, 822, "r"), "劍潭": (508, 874, "r"), "圓山": (508, 926, "r"),
-    "民權西路": (508, 978, "tl"), "雙連": (508, 1030, "l"), "中山": (508, 1082, "tl"), "台北車站": (508, 1148, "tr"),
+    "民權西路": (508, 978, "tl"), "雙連": (508, 1030, "l"), "中山": (508, 1082, "tl"), "台北車站": (508, 1148, "tr"), "A1": (472, 1112, "l"),
     "台大醫院": (508, 1200, "l"), "中正紀念堂": (508, 1252, "bl"), "東門": (612, 1252, "br"),
     "大安森林公園": (664, 1252, "t"), "大安": (716, 1252, "tr"), "信義安和": (768, 1252, "t"),
     "台北101/世貿": (820, 1252, "b"), "象山": (872, 1252, "t"), "廣慈/奉天宮": (924, 1252, "b"),
@@ -69,14 +90,14 @@ SCHEMA = {
     # 中和新蘆線
     "南勢角": (560, 1512, "l"), "景安": (560, 1460, "tl"), "永安市場": (560, 1408, "l"), "頂溪": (560, 1356, "l"),
     "忠孝新生": (612, 1148, "tr"), "行天宮": (612, 1013, "r"), "中山國小": (577, 978, "t"), "大橋頭": (456, 978, "b"),
-    "台北橋": (393, 978, "t"), "菜寮": (331, 978, "r"), "三重": (330, 1040, "tr"), "先嗇宮": (330, 1092, "r"),
+    "台北橋": (393, 978, "t"), "菜寮": (331, 978, "r"), "三重": (330, 1040, "tr"), "A2": (352, 1040, "b"), "先嗇宮": (330, 1092, "r"),
     "頭前庄": (330, 1144, "tr"), "新莊": (293, 1180, "r"), "輔大": (256, 1217, "r"), "丹鳳": (220, 1254, "r"),
     "迴龍": (199, 1297, "r"), "三重國小": (433, 949, "l"), "三和國中": (433, 897, "l"), "徐匯中學": (433, 845, "l"),
     "三民高中": (433, 793, "l"), "蘆洲": (433, 741, "l"),
     # 板南線
-    "頂埔": (354, 1642, "r"), "永寧": (354, 1590, "l"), "土城": (354, 1538, "l"), "海山": (354, 1486, "l"),
-    "亞東醫院": (354, 1434, "l"), "府中": (354, 1382, "l"), "板橋": (354, 1330, "l"), "新埔": (354, 1260, "r"),
-    "江子翠": (354, 1205, "r"), "龍山寺": (420, 1148, "r"), "善導寺": (560, 1148, "b"), "忠孝復興": (716, 1148, "tr"),
+    "頂埔": (354, 1642, "r"), "LB01": (330, 1642, "b"), "永寧": (354, 1590, "l"), "土城": (354, 1538, "l"), "海山": (354, 1486, "l"),
+    "亞東醫院": (354, 1434, "l"), "府中": (354, 1382, "l"), "板橋": (354, 1356, "l"), "Y16": (380, 1356, "r"), "新埔": (354, 1260, "r"),
+    "江子翠": (354, 1205, "r"), "龍山寺": (400, 1148, "r"), "善導寺": (560, 1148, "b"), "忠孝復興": (716, 1148, "tr"),
     "忠孝敦化": (768, 1148, "b"), "國父紀念館": (820, 1148, "t"), "市政府": (872, 1148, "b"), "永春": (924, 1148, "b"),
     "後山埤": (976, 1148, "r"), "昆陽": (1006, 1126, "r"), "南港": (1006, 1074, "r"), "南港展覽館": (1006, 1022, "l"),
     # 文湖線
@@ -86,9 +107,9 @@ SCHEMA = {
     "西湖": (753, 859, "t"), "港墘": (805, 859, "t"), "文德": (857, 859, "t"), "內湖": (909, 859, "t"),
     "大湖公園": (961, 859, "t"), "葫洲": (1006, 866, "r"), "東湖": (1006, 918, "r"), "南港軟體園區": (1006, 970, "l"),
     # 環狀線
-    "十四張": (695, 1509, "t"), "秀朗橋": (650, 1492, "l"), "景平": (612, 1460, "t"), "中和": (508, 1460, "l"),
+    "十四張": (695, 1509, "t"), "K09": (695, 1542, "r"), "秀朗橋": (650, 1492, "l"), "景平": (612, 1460, "t"), "中和": (508, 1460, "l"),
     "橋和": (464, 1440, "r"), "中原": (427, 1403, "r"), "板新": (391, 1367, "r"), "新埔民生": (330, 1242, "l"),
-    "幸福": (293, 1089, "r"), "新北產業園區": (244, 1040, "bl"),
+    "幸福": (293, 1089, "r"), "新北產業園區": (262, 1058, "bl"), "A3": (244, 1040, "tl"),
     # 機場捷運(左邊一直往上)
     "新莊副都心": (207, 1003, "r"), "泰山": (170, 966, "r"), "泰山貴和": (134, 930, "r"), "體育大學": (97, 893, "r"),
     "長庚醫院": (60, 856, "r"), "林口": (23, 819, "r"), "山鼻": (-14, 782, "r"), "坑口": (-50, 746, "r"),
@@ -120,7 +141,7 @@ VIA = {
     "A": {"A1": [(400, 1040)], "A16": [(-245, 551)]},
     "V": {"V05": [(588, 394)]},
     "LB": {"LB06": [(62, 1642)]},
-    "K": {"K04": [(583, 1699)], "K05": [(645, 1637)], "K07": [(645, 1542)], "K08": [(663, 1542)]},
+    "K": {"K04": [(583, 1699)], "K05": [(645, 1637)], "K07": [(645, 1542)]},
 }
 SHIFT_X = 140  # 讓最左邊(機場捷運)的站名也在畫面裡
 
@@ -204,7 +225,7 @@ def km(a, b):
 def en_name(s):
     s = re.sub(r"\s*\(.*?\)", "", s or "")
     s = re.sub(r"\s+(MRT |Metro |LRT |light rail )?[Ss]tation$", "", s).strip()
-    return {"Jinwen University of Science and Technology": "Jinwen University"}.get(s, s)
+    return {"Jinwen University of Science and Technology": "Jinwen University", "Taipei main": "Taipei Main"}.get(s, s)
 
 
 def fare_table(text, stations):
@@ -258,7 +279,7 @@ def layout(stations, lines):
     for na, nb, _ in edges.values():
         nbr.setdefault(na, []).append(nb)
         nbr.setdefault(nb, []).append(na)
-    fixed = {n for n in stations if len(nbr.get(n, [])) != 2 or len(stations[n]["codes"]) > 1}
+    fixed = {n for n in stations if len(nbr.get(n, [])) != 2 or len(stations[n]["codes"]) > 1 or n in PIN}
 
     def seg_pts(a, b):
         na, nb, via = edges[frozenset((a, b))]
@@ -324,8 +345,20 @@ def layout(stations, lines):
             l["via"] = [[] for _ in l["stops"][:-1]]
     rivers = [{"name": n, "pts": [[x + SHIFT_X, y] for x, y in pts], "at": [at[0] + SHIFT_X, at[1]]} for n, pts, at in RIVERS]
     check_rivers(stations, lines, name_of, rivers)
-    place_labels(stations, lines, name_of, rivers)
+    links = [[(stations[x["a"]]["x"], stations[x["a"]]["y"]), (stations[x["b"]]["x"], stations[x["b"]]["y"])] for x in xfer_list(stations)]
+    place_labels(stations, lines, name_of, rivers, links)
     return rivers
+
+
+def xfer_list(stations):
+    """XFERS → [{a, b, kind, min}](a、b 是站的 id)"""
+    id_of = {c: n for n, s in stations.items() for c in s["codes"]}
+    out = []
+    for a, b, kind, m, *note in XFERS:
+        if a not in id_of or b not in id_of or id_of[a] == id_of[b] or kind not in ("passage", "outside"):
+            sys.exit(f"XFERS 不對: {a} {b}(要是兩個不同的車站)")
+        out.append({"a": id_of[a], "b": id_of[b], "kind": kind, "min": m, **({"note": note[0]} if note else {})})
+    return out
 
 
 def _cross(p, q, a, b):
@@ -368,20 +401,22 @@ def check_rivers(stations, lines, name_of, rivers):
 
 
 FONT = 14  # 站名字的大小; 跟 transit.js 一樣
+ALT_FONT = 11  # 跟同名的站不是同一個車站的(SPLIT): 字小一點、灰色, 跟官方路網圖一樣
 SIDES = ["r", "l", "t", "b", "tr", "tl", "br", "bl"]
 
 
 def label_box(s, side):
     """站名佔的範圍(跟 transit.js 畫的位置一樣)"""
-    w = sum(FONT if re.match(r"[\u4e00-\u9fff]", ch) else 5 if ch == "/" else 8 for ch in s["name"])
+    f = ALT_FONT if s.get("alt") else FONT
+    w = sum(f if re.match(r"[\u4e00-\u9fff]", ch) else 5 if ch == "/" else 8 for ch in s["name"])
     r = 8 if len(s["codes"]) > 1 else 6
     x, y = s["x"], s["y"]
     if side in ("l", "r"):
         x0 = x - r - 5 - w if side == "l" else x + r + 5
-        return (x0, y - FONT / 2, x0 + w, y + FONT / 2)
-    y0 = y - r - 3 - FONT if side[0] == "t" else y + r + 3
+        return (x0, y - f / 2, x0 + w, y + f / 2)
+    y0 = y - r - 3 - f if side[0] == "t" else y + r + 3
     x0 = x - w / 2 if len(side) == 1 else x - r * 0.4 - w if side[1] == "l" else x + r * 0.4
-    return (x0, y0, x0 + w, y0 + FONT)
+    return (x0, y0, x0 + w, y0 + f)
 
 
 def box_pts(bx):
@@ -389,7 +424,7 @@ def box_pts(bx):
     return [(bx[0] + (bx[2] - bx[0]) * i / 4, bx[1] + (bx[3] - bx[1]) * j / 2) for i in range(5) for j in range(3)]
 
 
-def place_labels(stations, lines, name_of, rivers=()):
+def place_labels(stations, lines, name_of, rivers=(), links=()):
     """站名放哪邊: 先照 SCHEMA 寫的, 會疊到線、別的站或站名就換一邊; 能不壓到河就不壓"""
     segs = []
     for l in lines:
@@ -399,6 +434,7 @@ def place_labels(stations, lines, name_of, rivers=()):
             sa, sb = stations[name_of[a]], stations[name_of[b]]
             pts = [(sa["x"], sa["y"])] + [tuple(p) for p in l["via"][k]] + [(sb["x"], sb["y"])]
             segs += list(zip(pts, pts[1:]))
+    segs += [tuple(x) for x in links]  # 轉乘的連線也不要壓到
 
     def hits_seg(bx, p, q):
         n = max(2, int(math.hypot(q[0] - p[0], q[1] - p[1]) / 2))
@@ -431,8 +467,9 @@ def place_labels(stations, lines, name_of, rivers=()):
 def relayout():
     """只重排路線圖(不用上網): python3 -I utils/transit-data.py --layout"""
     d = json.loads(OUT.read_text())
-    stations = {s["name"]: s for s in d["stations"]}
+    stations = {s["id"]: s for s in d["stations"]}
     d["rivers"] = layout(stations, d["lines"])
+    d["xfers"] = xfer_list(stations)
     OUT.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"重排了 {len(stations)} 個車站 → {OUT}")
 
@@ -460,7 +497,10 @@ def build(items, fares=None):
     for lid, _, _, sts in LINES:
         for code, nm in sts:
             it = find(code, nm)
-            s = stations.setdefault(nm, {"name": nm, "en": en_name(it["en"]), "codes": [], "pts": []})
+            sid = code if code in SPLIT else nm
+            s = stations.setdefault(sid, {"id": sid, "name": nm, "en": en_name(it["en"]), "codes": [], "pts": []})
+            if sid in SPLIT:
+                s["alt"] = True  # 跟同名的站不是同一個車站
             if code not in s["codes"]:
                 s["codes"].append(code)
                 s["pts"].append(it["coord"])
@@ -493,6 +533,7 @@ def build(items, fares=None):
         "stations": sorted(stations.values(), key=lambda s: s["codes"][0]),
         "lines": lines,
         "rivers": rivers,
+        "xfers": xfer_list(stations),
     }
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"{len(stations)} 個車站, {len(lines)} 條路線 → {OUT}")
