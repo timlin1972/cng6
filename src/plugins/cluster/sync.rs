@@ -430,7 +430,7 @@ impl Sync {
         match kind {
             "book" => {
                 let p: Progress = serde_json::from_value(m.value.clone()).ok()?;
-                if !books::library::is_safe_name(name) {
+                if !books::library::is_safe_path(name) {
                     return None;
                 }
                 let dir = self.deps.books.dir();

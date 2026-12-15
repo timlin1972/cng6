@@ -99,7 +99,7 @@ pub async fn save_progress(
     Path(file): Path<String>,
     Json(mut p): Json<Progress>,
 ) -> Response {
-    if !library::is_safe_name(&file) || library::kind_of(&file).is_none() {
+    if !library::is_safe_path(&file) || library::kind_of(&file).is_none() {
         return not_found();
     }
     p.updated = chrono::Utc::now().timestamp().max(0) as u64;
@@ -164,7 +164,7 @@ pub async fn resource(
     Path((file, path)): Path<(String, String)>,
     Query(q): Query<ResQuery>,
 ) -> Response {
-    if !library::is_safe_name(&file) || !matches!(library::kind_of(&file), Some(Kind::Epub | Kind::Mobi)) {
+    if !library::is_safe_path(&file) || !matches!(library::kind_of(&file), Some(Kind::Epub | Kind::Mobi)) {
         return not_found();
     }
     let epub = Library::epub_path(&st.shared.dir(), &file);
@@ -218,7 +218,7 @@ pub async fn comic_page(State(st): State<BooksState>, Path((file, n)): Path<(Str
 }
 
 pub async fn raw_file(State(st): State<BooksState>, Path(file): Path<String>, req: Request) -> Response {
-    if !library::is_safe_name(&file) || library::kind_of(&file).is_none() {
+    if !library::is_safe_path(&file) || library::kind_of(&file).is_none() {
         return not_found();
     }
     match ServeFile::new(st.shared.dir().join(&file)).oneshot(req).await {
@@ -260,26 +260,33 @@ pub async fn upload(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Response {
-    if !library::is_safe_name(&name) || library::kind_of(&name).is_none() {
+    // name 可以帶子資料夾(在網頁上點進某個資料夾後上傳): 資料夾要已經存在
+    if !library::is_safe_path(&name) || library::kind_of(&name).is_none() {
         return (StatusCode::BAD_REQUEST, "只接受 epub / mobi / azw / azw3 / txt / pdf / cbz / zip").into_response();
     }
+    let (folder, base) = library::split_path(&name);
     if body.is_empty() {
         return (StatusCode::BAD_REQUEST, "檔案是空的").into_response();
     }
-    let dir = st.shared.dir();
-    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+    let root = st.shared.dir();
+    if let Err(e) = tokio::fs::create_dir_all(&root).await {
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("無法建立資料夾: {e}")).into_response();
     }
-    // 同名時加上 -1、-2…
-    let mut final_name = name.clone();
-    if dir.join(&name).exists() {
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-        final_name = (1..).map(|i| format!("{stem}-{i}.{ext}")).find(|n| !dir.join(n).exists()).unwrap();
+    let dir = if folder.is_empty() { root.clone() } else { root.join(folder) };
+    if !dir.is_dir() {
+        return (StatusCode::BAD_REQUEST, format!("沒有資料夾 {folder}")).into_response();
     }
-    let tmp = dir.join(format!(".{final_name}.uploading"));
+    // 同名時加上 -1、-2…
+    let mut final_base = base.to_string();
+    if dir.join(base).exists() {
+        let (stem, ext) = base.rsplit_once('.').unwrap_or((base, ""));
+        final_base = (1..).map(|i| format!("{stem}-{i}.{ext}")).find(|n| !dir.join(n).exists()).unwrap();
+    }
+    let final_name = if folder.is_empty() { final_base.clone() } else { format!("{folder}/{final_base}") };
+    let tmp = dir.join(format!(".{final_base}.uploading"));
     let result = async {
         tokio::fs::write(&tmp, &body).await?;
-        tokio::fs::rename(&tmp, dir.join(&final_name)).await
+        tokio::fs::rename(&tmp, dir.join(&final_base)).await
     }
     .await;
     if let Err(e) = result {

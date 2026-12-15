@@ -1,4 +1,4 @@
-//! 書庫: 掃描 books/、各格式的書本資訊(依修改時間快取)、漫畫頁面、MOBI 轉檔、閱讀進度。
+//! 書庫: 掃描 books/(含子資料夾)、各格式的書本資訊(依修改時間快取)、漫畫頁面、MOBI 轉檔、閱讀進度。
 //!
 //! - EPUB: 直接解析
 //! - MOBI / AZW / AZW3: 用 Calibre 的 ebook-convert 在背景轉成 EPUB(存在 .cache/)
@@ -6,6 +6,7 @@
 //! - PDF: 網頁用 pdf.js 顯示
 //! - CBZ / ZIP: 壓縮檔裡的圖片, 一頁一張
 //! - 閱讀進度與書籤存在 books/.progress.json(跟著書走)
+//! - 子資料夾: 書的識別是相對路徑(例如 `金庸/射鵰英雄傳/01.epub`), 網頁上一層一層點進去
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ use super::txt;
 
 pub const CACHE_DIR: &str = ".cache";
 const PROGRESS_FILE: &str = ".progress.json";
+/// 子資料夾最多幾層(避免 symlink 繞圈)
+const MAX_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,6 +51,43 @@ pub fn is_safe_name(name: &str) -> bool {
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
         && !name.chars().any(char::is_control)
+}
+
+/// 書庫裡的相對路徑是否安全: 每一段都是安全的名稱(沒有 ..、不是隱藏檔、不是絕對路徑)
+pub fn is_safe_path(path: &str) -> bool {
+    path.len() <= 1000 && path.split('/').count() <= MAX_DEPTH + 1 && path.split('/').all(is_safe_name)
+}
+
+/// 相對路徑分成 (資料夾, 檔名); 在最上層時資料夾是 ""
+pub fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// books/ 底下(含子資料夾)所有書: (相對路徑, 檔案資訊); 跳過隱藏的(.cache 等), 跟著 symlink
+fn walk(dir: &Path) -> Vec<(String, std::fs::Metadata)> {
+    fn go(base: &Path, rel: &str, depth: usize, out: &mut Vec<(String, std::fs::Metadata)>) {
+        let Ok(entries) = std::fs::read_dir(if rel.is_empty() { base.to_path_buf() } else { base.join(rel) }) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            if !is_safe_name(&name) {
+                continue;
+            }
+            let Ok(md) = std::fs::metadata(e.path()) else { continue };
+            let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if md.is_dir() {
+                if depth < MAX_DEPTH {
+                    go(base, &path, depth + 1, out);
+                }
+            } else if md.is_file() && kind_of(&name).is_some() {
+                out.push((path, md));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    go(dir, "", 0, &mut out);
+    out
 }
 
 const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"];
@@ -146,12 +186,14 @@ pub struct Library {
     progress: Mutex<()>,
 }
 
-fn stem(name: &str) -> &str {
+/// 檔名去掉資料夾和副檔名(當作沒有書名時的書名)
+fn stem(path: &str) -> &str {
+    let name = split_path(path).1;
     name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
 impl Library {
-    /// MOBI 轉出的 EPUB 位置
+    /// MOBI 轉出的 EPUB 位置(子資料夾的書放在 .cache 裡同樣的子資料夾)
     pub fn converted_path(dir: &Path, file: &str) -> PathBuf {
         dir.join(CACHE_DIR).join(format!("{file}.epub"))
     }
@@ -232,7 +274,7 @@ impl Library {
 
     /// 取得一本書的解析結果(依修改時間快取)
     fn get(&self, dir: &Path, file: &str) -> Option<Parsed> {
-        if !is_safe_name(file) {
+        if !is_safe_path(file) {
             return None;
         }
         let kind = kind_of(file)?;
@@ -257,19 +299,10 @@ impl Library {
     }
 
     pub fn scan(&self, dir: &Path) -> Vec<Book> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
         let progress = self.load_progress(dir);
-        let mut books: Vec<Book> = entries
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                // 跟著連結(symlink)找到實際的檔案
-                let md = std::fs::metadata(e.path()).ok()?;
-                if !md.is_file() || !is_safe_name(&name) {
-                    return None;
-                }
+        let mut books: Vec<Book> = walk(dir)
+            .into_iter()
+            .filter_map(|(name, md)| {
                 let kind = kind_of(&name)?;
                 let p = self.get(dir, &name)?;
                 let prog = progress.get(&name);
@@ -314,14 +347,11 @@ impl Library {
 
     /// 需要轉檔的 MOBI(沒有轉出的 EPUB, 也還沒在轉)
     pub fn pending_conversions(&self, dir: &Path) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
         let converting = self.converting.lock().unwrap();
-        entries
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| is_safe_name(n) && kind_of(n) == Some(Kind::Mobi))
+        walk(dir)
+            .into_iter()
+            .map(|(n, _)| n)
+            .filter(|n| kind_of(n) == Some(Kind::Mobi))
             .filter(|n| !Self::converted_path(dir, n).is_file() && !converting.contains_key(n))
             .collect()
     }
@@ -331,7 +361,7 @@ impl Library {
         self.converting.lock().unwrap().insert(file.to_string(), None);
         let out = Self::converted_path(dir, file);
         let result = (|| {
-            std::fs::create_dir_all(dir.join(CACHE_DIR)).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(out.parent().unwrap_or(&dir.join(CACHE_DIR))).map_err(|e| e.to_string())?;
             let tmp = out.with_extension("tmp.epub");
             let status = std::process::Command::new("nice")
                 .args(["-n", "10", "ebook-convert"])
@@ -439,5 +469,39 @@ mod tests {
         let mut v = vec!["p10.jpg", "p2.jpg", "p1.jpg", "cover.jpg"];
         v.sort_by_key(|n| natural_key(n));
         assert_eq!(v, ["cover.jpg", "p1.jpg", "p2.jpg", "p10.jpg"]);
+    }
+
+    #[test]
+    fn paths() {
+        assert!(is_safe_path("a.epub"));
+        assert!(is_safe_path("金庸/射鵰英雄傳/01.epub"));
+        for bad in ["", "/a.epub", "a//b.epub", "../a.epub", "a/../b.epub", "a/.cache/b.epub", "a\\b.epub", "a/"] {
+            assert!(!is_safe_path(bad), "{bad}");
+        }
+        assert!(is_safe_path(&format!("{}x.epub", "a/".repeat(MAX_DEPTH))));
+        assert!(!is_safe_path(&format!("{}x.epub", "a/".repeat(MAX_DEPTH + 1))));
+        assert_eq!(stem("金庸/射鵰英雄傳/01.epub"), "01");
+        assert_eq!(split_path("a/b/c.txt"), ("a/b", "c.txt"));
+    }
+
+    /// 掃描子資料夾: 一層一層都找得到, 隱藏的資料夾(.cache)跳過
+    #[test]
+    fn scans_subfolders() {
+        let dir = std::env::temp_dir().join(format!("cng6-books-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("金庸/射鵰")).unwrap();
+        std::fs::create_dir_all(dir.join(".cache/x")).unwrap();
+        for f in ["top.txt", "金庸/a.txt", "金庸/射鵰/01.txt", ".cache/x/b.txt", "金庸/note.doc"] {
+            std::fs::write(dir.join(f), "第一章\n內容\n").unwrap();
+        }
+        let lib = Library::default();
+        let mut files: Vec<String> = lib.scan(&dir).into_iter().map(|b| b.file).collect();
+        files.sort();
+        assert_eq!(files, ["top.txt", "金庸/a.txt", "金庸/射鵰/01.txt"]);
+        let b = lib.scan(&dir).into_iter().find(|b| b.file == "金庸/射鵰/01.txt").unwrap();
+        assert_eq!(b.title, "01");
+        assert!(lib.content(&dir, "金庸/射鵰/01.txt").is_some());
+        assert!(lib.content(&dir, "金庸/../top.txt").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

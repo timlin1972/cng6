@@ -4,6 +4,8 @@
 //   翻頁: 橫排用 CSS 分欄、直排(vertical-rl)依每一行的位置分頁
 // - 漫畫: 一頁一張圖; PDF: pdf.js, 一次一頁(見 PdfView)
 // - 閱讀進度與書籤存在 Pi 上(/api/books/{file}/progress), 各裝置同步
+// - 子資料夾: 書庫裡顯示成一本「資料夾書」(封面是資料夾名稱), 點進去看下一層, 一層一層一樣;
+//   書的 file 是相對路徑(例如 金庸/射鵰英雄傳/01.epub), 網址裡整個編碼成一段
 "use strict";
 
 const BooksApp = (() => {
@@ -76,6 +78,9 @@ const BooksApp = (() => {
     return c;
   }
 
+  /** 書所在的資料夾("" 是最上層) */
+  const dirOf = (file) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
+
   /** 打開某本書(全域搜尋用): 視窗開著就直接開, 還沒開就等 mount */
   const openers = new Set();
   let pendingFile = null;
@@ -90,6 +95,8 @@ const BooksApp = (() => {
     el.classList.add("bk-root", mobile ? "bk-mobile" : "bk-pc");
     let closed = false;
     let stopReader = null;
+    /** 書庫目前在哪個資料夾("" 是最上層); 看完書回來還在這裡 */
+    let folder = "";
 
     function toast(text, ok = true) {
       let t = el.querySelector(".bk-toast");
@@ -107,7 +114,8 @@ const BooksApp = (() => {
       el.innerHTML = `
         <div class="bk-lib">
           <header class="bk-lib-head">
-            <h2>書庫</h2>
+            <button class="bk-up" type="button" title="上一層" hidden>${ICON.back}</button>
+            <h2 class="bk-crumbs">書庫</h2>
             <input type="search" class="bk-search" placeholder="搜尋書名、作者" spellcheck="false">
             <button class="bk-btn" data-act="haodoo" title="從好讀(haodoo.net)搜尋、下載 EPUB">好讀…</button>
             <label class="bk-btn">上傳…<input type="file" hidden multiple accept=".epub,.mobi,.azw,.azw3,.txt,.pdf,.cbz,.zip"></label>
@@ -125,7 +133,8 @@ const BooksApp = (() => {
         for (const f of files) {
           toast(`上傳中… ${f.name}`);
           try {
-            const r = await fetch(`/api/books/upload/${enc(f.name)}`, { method: "PUT", body: f });
+            // 在某個資料夾裡上傳: 放進那個資料夾
+            const r = await fetch(`/api/books/upload/${enc(folder ? `${folder}/${f.name}` : f.name)}`, { method: "PUT", body: f });
             if (!r.ok) throw new Error(await r.text());
           } catch (e) {
             toast(`${f.name}: ${e.message}`, false);
@@ -136,6 +145,49 @@ const BooksApp = (() => {
         load();
       });
       search.addEventListener("input", render);
+      const up = el.querySelector(".bk-up");
+      const crumbs = el.querySelector(".bk-crumbs");
+      up.addEventListener("click", () => go(dirOf(folder)));
+      function go(path) {
+        folder = path;
+        body.scrollTop = 0;
+        render();
+      }
+      /** 標題: 書庫 / 金庸 / 射鵰英雄傳, 每一段都可以點回去 */
+      function paintCrumbs() {
+        up.hidden = !folder;
+        crumbs.replaceChildren();
+        const parts = folder ? folder.split("/") : [];
+        const link = (text, path) => {
+          if (path === folder) return h("span", "bk-crumb now", text);
+          const b = h("button", "bk-crumb", text);
+          b.type = "button";
+          b.addEventListener("click", () => go(path));
+          return b;
+        };
+        crumbs.append(link("書庫", ""));
+        parts.forEach((p, i) => crumbs.append(h("span", "bk-crumb-sep", "/"), link(p, parts.slice(0, i + 1).join("/"))));
+      }
+
+      /** 子資料夾當成一本書: 封面是資料夾名稱, 點進去看下一層 */
+      function folderCard(name, path, list) {
+        const c = h("div", "bk-book bk-folder");
+        c.tabIndex = 0;
+        c.title = `${name}(${list.length} 本)`;
+        const cover = coverEl({ title: name, author: `${list.length} 本`, has_cover: false });
+        cover.appendChild(h("span", "bk-kind", "資料夾"));
+        const read = list.filter((b) => b.percent > 0).length;
+        const info = h("div", "bk-book-info");
+        info.append(
+          h("div", "bk-book-title", name),
+          h("div", "bk-book-sub", [`${list.length} 本`, read ? `讀過 ${read} 本` : ""].filter(Boolean).join(" · ")),
+        );
+        c.append(cover, info);
+        const open = () => go(path);
+        c.addEventListener("click", open);
+        c.addEventListener("keydown", (e) => e.key === "Enter" && open());
+        return c;
+      }
       el.querySelector('[data-act="haodoo"]').addEventListener("click", showHaodoo);
 
       function card(b) {
@@ -156,6 +208,8 @@ const BooksApp = (() => {
           h("div", "bk-book-title", b.title),
           h("div", "bk-book-sub", [b.author, b.percent > 0 ? `${Math.round(b.percent * 100)}%` : ""].filter(Boolean).join(" · ")),
         );
+        // 不在目前這一層的(搜尋、繼續閱讀): 寫出在哪個資料夾
+        if (dirOf(b.file) !== folder && dirOf(b.file)) info.append(h("div", "bk-book-sub bk-book-dir", `📁 ${dirOf(b.file)}`));
         const more = h("button", "bk-more");
         more.innerHTML = ICON.more;
         more.title = "更多";
@@ -177,24 +231,53 @@ const BooksApp = (() => {
         // 繁簡不分、大小寫不分; 空白分開的每個詞都要出現
         const q = search.value.trim();
         const match = ZhFold.matcher(q);
-        const shown = books.filter((b) => !match || match(b.title, b.author, b.file));
+        // 資料夾不見了(被刪、改名): 回到還在的那一層
+        while (folder && !books.some((b) => b.file.startsWith(`${folder}/`))) folder = dirOf(folder);
+        paintCrumbs();
         body.replaceChildren();
-        const recent = shown
+        // 搜尋: 所有資料夾裡的書一起找(資料夾名稱也算)
+        if (match) {
+          const shown = books.filter((b) => match(b.title, b.author, b.file));
+          const g = h("div", "bk-grid");
+          shown.forEach((b) => g.append(card(b)));
+          body.append(g);
+          if (!shown.length) body.append(h("div", "bk-empty", `找不到「${search.value}」`));
+          return;
+        }
+        // 這一層: 子資料夾(依名稱) + 直接放在這層的書
+        const prefix = folder ? `${folder}/` : "";
+        const inside = books.filter((b) => b.file.startsWith(prefix));
+        const subs = new Map();
+        const here = [];
+        for (const b of inside) {
+          const rest = b.file.slice(prefix.length);
+          const i = rest.indexOf("/");
+          if (i < 0) here.push(b);
+          else {
+            const name = rest.slice(0, i);
+            if (!subs.has(name)) subs.set(name, []);
+            subs.get(name).push(b);
+          }
+        }
+        // 繼續閱讀: 這一層以下讀過的(最上層就是全部)
+        const recent = inside
           .filter((b) => b.last_read > 0)
           .sort((a, b) => b.last_read - a.last_read)
           .slice(0, mobile ? 3 : 6);
-        if (recent.length && !q) {
+        if (recent.length) {
           body.append(h("h3", null, "繼續閱讀"));
           const g = h("div", "bk-grid");
           recent.forEach((b) => g.append(card(b)));
           body.append(g);
-          body.append(h("h3", null, `所有書 (${shown.length})`));
+          body.append(h("h3", null, subs.size ? `${subs.size} 個資料夾 · ${here.length} 本` : `所有書 (${here.length})`));
         }
         const g = h("div", "bk-grid");
-        shown.forEach((b) => g.append(card(b)));
+        const coll = new Intl.Collator("zh-Hant", { numeric: true });
+        [...subs.keys()].sort(coll.compare).forEach((name) => g.append(folderCard(name, prefix + name, subs.get(name))));
+        // 書名裡的數字照大小排(第 2 卷在第 10 卷前面)
+        here.sort((x, y) => coll.compare(x.title, y.title)).forEach((b) => g.append(card(b)));
         body.append(g);
         if (!books.length) body.append(h("div", "bk-empty", "書庫是空的: 按「上傳…」, 或把書放進 books 資料夾(EPUB / MOBI / AZW3 / TXT / PDF / CBZ)"));
-        else if (!shown.length) body.append(h("div", "bk-empty", `找不到「${search.value}」`));
       }
 
       async function load() {
