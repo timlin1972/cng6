@@ -203,6 +203,78 @@
   font-size: 22px;
 }
 
+/* 子資料夾: 書庫 / 金庸 / 射鵰英雄傳 */
+.bk-crumbs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.bk-crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bk-text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bk-crumb:hover {
+  text-decoration: underline;
+}
+
+.bk-crumb.now {
+  color: inherit;
+  cursor: default;
+}
+
+.bk-crumb:not(:first-child),
+.bk-crumb-sep {
+  font-size: 0.8em;
+}
+
+.bk-crumb-sep {
+  color: var(--bk-text-2);
+}
+
+.bk-up {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.bk-up:hover {
+  background: var(--bk-hover);
+}
+
+.bk-up svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+/* 資料夾書: 後面疊兩張, 看得出是一疊 */
+.bk-folder .bk-cover {
+  box-shadow:
+    4px -4px 0 -1px hsl(var(--hue) 35% 55% / 0.6),
+    8px -8px 0 -2px hsl(var(--hue) 35% 55% / 0.3);
+}
+
+.bk-book-dir {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .bk-search {
   flex: 1;
   min-width: 0;

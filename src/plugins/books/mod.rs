@@ -177,7 +177,7 @@ impl Plugin for Books {
                 None => ctx.error(format!("沒有書 '{file}'")),
             },
             ["delete", file] => {
-                if !library::is_safe_name(file) || library::kind_of(file).is_none() || !dir.join(file).is_file() {
+                if !library::is_safe_path(file) || library::kind_of(file).is_none() || !dir.join(file).is_file() {
                     ctx.error(format!("沒有書 '{file}'"));
                     return;
                 }
