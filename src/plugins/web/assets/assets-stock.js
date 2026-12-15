@@ -348,6 +348,7 @@ const AssetsStock = (ctx, S) => {
               note: t.note,
             },
             dup: t.dup,
+            early: t.before_start,
             est: t.estimated,
           });
         }
@@ -365,10 +366,10 @@ const AssetsStock = (ctx, S) => {
       const box = h("div", "at-simp-list");
       for (const x of items) {
         const t = x.t;
-        const row = h("label", "at-simp-row" + (x.dup ? " dup" : ""));
+        const row = h("label", "at-simp-row" + (x.dup || x.early ? " dup" : ""));
         x.chk = h("input");
         x.chk.type = "checkbox";
-        x.chk.checked = !x.dup;
+        x.chk.checked = !x.dup && !x.early;
         const mid = h("div", "at-tmid");
         mid.append(h("span", "at-tdesc", `${md(t.date)} ${SIDE_NAME[t.side]} ${t.name || t.code}`.trim()));
         const tags = h("div", "at-ttags");
@@ -381,6 +382,7 @@ const AssetsStock = (ctx, S) => {
         if (t.side === "stock_div") tags.append(h("span", "at-tnote", `+${shares(t.shares)}`));
         if (x.est) tags.append(h("span", "at-tag wait", "手續費、稅是估的"));
         if (x.dup) tags.append(h("span", "at-tag", "已經有了"));
+        else if (x.early) tags.append(h("span", "at-tag", "開始記錄前, 已算在初始持股"));
         mid.append(tags);
         const amt =
           t.amount != null

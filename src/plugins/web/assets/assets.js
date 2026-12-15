@@ -219,6 +219,9 @@ const AssetsApp = (() => {
       const box = h("div", "at-dialog");
       box.append(h("h3", null, title), body);
       const foot = h("div", "at-dialog-foot");
+      // 按鈕失敗的原因留在對話框裡(toast 一下就不見, 對話框又沒關, 看起來像按了沒反應)
+      const errBox = h("div", "at-dialog-err");
+      errBox.hidden = true;
       const close = () => bg.remove();
       for (const b of buttons) {
         const btn = h("button", `at-btn ${b.cls || ""}`, b.text);
@@ -226,9 +229,13 @@ const AssetsApp = (() => {
         btn.onclick = async () => {
           if (!b.run) return close();
           btn.disabled = true;
+          errBox.hidden = true;
           try {
             if ((await b.run()) !== false) close();
           } catch (e) {
+            errBox.textContent = e.message;
+            errBox.hidden = false;
+            errBox.scrollIntoView({ block: "nearest" });
             toast(e.message, false);
           } finally {
             btn.disabled = false;
@@ -236,7 +243,7 @@ const AssetsApp = (() => {
         };
         foot.append(btn);
       }
-      box.append(foot);
+      box.append(errBox, foot);
       bg.append(box);
       bg.addEventListener("pointerdown", (e) => {
         if (e.target === bg) close();

@@ -625,6 +625,16 @@
   font-size: 17px;
 }
 
+.at-dialog-err {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5484d 12%, transparent);
+  color: #e5484d;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
 .at-dialog-foot {
   display: flex;
   justify-content: flex-end;

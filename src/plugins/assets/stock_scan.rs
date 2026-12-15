@@ -17,6 +17,8 @@ pub struct ScanTrade {
     /// 手續費或稅是估的(截圖上沒有)
     pub estimated: bool,
     pub dup: bool,
+    /// 比初始持股的日期早: 已經算在初始持股裡, 預設不匯入(匯入的話賣出會比持有多)
+    pub before_start: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -200,7 +202,9 @@ pub(super) fn build(v: &Value, hash: String, already: bool, acc: &Account, st: &
 
 fn input_item(input: TradeInput, estimated: bool, acc: &Account, st: &Store) -> ScanTrade {
     let dup = st.trades.iter().any(|t| t.account == acc.id && same(t, &input));
-    ScanTrade { input, estimated, dup }
+    let start = st.trades.iter().filter(|t| t.account == acc.id && t.side == "init").map(|t| t.date.as_str()).min();
+    let before_start = start.is_some_and(|s| input.date.as_str() < s);
+    ScanTrade { input, estimated, dup, before_start }
 }
 
 #[cfg(test)]
@@ -267,5 +271,27 @@ mod tests {
         assert_eq!((s.input.fee, s.input.tax), (1.0, 1.0));
         assert_eq!(r.holdings[0].have, 1000.0);
         assert!((r.holdings[0].cost - 1_000_400.0).abs() < 0.01);
+        assert!(r.trades.iter().all(|t| !t.before_start)); // 沒有初始持股: 都不算「開始記錄前」
+
+        // 有初始持股: 比它早的成交已經算在裡面, 預設不匯入
+        st.trades.push(
+            stock::make_trade(
+                "s",
+                &TradeInput {
+                    date: "2026-11-15".into(),
+                    code: "0050".into(),
+                    side: "init".into(),
+                    shares: 15.0,
+                    price: 90.0,
+                    ..Default::default()
+                },
+                String::new(),
+                "scan",
+            )
+            .unwrap(),
+        );
+        let r = build(&v, "h".into(), false, &acc, &st, "2026-12-03");
+        let early: Vec<&str> = r.trades.iter().filter(|t| t.before_start).map(|t| t.input.date.as_str()).collect();
+        assert_eq!(early, ["2026-11-02", "2026-11-10"]);
     }
 }
