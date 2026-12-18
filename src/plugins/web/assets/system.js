@@ -519,7 +519,14 @@ const SystemApp = (() => {
   }
 
   // ---------- 掛載 ----------
-  function mount(el) {
+  /**
+   * opts.feed: 別的資料來源(例如 cluster 的另一台), 不讀本機的 /api/system。
+   *   feed(onData) 開始送資料, 回傳停止的函式; onData({ info, sample, online, note }):
+   *   info 是主機資訊, sample 是一筆資料(和 /api/system 的格式相同, 沒有的欄位可省略),
+   *   online 為 false 時顯示 note。沒有各核心、網路、磁碟 I/O 的資料, 那些卡片不顯示; 也沒有備份卡片。
+   */
+  function mount(el, opts = {}) {
+    const feed = opts.feed || null;
     el.classList.add("sys-root");
     const root = h("div", "sys-scroll");
     el.appendChild(root);
@@ -550,9 +557,11 @@ const SystemApp = (() => {
       fmt: (v) => `${Math.round(v)}%`,
       height: 170,
     });
-    const coreHead = h("div", "sys-sub-head", "各核心");
-    cCpu.card.appendChild(coreHead);
-    const heat = new Heatmap(cCpu.card, tip);
+    let heat = null;
+    if (!feed) {
+      cCpu.card.appendChild(h("div", "sys-sub-head", "各核心"));
+      heat = new Heatmap(cCpu.card, tip);
+    }
 
     // 記憶體
     const cMem = card(grid, "記憶體");
@@ -583,11 +592,13 @@ const SystemApp = (() => {
       refFn: () => [{ v: cores, label: `${cores} 核心`, always: true }],
     });
 
+    // 網路、磁碟 I/O、備份: 只有本機的資料才有
+    const local = !feed;
     // 網路
-    const cNet = card(grid, "網路");
+    const cNet = local ? card(grid, "網路") : null;
     const sel = h("select", "sys-select");
-    cNet.head.insertBefore(sel, cNet.now);
-    const chNet = new LineChart(cNet.card, tip, {
+    if (cNet) cNet.head.insertBefore(sel, cNet.now);
+    const chNet = cNet && new LineChart(cNet.card, tip, {
       series: [
         { name: "下載", color: "--sys-s1" },
         { name: "上傳", color: "--sys-s2" },
@@ -612,8 +623,8 @@ const SystemApp = (() => {
     });
 
     // 磁碟 I/O
-    const cIo = card(grid, "磁碟 I/O");
-    const chIo = new LineChart(cIo.card, tip, {
+    const cIo = local ? card(grid, "磁碟 I/O") : null;
+    const chIo = cIo && new LineChart(cIo.card, tip, {
       series: [
         { name: "讀取", color: "--sys-s1" },
         { name: "寫入", color: "--sys-s2" },
@@ -628,9 +639,9 @@ const SystemApp = (() => {
     cDisk.card.appendChild(diskList);
 
     // 備份(utils/backup.sh 寫的狀態; 一分鐘讀一次)
-    const cBak = card(grid, "備份");
+    const cBak = local ? card(grid, "備份") : null;
     const bakBody = h("div", "sys-backup");
-    cBak.card.appendChild(bakBody);
+    if (cBak) cBak.card.appendChild(bakBody);
     let bakTimer = null;
     async function loadBackup() {
       clearTimeout(bakTimer);
@@ -649,6 +660,8 @@ const SystemApp = (() => {
     let closed = false;
     let info = null;
     let samples = [];
+    // feed: 離線時顯示的說明
+    let offNote = "";
 
     function renderInfo(last) {
       infoBar.replaceChildren();
@@ -660,8 +673,8 @@ const SystemApp = (() => {
         ["開機", last ? fmtUptime(last.uptime) : "–"],
         // cng6 這個程式跑了多久(重新啟動、更新後歸零)
         ["程式", last && last.run ? fmtUptime(last.run) : "–"],
-        ["程序", last ? String(last.procs) : "–"],
-      ];
+        ["程序", last && last.procs != null ? String(last.procs) : feed ? null : "–"],
+      ].filter(([, v]) => v != null);
       for (const [k, v] of items) {
         const it = h("div", "sys-info-item");
         it.append(h("span", "k", k), h("span", "v", v));
@@ -669,7 +682,7 @@ const SystemApp = (() => {
       }
       const live = h("div", "sys-live");
       live.dataset.state = connected ? "on" : "off";
-      live.append(h("span", "pulse"), document.createTextNode(connected ? "即時" : "重新連線中…"));
+      live.append(h("span", "pulse"), document.createTextNode(connected ? "即時" : offNote || "重新連線中…"));
       infoBar.appendChild(live);
     }
 
@@ -722,10 +735,12 @@ const SystemApp = (() => {
       // CPU
       nowStat(cCpu.now, [{ value: `${last.cpu.toFixed(1)}%`, label: "目前" }]);
       chCpu.setData(t, [samples.map((s) => s.cpu)]);
-      heat.setData(
-        t,
-        Array.from({ length: info.cores }, (_, c) => samples.map((s) => s.cores[c] ?? 0)),
-      );
+      if (heat) {
+        heat.setData(
+          t,
+          Array.from({ length: info.cores }, (_, c) => samples.map((s) => s.cores[c] ?? 0)),
+        );
+      }
 
       // 記憶體
       const swapPct = (s) => (s.swap_total ? (s.swap_used / s.swap_total) * 100 : 0);
@@ -774,6 +789,14 @@ const SystemApp = (() => {
         [0, 1, 2].map((k) => samples.map((s) => s.load[k])),
       );
 
+      if (local) renderLocal(last, t);
+
+      // 磁碟空間
+      renderDisks(last);
+    }
+
+    // 網路、磁碟 I/O(只有本機)
+    function renderLocal(last, t) {
       // 網路
       pickNet(last);
       const netOf = (s) => s.net.find((x) => x.name === netIf) || { rx: 0, tx: 0 };
@@ -790,8 +813,9 @@ const SystemApp = (() => {
         { color: "--sys-s2", value: fmtRate(last.disk_write) },
       ]);
       chIo.setData(t, [samples.map((s) => s.disk_read), samples.map((s) => s.disk_write)]);
+    }
 
-      // 磁碟空間
+    function renderDisks(last) {
       diskList.replaceChildren();
       for (const d of last.disks) {
         const p = (d.used / d.total) * 100;
@@ -897,10 +921,25 @@ const SystemApp = (() => {
       };
     }
 
-    load().then(() => {
-      if (!closed) connect();
-    });
-    loadBackup();
+    let stopFeed = null;
+    if (feed) {
+      stopFeed = feed((d) => {
+        info = d.info;
+        connected = d.online;
+        offNote = d.note || "";
+        const s = d.sample;
+        if (s && (!samples.length || s.t > samples[samples.length - 1].t)) {
+          samples.push(s);
+          if (samples.length > MAX_SAMPLES) samples.shift();
+        }
+        render();
+      });
+    } else {
+      load().then(() => {
+        if (!closed) connect();
+      });
+      loadBackup();
+    }
 
     return () => {
       closed = true;
@@ -908,6 +947,7 @@ const SystemApp = (() => {
       ro.disconnect();
       window.removeEventListener("cng6-theme", onTheme);
       if (es) es.close();
+      if (stopFeed) stopFeed();
     };
   }
 
