@@ -10,9 +10,14 @@
 I=$(cat)
 URL="${CNG6_URL:-https://localhost:9760}/api/claude/statusline"
 
+# 登入的帳號: 不同機器可能登入不同帳號, 用量各算各的; 只送 accountUuid 雜湊的前 16 碼
+CONF="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+ACC=$(jq -r '.oauthAccount.accountUuid // empty' "$CONF" 2>/dev/null | sha256sum 2>/dev/null | cut -c1-16)
+[ "$ACC" = "$(printf '' | sha256sum | cut -c1-16)" ] && ACC=""
+
 # 背景送出, 不讓狀態列等網路; cng6 沒開也沒關係
 printf '%s' "$I" | curl -skf --connect-timeout 0.3 --max-time 1 -X POST "$URL" \
-    -H 'Content-Type: application/json' --data-binary @- >/dev/null 2>&1 &
+    -H 'Content-Type: application/json' -H "X-Claude-Account: $ACC" --data-binary @- >/dev/null 2>&1 &
 
 # 狀態列: 5h 23% · 7d 41% · ctx 29% 116k(還沒有資料的項目不印)
 # ctx: 這個對話的 context 用量; 百分比用 Claude Code 給的 used_percentage, 後面是目前的 token 數
