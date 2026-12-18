@@ -39,8 +39,8 @@ const ClusterApp = (() => {
   }
 
   /** 一台機器的狀態卡片 */
-  /** 一台機器的狀態卡片; full = 完整資料(點進去的「狀態」), 否則只有重點 */
-  function nodeCard(n, now, { clickable = false, full = false } = {}) {
+  /** 一台機器的狀態卡片(只有重點, 點進去看完整的) */
+  function nodeCard(n, now, { clickable = false } = {}) {
     const i = n.info;
     const state = n.me ? "me" : !n.online ? "off" : n.stale ? "stale" : "on";
     const c = h("article", `cl-card ${state} ${clickable ? "clickable" : ""}`);
@@ -67,26 +67,42 @@ const ClusterApp = (() => {
       meter("磁碟", pct(i.disk_used, i.disk_total), `${bytes(i.disk_used)} / ${bytes(i.disk_total)}`),
     );
     c.append(meters);
-    if (!full) {
-      // 重點: 溫度 · 開機 · 程式, 其他點進去看
-      const bits = [];
-      if (i.temp != null) bits.push(`${i.temp.toFixed(0)}°C`);
-      bits.push(`開機 ${dur(i.uptime)}`);
-      // cng6 這個程式跑了多久(重新啟動、更新後會歸零)
-      if (i.started) bits.push(`程式 ${dur(now - i.started)}`);
-      c.append(h("div", `cl-summary ${live ? "" : "dim"}`, bits.join(" · ")));
-      return c;
-    }
-    const dl = h("dl", "cl-facts");
-    const add = (k, val) => val && dl.append(h("dt", null, k), h("dd", null, val));
-    if (i.temp != null) add("溫度", `${i.temp.toFixed(1)}°C`);
-    add("開機", dur(i.uptime));
-    add("cng6", `${i.version} · 執行 ${dur(now - i.started)}`);
-    add("系統", `${i.os} · ${i.kernel}`);
-    add("CPU", `${i.cpu || i.arch} ×${i.cores}`);
-    add("IP", i.ips.join(", "));
-    c.append(dl);
+    // 重點: 溫度 · 開機 · 程式, 其他點進去看
+    const bits = [];
+    if (i.temp != null) bits.push(`${i.temp.toFixed(0)}°C`);
+    bits.push(`開機 ${dur(i.uptime)}`);
+    // cng6 這個程式跑了多久(重新啟動、更新後會歸零)
+    if (i.started) bits.push(`程式 ${dur(now - i.started)}`);
+    c.append(h("div", `cl-summary ${live ? "" : "dim"}`, bits.join(" · ")));
     return c;
+  }
+
+  /** cluster 收到的狀態 → System 畫面的格式(只有 cluster 送的欄位; 沒有各核心、網路、磁碟 I/O) */
+  function toSystem(n, now) {
+    const i = n.info;
+    return {
+      info: { host: n.name, os: i.os, kernel: i.kernel, arch: i.arch, cpu: i.cpu || i.arch, cores: i.cores },
+      sample: {
+        // 收到這筆狀態的時間; 同一筆不會重複加進圖表
+        t: n.last_seen * 1000,
+        cpu: i.cpu_usage,
+        cores: [],
+        mem_used: i.mem_used,
+        mem_total: i.mem_total,
+        swap_used: i.swap_used,
+        swap_total: i.swap_total,
+        load: i.load,
+        temps: i.temp != null ? [{ name: "最高溫度", c: i.temp }] : [],
+        net: [],
+        disk_read: 0,
+        disk_write: 0,
+        disks: i.disk_total ? [{ mount: "/", used: i.disk_used, total: i.disk_total }] : [],
+        uptime: i.uptime,
+        run: i.started ? Math.max(0, now - i.started) : 0,
+      },
+      online: n.me || (n.online && !n.stale),
+      note: !n.online ? `離線 · ${dur(now - n.last_seen)}前` : n.stale ? `沒有回應 · ${dur(now - n.last_seen)}` : "",
+    };
   }
 
   /** 可以用它的指令與檔案(上線中的別台) */
@@ -293,10 +309,41 @@ const ClusterApp = (() => {
       el.append(wrap);
       let cleanup = null;
       let current = null;
-      // 狀態卡片: 用最新收到的資料畫
-      const statusCard = () => {
-        const cur = (lastSnap?.nodes || s.nodes).find((x) => x.name === n.name) || n;
-        body.replaceChildren(nodeCard(cur, lastSnap?.now || s.now, { full: true }));
+      // 狀態分頁: 和 System 一樣的畫面, 從打開這頁開始累積(不讀過去的資料)
+      const latest = () => (lastSnap?.nodes || s.nodes).find((x) => x.name === n.name) || n;
+      let push = null;
+      let meta = null;
+      const sendStatus = () => {
+        const cur = latest();
+        const now = lastSnap?.now || s.now;
+        if (meta) {
+          const ver = cur.info && cur.info.version ? `cng6 v${cur.info.version}` : "";
+          const ips = cur.info && cur.info.ips.length ? `IP ${cur.info.ips.join(", ")}` : "";
+          meta.replaceChildren(
+            h("span", `cl-role ${cur.role}`, cur.role === "server" ? "Server" : "Client"),
+            ...[ver, ips, "每 10 秒更新"].filter(Boolean).map((t) => h("span", null, t)),
+          );
+        }
+        if (push && cur.info) push(toSystem(cur, now));
+      };
+      const statusView = () => {
+        meta = h("div", "cl-sys-meta");
+        const host = h("div", "cl-sys");
+        body.append(meta, host);
+        const stop = SystemApp.mount(host, {
+          feed: (cb) => {
+            push = cb;
+            sendStatus();
+            return () => {
+              push = null;
+            };
+          },
+        });
+        sendStatus();
+        return () => {
+          stop();
+          meta = null;
+        };
       };
       const show = (tab) => {
         if (cleanup) cleanup();
@@ -306,7 +353,7 @@ const ClusterApp = (() => {
         body.className = `cl-detail-body tab-${tab}`;
         tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
         if (tab === "status") {
-          statusCard();
+          cleanup = statusView();
         } else if (tab === "cli") {
           terminal(body, n.name);
         } else if (tab === "files") {
@@ -341,7 +388,7 @@ const ClusterApp = (() => {
         name: n.name,
         // 每次收到新的狀態: 狀態分頁跟著更新(其他分頁直接連那台, 不用)
         refresh() {
-          if (current === "status") statusCard();
+          if (current === "status") sendStatus();
         },
         close() {
           if (cleanup) cleanup();
