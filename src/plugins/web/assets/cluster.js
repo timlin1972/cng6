@@ -292,15 +292,21 @@ const ClusterApp = (() => {
       wrap.append(bar, body);
       el.append(wrap);
       let cleanup = null;
+      let current = null;
+      // 狀態卡片: 用最新收到的資料畫
+      const statusCard = () => {
+        const cur = (lastSnap?.nodes || s.nodes).find((x) => x.name === n.name) || n;
+        body.replaceChildren(nodeCard(cur, lastSnap?.now || s.now, { full: true }));
+      };
       const show = (tab) => {
         if (cleanup) cleanup();
         cleanup = null;
+        current = tab;
         body.replaceChildren();
         body.className = `cl-detail-body tab-${tab}`;
         tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
         if (tab === "status") {
-          const cur = (lastSnap?.nodes || s.nodes).find((x) => x.name === n.name) || n;
-          body.append(nodeCard(cur, lastSnap?.now || s.now, { full: true }));
+          statusCard();
         } else if (tab === "cli") {
           terminal(body, n.name);
         } else if (tab === "files") {
@@ -333,6 +339,10 @@ const ClusterApp = (() => {
       back.addEventListener("click", closeNode);
       detail = {
         name: n.name,
+        // 每次收到新的狀態: 狀態分頁跟著更新(其他分頁直接連那台, 不用)
+        refresh() {
+          if (current === "status") statusCard();
+        },
         close() {
           if (cleanup) cleanup();
           wrap.remove();
@@ -412,7 +422,11 @@ const ClusterApp = (() => {
 
     async function loop() {
       if (stopped) return;
-      if (!document.hidden && !detail) await load();
+      // 打開某一台時也要繼續讀: 它的狀態分頁跟著更新, 底下的列表回來時也是新的
+      if (!document.hidden) {
+        await load();
+        detail?.refresh();
+      }
       timer = setTimeout(loop, 3000);
     }
     loop();
