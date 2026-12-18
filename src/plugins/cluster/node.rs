@@ -103,7 +103,9 @@ impl Collector {
             .iter()
             .filter_map(sysinfo::Component::temperature)
             .filter(|t| t.is_finite())
-            .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))));
+            .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))))
+            // Linux 讀不到時(WSL)用 Windows 的
+            .or_else(crate::wintemp::get);
         // 區域網路 IP: 不含 loopback、docker 與 IPv6 link-local
         let mut ips: Vec<String> = self
             .networks

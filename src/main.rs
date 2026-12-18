@@ -9,6 +9,7 @@ mod remote;
 mod settings;
 mod util;
 mod webui;
+mod wintemp;
 mod zhfold;
 
 use std::io;

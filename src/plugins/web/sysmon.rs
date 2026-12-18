@@ -149,11 +149,17 @@ impl Collector {
         self.last = Instant::now();
 
         let load = System::load_average();
-        let temps = self
+        let mut temps: Vec<Temp> = self
             .components
             .iter()
             .filter_map(|c| c.temperature().map(|t| Temp { name: c.label().to_string(), c: t }))
             .collect();
+        // Linux 讀不到時(WSL)用 Windows 的
+        if temps.is_empty()
+            && let Some(c) = crate::wintemp::get()
+        {
+            temps.push(Temp { name: crate::wintemp::LABEL.into(), c });
+        }
 
         let mut net: Vec<Net> = self
             .networks

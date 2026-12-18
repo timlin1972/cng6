@@ -117,22 +117,27 @@ impl SystemInfo {
             ));
         }
 
-        // 溫度
-        for c in &self.components {
-            if let Some(t) = c.temperature() {
-                let color = if t >= 80.0 {
-                    Color::Red
-                } else if t >= 65.0 {
-                    Color::Yellow
-                } else {
-                    Color::Green
-                };
-                out.push(Line::from(vec![
-                    label("Temp"),
-                    Span::styled(format!("{t:.1}°C"), Style::default().fg(color)),
-                    Span::styled(format!("  {}", c.label()), Style::default().fg(Color::DarkGray)),
-                ]));
-            }
+        // 溫度; Linux 讀不到時(WSL)用 Windows 的
+        let mut temps: Vec<(f32, String)> =
+            self.components.iter().filter_map(|c| Some((c.temperature()?, c.label().to_string()))).collect();
+        if temps.is_empty()
+            && let Some(t) = crate::wintemp::get()
+        {
+            temps.push((t, crate::wintemp::LABEL.into()));
+        }
+        for (t, name) in temps {
+            let color = if t >= 80.0 {
+                Color::Red
+            } else if t >= 65.0 {
+                Color::Yellow
+            } else {
+                Color::Green
+            };
+            out.push(Line::from(vec![
+                label("Temp"),
+                Span::styled(format!("{t:.1}°C"), Style::default().fg(color)),
+                Span::styled(format!("  {name}"), Style::default().fg(Color::DarkGray)),
+            ]));
         }
 
         // 磁碟; 唯讀的不列(WSL 的 kernel headers、snap 映像本來就是 100%, 看起來像滿了)
@@ -223,7 +228,8 @@ impl Plugin for SystemInfo {
             .components
             .iter()
             .filter_map(sysinfo::Component::temperature)
-            .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))));
+            .fold(None, |m: Option<f32>, t| Some(m.map_or(t, |m| m.max(t))))
+            .or_else(crate::wintemp::get);
         let root = self
             .disks
             .iter()
