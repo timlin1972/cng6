@@ -194,12 +194,17 @@ impl Shared {
         self.0.enabled.load(Ordering::Relaxed)
     }
 
+    /// 設定的 shell → 帳號的 login shell(/etc/passwd) → $SHELL → /bin/bash
+    /// ($SHELL 不可靠: 開機時由 crontab 啟動, cron 給的是 /bin/sh)
     fn shell(&self) -> String {
         let s = self.0.shell.read().unwrap().clone();
         if !s.is_empty() {
             return s;
         }
-        std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/bash".into())
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        login_shell(&passwd, unsafe { libc::getuid() })
+            .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| "/bin/bash".into())
     }
 
     fn log(&self, text: String) {
@@ -393,7 +398,7 @@ impl Plugin for Terminal {
     fn settings(&self) -> Vec<(&str, &str, String)> {
         vec![
             ("enabled", "允許從網頁開終端機(同一個 cluster 的機器也能開)", "true".into()),
-            ("shell", "使用的 shell, 空的表示用 $SHELL(沒有時 /bin/bash)", String::new()),
+            ("shell", "使用的 shell, 空的表示用帳號的 login shell(沒有時 $SHELL、/bin/bash)", String::new()),
             ("idle", "終端機沒人看多久就結束(分鐘, 0 表示不會)", "60".into()),
         ]
     }
@@ -465,8 +470,25 @@ impl Plugin for Terminal {
     fn render(&mut self, _frame: &mut Frame, _area: Rect, _focused: bool) {}
 }
 
+/// /etc/passwd 裡這個 uid 的 login shell(要是存在的檔案; nologin、false 不算)
+fn login_shell(passwd: &str, uid: u32) -> Option<String> {
+    let line = passwd.lines().find(|l| l.split(':').nth(2).and_then(|u| u.parse::<u32>().ok()) == Some(uid))?;
+    let sh = line.split(':').nth(6)?.trim();
+    let usable =
+        !sh.is_empty() && !sh.ends_with("nologin") && !sh.ends_with("/false") && std::path::Path::new(sh).is_file();
+    usable.then(|| sh.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn login_shell_from_passwd() {
+        let pw = "root:x:0:0:root:/root:/bin/bash\ntimlin:x:1000:1000:,,,:/home/timlin:/bin/sh\nsvc:x:998:998::/:/usr/sbin/nologin\n";
+        assert_eq!(login_shell(pw, 1000).as_deref(), Some("/bin/sh"));
+        assert_eq!(login_shell(pw, 998), None);
+        assert_eq!(login_shell(pw, 1234), None);
+    }
+
     use super::*;
 
     /// 開一個 shell, 執行指令, 讀到輸出, 結束
