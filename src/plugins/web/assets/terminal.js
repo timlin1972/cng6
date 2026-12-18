@@ -51,6 +51,10 @@ const TermApp = (() => {
     ["~", "~"],
     ["^C", "\x03"],
   ];
+  // PC: 「結束」右邊的常用按鍵(鍵盤上都有, 給用滑鼠時、遠端桌面按不到的時候用)
+  const PC_KEYS = ["Esc", "Tab", "Ctrl", "↑", "↓", "←", "→", "^C"];
+  // 方向鍵: 程式(vim、less 等)切到 application cursor 模式時要送 ESC O x
+  const ARROW = { "\x1b[A": "A", "\x1b[B": "B", "\x1b[C": "C", "\x1b[D": "D" };
 
   // base / node: 固定開某一台(例如 Cluster 裡那台機器的「終端機」分頁), 不顯示機器選單
   function mount(el, { device = "pc", base: fixedBase = null, node = null } = {}) {
@@ -71,6 +75,7 @@ const TermApp = (() => {
         <select class="tm-sess" title="終端機"></select>
         <button class="tm-btn tm-new" title="開新的終端機">＋</button>
         <button class="tm-btn tm-kill" title="結束這個終端機">結束</button>
+        <span class="tm-pckeys" ${mobile ? "hidden" : ""}></span>
         <span class="tm-status"></span>
       </div>
       <div class="tm-keys" ${mobile ? "" : "hidden"}></div>
@@ -323,25 +328,26 @@ const TermApp = (() => {
     }
     let stopTouch = null;
 
-    // ---- 手機按鍵列 ----
+    // ---- 按鍵列(手機在上方一整排, PC 在「結束」右邊) ----
     function setCtrl(on) {
       ctrl = on;
       root.querySelector('.tm-key[data-k="ctrl"]')?.classList.toggle("on", on);
     }
-    if (mobile) {
-      const keys = $(".tm-keys");
-      for (const [label, k] of KEYS) {
-        const b = h("button", "tm-key", label);
-        b.dataset.k = k;
-        // 不要搶走 xterm 的焦點(鍵盤會收起來)
-        b.addEventListener("pointerdown", (e) => e.preventDefault());
-        b.onclick = () => {
-          if (k === "ctrl") setCtrl(!ctrl);
-          else send(k);
-          term?.focus();
-        };
-        keys.append(b);
-      }
+    const keys = mobile ? $(".tm-keys") : $(".tm-pckeys");
+    for (const [label, k] of mobile ? KEYS : KEYS.filter(([l]) => PC_KEYS.includes(l))) {
+      const b = h("button", "tm-key", label);
+      b.type = "button";
+      b.dataset.k = k;
+      if (!mobile) b.title = { Esc: "Esc", Tab: "Tab", Ctrl: "Ctrl(再按一個字母)", "^C": "Ctrl-C 中斷" }[label] || "方向鍵";
+      // 不要搶走 xterm 的焦點(手機鍵盤會收起來)
+      b.addEventListener("pointerdown", (e) => e.preventDefault());
+      b.onclick = () => {
+        if (k === "ctrl") setCtrl(!ctrl);
+        else if (ARROW[k] && term?.modes?.applicationCursorKeysMode) send(`\x1bO${ARROW[k]}`);
+        else send(k);
+        term?.focus();
+      };
+      keys.append(b);
     }
 
     async function start() {

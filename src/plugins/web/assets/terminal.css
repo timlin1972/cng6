@@ -97,6 +97,41 @@
   background: #0a84ff;
 }
 
+/* PC: 「結束」右邊的常用按鍵, 跟上方按鈕一樣高 */
+.tm-pckeys {
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+  margin-left: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tm-pckeys[hidden] {
+  display: none;
+}
+
+.tm-pckeys .tm-key {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  background: #333336;
+  color: #e6e6e6;
+  font-size: 12px;
+}
+
+.tm-pckeys .tm-key:hover {
+  background: #3d3d41;
+}
+
+.tm-pckeys .tm-key.on {
+  border-color: #0a84ff;
+  background: #0a84ff;
+  color: #fff;
+}
+
 /* 捲軸: 一直看得到(macOS、Windows 11 預設是捲動時才出現的浮動捲軸), 配合終端機的深色 */
 .tm-screen .xterm .xterm-viewport {
   background-color: #1e1e1e;
