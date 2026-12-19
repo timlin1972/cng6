@@ -7,15 +7,25 @@
 //! - POST /api/invoice/remove          {key}: 移除手動加入的
 //! - POST /api/invoice/claimed         {key, claimed}
 //! - POST /api/invoice/dismiss         {account, msg}: 不是發票
+//! - GET  /invoice/jsqr.js             掃描發票 QR code 用的 jsQR(內嵌, 瀏覽器沒有 BarcodeDetector 時才載入)
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::plugins::invoice::Shared;
 use crate::plugins::invoice::lottery::Period;
+
+/// jsQR 1.4.0(Apache-2.0, 檔案在 assets/jsqr/): iPhone 的 Safari 沒有 BarcodeDetector, 用它解 QR code
+pub async fn jsqr() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=604800")],
+        include_bytes!("assets/jsqr/jsQR.js").as_slice(),
+    )
+        .into_response()
+}
 
 fn ok() -> Response {
     Json(serde_json::json!({ "ok": true })).into_response()
