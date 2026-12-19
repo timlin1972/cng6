@@ -1,6 +1,6 @@
 //! 電子發票的網頁 API。
 //!
-//! - GET  /api/invoice                 {progress, items, unknown, periods}
+//! - GET  /api/invoice                 {progress, items, unknown, periods, carrier}(carrier: 手機條碼, 沒設定是空的)
 //! - POST /api/invoice/scan            {full}: 檢查新信 / 全部重新掃描
 //! - POST /api/invoice/delete          {mails: [[帳號, 信件 id]]}: 把信移到 Gmail 垃圾桶
 //! - POST /api/invoice/manual          {number, date, amount?, note?, account?, msg?}
@@ -58,6 +58,7 @@ pub async fn info(State(s): State<Shared>) -> Response {
         "items": s.views(),
         "unknown": s.unknown(),
         "periods": periods,
+        "carrier": s.carrier(),
     }))
     .into_response()
 }
