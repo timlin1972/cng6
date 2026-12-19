@@ -299,7 +299,8 @@ pub(super) fn rows(
         .txns
         .iter()
         .filter(|t| pick(&t.account))
-        .filter(|t| if month.is_empty() { t.date.as_str() >= from } else { t.date.starts_with(month) })
+        // month 可以是 YYYY-MM 或 YYYY(每年的圖表); 都還要在期間內(年的頭尾可能只算到一部分的月份)
+        .filter(|t| t.date.as_str() >= from && t.date.starts_with(month))
         .filter(|t| classify(t, &kinds).is_some_and(|(inc, c)| inc == income && c == cat))
         .filter_map(|t| {
             let r = rate_on(hist, now, &t.date, &t.cur)?;
@@ -411,6 +412,10 @@ mod tests {
         assert_eq!(rows.iter().map(|x| x.amount).collect::<Vec<_>>(), vec![-200.0, 50.0]);
         let rows2 = super::rows(&st, &hist, &now, "", "b", "", "2026-01-01", "利息", true);
         assert_eq!((rows2.len(), rows2[0].twd), (1, 60.0));
+        // 每年的圖表: month 是年份; 期間開始(11/1)之前的不算
+        let year = super::rows(&st, &hist, &now, "", "", "2026", "2026-11-01", "餐飲", false);
+        assert_eq!(year.len(), 2);
+        assert!(super::rows(&st, &hist, &now, "", "", "2026", "2026-12-01", "餐飲", false).is_empty());
     }
 
     #[test]
