@@ -1,0 +1,293 @@
+/* cng6 文件掃描(PC 視窗與手機共用); 拍照畫面一律深色, 像相機 App */
+
+.ds-root {
+  --ds-accent: #0a84ff;
+  --ds-ok: #30d158;
+  --ds-bad: #ff6961;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #111;
+  color: #f2f2f7;
+  font-size: 14px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ---------------------------------------------------------------- 拍攝 */
+.ds-cam {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #000;
+}
+.ds-cam video,
+.ds-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ds-cam video {
+  object-fit: cover;
+}
+.ds-hint {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 13px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-hint.ok {
+  background: rgba(48, 209, 88, 0.85);
+  color: #fff;
+}
+.ds-hint.bad {
+  background: rgba(255, 105, 97, 0.9);
+  white-space: normal;
+}
+
+/* ---------------------------------------------------------------- 下方按鈕列 */
+.ds-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  background: #111;
+  flex-wrap: wrap;
+}
+.ds-shutter {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: #fff;
+  box-shadow: inset 0 0 0 3px #111;
+  cursor: pointer;
+  flex: none;
+}
+.ds-shutter:active {
+  transform: scale(0.94);
+}
+.ds-shutter:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ds-side {
+  width: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: none;
+  border: none;
+  color: #f2f2f7;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ds-side[hidden] {
+  visibility: hidden;
+  display: flex;
+}
+.ds-count {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 13px;
+  background: var(--ds-accent);
+  color: #fff;
+  font-weight: 600;
+  line-height: 26px;
+  text-align: center;
+}
+.ds-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f2f2f7;
+  font: inherit;
+  cursor: pointer;
+}
+.ds-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.ds-btn.primary {
+  background: var(--ds-accent);
+  color: #fff;
+  font-weight: 600;
+}
+.ds-btn:disabled {
+  opacity: 0.5;
+}
+.ds-btn[hidden] {
+  display: none;
+}
+.ds-tip {
+  color: #aeaeb2;
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- 調整四個角 */
+.ds-adjust {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.ds-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.ds-loupe {
+  position: absolute;
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.ds-tools {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 0 0;
+}
+
+/* ---------------------------------------------------------------- 一頁的結果 */
+.ds-result {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.ds-result img {
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+  background: #fff;
+}
+.ds-chips {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 12px;
+}
+.ds-chip {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: none;
+  color: #f2f2f7;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ds-chip.on {
+  background: #f2f2f7;
+  color: #111;
+  border-color: #f2f2f7;
+}
+
+/* ---------------------------------------------------------------- 全部頁面 */
+.ds-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 16px 6px;
+}
+.ds-head b {
+  font-size: 17px;
+}
+.ds-head span {
+  color: #aeaeb2;
+  font-size: 13px;
+}
+.ds-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 14px;
+  padding: 10px 16px;
+  align-content: start;
+}
+.ds-thumb {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+.ds-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  background: #fff;
+}
+.ds-thumb span {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 12px;
+}
+.ds-export {
+  justify-content: center;
+}
+
+.ds-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 110px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(40, 40, 44, 0.95);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 5;
+}
+.ds-toast {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.ds-toast.show {
+  opacity: 1;
+}
+.ds-toast[data-ok="false"] {
+  background: rgba(200, 50, 45, 0.95);
+}
+
+.ds-mobile .ds-bar .ds-btn {
+  padding: 9px 12px;
+}
