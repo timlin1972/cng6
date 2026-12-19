@@ -373,7 +373,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/invoice/scan", post(invoice_api::scan))
         .route("/api/invoice/delete", post(invoice_api::delete))
         .route("/api/invoice/manual", post(invoice_api::manual))
-        .route("/invoice/jsqr.js", get(invoice_api::jsqr))
+        .route("/invoice/zxing/{name}", get(invoice_api::zxing))
         .route("/api/invoice/remove", post(invoice_api::remove))
         .route("/api/invoice/claimed", post(invoice_api::claimed))
         .route("/api/invoice/dismiss", post(invoice_api::dismiss))
