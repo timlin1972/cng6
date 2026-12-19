@@ -5,7 +5,8 @@
 // - 每期可以一次刪掉全部沒中獎的
 // - 找不到號碼的信另外列出: 打開來看, 手動加入號碼, 或標成「不是發票」
 // - 掃描加入: 用相機掃紙本電子發票左邊的 QR code, 讀出號碼、日期、金額、賣方統編, 確認後加入
-//   (有 BarcodeDetector 就用它; iPhone 的 Safari 沒有, 改用內嵌的 jsQR; 相機不能用時可以拍照 / 選照片)
+//   (解碼用內嵌的 zxing-wasm: 熱感紙印得糊、QR code 又密, 瀏覽器內建的和 jsQR 常常解不出來;
+//   相機不能用時可以拍照 / 選照片)
 "use strict";
 
 const InvoiceApp = (() => {
@@ -60,37 +61,37 @@ const InvoiceApp = (() => {
     };
   }
 
-  // jsQR 用到才載入(250 KB)
-  let jsqrLoading = null;
-  function loadJsQR() {
-    if (window.jsQR) return Promise.resolve();
-    jsqrLoading ||= new Promise((ok, fail) => {
+  // zxing-wasm(zxing-cpp)用到才載入(JS 44 KB + wasm 960 KB, 瀏覽器會快取)
+  let zxingLoading = null;
+  function loadZXing() {
+    zxingLoading ||= new Promise((ok, fail) => {
+      if (window.ZXingWASM) return ok();
       const s = document.createElement("script");
-      s.src = "/invoice/jsqr.js";
+      s.src = "/invoice/zxing/zxing-reader.js";
       s.onload = ok;
-      s.onerror = () => {
-        jsqrLoading = null;
-        fail(new Error("無法載入 QR code 解碼程式"));
-      };
+      s.onerror = () => fail(new Error("無法載入 QR code 解碼程式"));
       document.head.append(s);
-    });
-    return jsqrLoading;
+    })
+      .then(() => {
+        // wasm 從這台抓(預設是 jsDelivr CDN)
+        ZXingWASM.prepareZXingModule({
+          overrides: { locateFile: (path, prefix) => (path.endsWith(".wasm") ? `/invoice/zxing/${path}` : prefix + path) },
+          fireImmediately: true,
+        });
+      })
+      .catch((e) => {
+        zxingLoading = null;
+        throw e;
+      });
+    return zxingLoading;
   }
   /** 解碼器: (畫面 canvas) → 讀到的所有 QR code 文字 */
   async function qrDecoder() {
-    if ("BarcodeDetector" in window) {
-      try {
-        if ((await BarcodeDetector.getSupportedFormats()).includes("qr_code")) {
-          const det = new BarcodeDetector({ formats: ["qr_code"] });
-          return async (cv) => (await det.detect(cv)).map((b) => b.rawValue);
-        }
-      } catch {}
-    }
-    await loadJsQR();
+    await loadZXing();
+    const opts = { formats: ["QRCode"], tryHarder: true, tryRotate: true, tryInvert: false, maxNumberOfSymbols: 4 };
     return async (cv) => {
-      const ctx = cv.getContext("2d", { willReadFrequently: true });
-      const r = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: "attemptBoth" });
-      return r ? [r.data] : [];
+      const img = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height);
+      return (await ZXingWASM.readBarcodes(img, opts)).filter((r) => r.isValid).map((r) => r.text);
     };
   }
 
@@ -530,7 +531,7 @@ const InvoiceApp = (() => {
         if (Date.now() - lastRight < 1500) msg.textContent = "這是右邊的 QR code(只有品項), 請對準左邊那個";
         return false;
       };
-      // 照片: 太大的先縮小(解碼比較快, jsQR 也比較穩)
+      // 照片: 縮小再解(比較快); 解不出來換個大小再試(解碼器對縮放比例有點敏感)
       box.querySelector(".iv-photo input").onchange = async (e) => {
         const file = e.target.files[0];
         e.target.value = "";
@@ -538,9 +539,17 @@ const InvoiceApp = (() => {
         msg.textContent = "讀取照片中…";
         try {
           decode ||= await qrDecoder();
-          const img = await createImageBitmap(file);
+          // 用 <img> 載入(各家瀏覽器都可以, 也會照 EXIF 轉正)
+          const img = new Image();
+          const url = URL.createObjectURL(file);
+          img.src = url;
+          try {
+            await img.decode();
+          } finally {
+            URL.revokeObjectURL(url);
+          }
           let hit = false;
-          for (const max of [1600, 1000, 2400]) {
+          for (const max of [800, 1600, 1200, 2400]) {
             const k = Math.min(1, max / Math.max(img.width, img.height));
             cv.width = Math.round(img.width * k);
             cv.height = Math.round(img.height * k);
@@ -569,13 +578,15 @@ const InvoiceApp = (() => {
           msg.textContent = ex.name === "NotAllowedError" ? "沒有相機權限, 可以改用「拍照 / 選照片」" : `相機不能用(${ex.message}), 可以改用「拍照 / 選照片」`;
           return;
         }
-        // 每 0.2 秒解一次中間那塊(發票的 QR code 很密, 用原本的解析度)
+        // 每 0.2 秒解一次中間那塊; 每次換一個大小(解碼器對縮放比例有點敏感)
+        const SIZES = [800, 1000, 1200];
+        let frame = 0;
         const loop = async () => {
           if (stopped || closed) return stop();
           if (!busy && video.videoWidth) {
             busy = true;
             const s = Math.min(video.videoWidth, video.videoHeight) * 0.8;
-            cv.width = cv.height = Math.min(1000, Math.round(s));
+            cv.width = cv.height = Math.min(SIZES[frame++ % SIZES.length], Math.round(s));
             cv.getContext("2d", { willReadFrequently: true }).drawImage(
               video,
               (video.videoWidth - s) / 2,
