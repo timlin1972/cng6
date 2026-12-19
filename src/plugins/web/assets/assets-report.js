@@ -1,4 +1,4 @@
-// 收支統計: 總資產走勢、每月或每年收支、分類排行
+// 收支統計: 總資產走勢(每月底或每年底一個點)、每月或每年收支、分類排行
 // (從 assets.js 的 mount() 拆出來; ctx 是 mount 裡的常數與函式, S 是 mount 裡會變的狀態)
 "use strict";
 
@@ -125,13 +125,24 @@ const AssetsReport = (ctx, S) => {
     $(".at-note").textContent = notes.join(" ");
   }
 
+  /** 走勢圖的點: 每個月(或每年)取最後一天(月底、年底; 還沒過完的就是今天) */
+  function trendPoints() {
+    const n = S.repScale === "year" ? 4 : 7;
+    const by = new Map();
+    for (const p of S.rep.trend) by.set(p.d.slice(0, n), p);
+    return [...by.values()];
+  }
+
   function paintTrend() {
     const box = $(".at-trend");
     box.replaceChildren();
-    const pts = S.rep.trend;
-    if (!pts.length) return;
-    const last = pts[pts.length - 1];
-    const first = pts[0];
+    const all = S.rep.trend;
+    if (!all.length) return;
+    const yearly = S.repScale === "year";
+    const pts = trendPoints();
+    // 上面的總額、漲跌用真正的頭尾(起始日到今天)
+    const last = all[all.length - 1];
+    const first = all[0];
     fillMoney($(".at-hero"), money(last.v, "TWD"));
     const diff = last.v - first.v;
     const pct = first.v ? (diff / Math.abs(first.v)) * 100 : 0;
@@ -150,7 +161,9 @@ const AssetsReport = (ctx, S) => {
     const tk = ticks(lo, hi);
     lo = tk[0];
     hi = tk[tk.length - 1];
-    const x = (i) => pad.l + (pts.length < 2 ? 0 : (i / (pts.length - 1)) * (W - pad.l - pad.r));
+    // 點少: 左右留半格, 第一個和最後一個點不要貼邊
+    const slot = (W - pad.l - pad.r) / pts.length;
+    const x = (i) => pad.l + slot * (i + 0.5);
     const y = (v) => pad.t + (1 - (v - lo) / (hi - lo || 1)) * (H - pad.t - pad.b);
     const svg = sv("svg", {
       viewBox: `0 0 ${W} ${H}`,
@@ -164,23 +177,19 @@ const AssetsReport = (ctx, S) => {
       sv("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "base" : "grid" }, svg);
       sv("text", { x: pad.l - 6, y: y(v) + 4, class: "ytick" }, svg).textContent = compact(v);
     }
-    // X 軸: 每個月初
-    let lastLabelX = -1e9;
+    // X 軸: 每個點(太擠時跳著標)
+    const every = Math.ceil(pts.length / Math.max(1, Math.floor((W - pad.l) / 42)));
     pts.forEach((p, i) => {
-      const isMonth = i === 0 || p.d.slice(0, 7) !== pts[i - 1].d.slice(0, 7);
-      if (!isMonth) return;
-      const px = x(i);
-      if (px - lastLabelX < 46) return;
-      lastLabelX = px;
+      if (i % every) return;
       const m = Number(p.d.slice(5, 7));
-      sv("text", { x: px, y: H - 6, class: "xtick" }, svg).textContent = m === 1 || i === 0 ? `${p.d.slice(2, 4)}/${m}` : `${m}月`;
+      sv("text", { x: x(i), y: H - 6, class: "xtick" }, svg).textContent = yearly ? p.d.slice(0, 4) : m === 1 || i === 0 ? `${p.d.slice(2, 4)}/${m}` : `${m}月`;
     });
     const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
     const base = y(Math.max(lo, Math.min(0, hi)));
     sv("path", { d: `${line}L${x(pts.length - 1).toFixed(1)},${base}L${x(0).toFixed(1)},${base}Z`, class: "area" }, svg);
     sv("path", { d: line, class: "line" }, svg);
-    const end = sv("circle", { cx: x(pts.length - 1), cy: y(last.v), r: 4, class: "dot" }, svg);
-    end.setAttribute("aria-hidden", "true");
+    // 每個月(年)一個點
+    pts.forEach((p, i) => sv("circle", { cx: x(i), cy: y(p.v), r: pts.length > 40 ? 2 : 3, class: "dot" }, svg).setAttribute("aria-hidden", "true"));
     // 十字線
     const cross = sv("line", { y1: pad.t, y2: H - pad.b, class: "cross", visibility: "hidden" }, svg);
     const hot = sv("circle", { r: 4.5, class: "dot", visibility: "hidden" }, svg);
@@ -188,7 +197,7 @@ const AssetsReport = (ctx, S) => {
     const move = (ev) => {
       const r = svg.getBoundingClientRect();
       const px = ((ev.clientX - r.left) / r.width) * W;
-      const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - pad.l) / (W - pad.l - pad.r)) * (pts.length - 1))));
+      const i = Math.max(0, Math.min(pts.length - 1, Math.floor((px - pad.l) / slot)));
       const p = pts[i];
       cross.setAttribute("x1", x(i));
       cross.setAttribute("x2", x(i));
@@ -196,7 +205,10 @@ const AssetsReport = (ctx, S) => {
       hot.setAttribute("cx", x(i));
       hot.setAttribute("cy", y(p.v));
       hot.setAttribute("visibility", "visible");
-      const rows = [[`${SCOPE_NAME[S.repScope]} · ${p.d}`, money(p.v, "TWD")]];
+      // 還沒過完的月(年)是今天的值
+      const done = p !== last;
+      const when = yearly ? `${p.d.slice(0, 4)} 年${done ? "底" : ` (到 ${md(p.d)})`}` : `${Number(p.d.slice(0, 4))} 年 ${Number(p.d.slice(5, 7))} 月${done ? "底" : ` (到 ${md(p.d)})`}`;
+      const rows = [[`${SCOPE_NAME[S.repScope]} · ${when}`, money(p.v, "TWD")]];
       if (S.rep.accounts.length > 1) S.rep.accounts.forEach((a, k) => rows.push([a.name, money(p.acc[k], "TWD")]));
       showTip(ev.clientX, ev.clientY, rows);
     };

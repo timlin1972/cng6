@@ -241,14 +241,27 @@ pub(super) fn build(
         .flat_map(|(i, a)| a.wallets.iter().map(move |w| (i, a, w)))
         .map(|(i, a, w)| (i, Series::new(a, w, &st.txns)))
         .collect();
+    // 取樣的日子(太長時跳著取), 加上每個月的最後一天(網頁按月、按年畫時用月底的值), 最後是今天
     let days = (today_d - from).num_days().max(0) as usize + 1;
     let step = days.div_ceil(MAX_POINTS).max(1);
+    let mut dates: Vec<chrono::NaiveDate> =
+        (0..days).step_by(step).map(|i| from + chrono::Days::new(i as u64)).collect();
+    let mut m = from.with_day_first();
+    while let Some(next) = m.checked_add_months(chrono::Months::new(1)) {
+        let end = next.pred_opt().unwrap_or(next);
+        if end >= today_d {
+            break;
+        }
+        if end >= from {
+            dates.push(end);
+        }
+        m = next;
+    }
+    dates.push(today_d);
+    dates.sort();
+    dates.dedup();
     let mut trend = Vec::new();
-    let mut i = 0;
-    loop {
-        let d = from + chrono::Days::new(i as u64);
-        let last = d >= today_d;
-        let d = if last { today_d } else { d };
+    for d in dates {
         let ds = fmt(d);
         let mut acc = vec![0.0; accs.len()];
         for (ai, s) in &series {
@@ -261,10 +274,6 @@ pub(super) fn build(
         }
         let v = r2(acc.iter().sum());
         trend.push(Point { d: ds, v, acc: acc.into_iter().map(r2).collect() });
-        if last {
-            break;
-        }
-        i += step;
     }
 
     Report {
@@ -422,8 +431,14 @@ mod tests {
     fn long_range_is_sampled() {
         let st = store();
         let r = build(&st, &History::new(), &BTreeMap::new(), "", "a", 0, "2029-12-31", &|_, _| 0.0);
-        assert!(r.trend.len() <= MAX_POINTS + 1);
+        // 取樣的點 + 每個月底(2026-10 ~ 2029-11 共 38 個) + 今天
+        assert!(r.trend.len() <= MAX_POINTS + 38 + 1);
         assert_eq!(r.trend.last().unwrap().d, "2029-12-31");
+        // 每個月底都有, 而且照日期排
+        for m in ["2026-10-31", "2027-02-28", "2028-02-29", "2029-11-30"] {
+            assert!(r.trend.iter().any(|p| p.d == m), "{m}");
+        }
+        assert!(r.trend.windows(2).all(|w| w[0].d < w[1].d));
         assert_eq!(months_back(parse("2026-03-15").unwrap(), 6), parse("2025-10-01").unwrap());
     }
 

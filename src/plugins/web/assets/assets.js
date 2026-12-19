@@ -11,7 +11,7 @@
 // - 信用卡: 欠款記成負的(總資產自動扣掉); 顯示上期帳單、已繳、剩下應繳、離繳款截止日幾天;
 //   「繳卡費」用轉帳從銀行帳戶付
 // - 外幣用每天的匯率換成台幣, 算總資產
-// - 「收支統計」: 總資產走勢、每月或每年的收入與支出、分類排行(點分類看是哪些交易)
+// - 「收支統計」: 總資產走勢(每月底或每年底一個點)、每月或每年的收入與支出、分類排行(點分類看是哪些交易)
 "use strict";
 
 const AssetsApp = (() => {
@@ -59,7 +59,10 @@ const AssetsApp = (() => {
             <select class="at-racc"></select>
           </div>
           <section class="at-card">
-            <div class="at-card-head"><h3 class="at-trend-title">總資產</h3><span class="at-hero"></span><span class="at-delta"></span></div>
+            <div class="at-card-head">
+              <h3 class="at-trend-title">總資產</h3><span class="at-hero"></span><span class="at-delta"></span>
+              <div class="at-seg at-scale"><button type="button" data-s="month" class="on">月</button><button type="button" data-s="year">年</button></div>
+            </div>
             <div class="at-chart at-trend"></div>
           </section>
           <section class="at-card">
@@ -140,7 +143,7 @@ const AssetsApp = (() => {
     let rep = null;
     let repMonth = "";
     let repKind = "out";
-    /** 收支圖表的單位: "month"(預設) 或 "year" */
+    /** 走勢和收支圖表的單位: "month"(預設) 或 "year" */
     let repScale = "month";
     /** 統計範圍: ""(總資產)、"life"(生活資產: 證券以外)、"stock"(證券資產: 證券帳戶與對應的銀行帳戶) */
     let repScope = "";
@@ -1400,7 +1403,8 @@ const AssetsApp = (() => {
         (b.onclick = () => {
           if (repScale === b.dataset.s) return;
           repScale = b.dataset.s;
-          root.querySelectorAll(".at-scale button").forEach((x) => x.classList.toggle("on", x === b));
+          // 走勢和收支兩張圖的切換是同一個設定
+          root.querySelectorAll(".at-scale button").forEach((x) => x.classList.toggle("on", x.dataset.s === repScale));
           repMonth = "";
           repCat = "";
           $(".at-rrange").value = repScale === "year" ? "0" : "12";
