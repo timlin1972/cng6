@@ -7,9 +7,42 @@
 // - 掃描加入: 用相機掃紙本電子發票左邊的 QR code, 讀出號碼、日期、金額、賣方統編, 確認後加入
 //   (解碼用內嵌的 zxing-wasm: 熱感紙印得糊、QR code 又密, 瀏覽器內建的和 jsQR 常常解不出來;
 //   相機不能用時可以拍照 / 選照片)
+// - 手機條碼(載具): 設定 invoice.carrier 後, 最上面直接顯示條碼(Code 39), 結帳時給店員掃
 "use strict";
 
 const InvoiceApp = (() => {
+  // Code 39: 每個字 9 條(黑白交錯, 黑開頭), 1 是寬的; 字和字中間一條窄的白
+  const C39 = {
+    0: "000110100", 1: "100100001", 2: "001100001", 3: "101100000", 4: "000110001",
+    5: "100110000", 6: "001110000", 7: "000100101", 8: "100100100", 9: "001100100",
+    A: "100001001", B: "001001001", C: "101001000", D: "000011001", E: "100011000",
+    F: "001011000", G: "000001101", H: "100001100", I: "001001100", J: "000011100",
+    K: "100000011", L: "001000011", M: "101000010", N: "000010011", O: "100010010",
+    P: "001010010", Q: "000000111", R: "100000110", S: "001000110", T: "000010110",
+    U: "110000001", V: "011000001", W: "111000000", X: "010010001", Y: "110010000",
+    Z: "011010000", "-": "010000101", ".": "110000100", " ": "011000100", "*": "010010100",
+    $: "010101000", "/": "010100010", "+": "010001010", "%": "000101010",
+  };
+  /** Code 39 條碼的 SVG(前後加 * 起訖; 寬條 3 倍, 左右留 10 倍的空白) */
+  function code39Svg(text) {
+    const WIDE = 3;
+    const QUIET = 10;
+    let x = QUIET;
+    let bars = "";
+    for (const ch of `*${text}*`) {
+      const pat = C39[ch];
+      if (!pat) throw new Error(`條碼不能有 '${ch}'`);
+      for (let i = 0; i < 9; i++) {
+        const w = pat[i] === "1" ? WIDE : 1;
+        if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${w}" height="40"/>`;
+        x += w;
+      }
+      x += 1;
+    }
+    const W = x - 1 + QUIET;
+    return `<svg viewBox="0 0 ${W} 40" preserveAspectRatio="none" role="img" aria-label="手機條碼 ${text}"><rect width="${W}" height="40" fill="#fff"/><g fill="#000">${bars}</g></svg>`;
+  }
+
   const money = (n) => Number(n || 0).toLocaleString("en-US");
   const fmtNo = (n) => `${n.slice(0, 2)}-${n.slice(2)}`;
   const md = (s) => {
@@ -114,6 +147,7 @@ const InvoiceApp = (() => {
     const root = h("div", "iv-root");
     root.dataset.device = device;
     root.innerHTML = `
+      <div class="iv-carrier" hidden></div>
       <div class="iv-top">
         <div class="iv-sum"></div>
         <div class="iv-actions">
@@ -230,8 +264,26 @@ const InvoiceApp = (() => {
     }
 
     // ---- 清單 ----
+    /** 手機條碼: 有設定就直接顯示條碼; 沒有就一行提示 */
+    let carrierShown = null;
+    function renderCarrier() {
+      const c = data.carrier || "";
+      if (c === carrierShown) return;
+      carrierShown = c;
+      const box = $(".iv-carrier");
+      box.hidden = false;
+      box.classList.toggle("none", !c);
+      if (!c) {
+        box.textContent = "手機條碼: 在「設定」的 invoice.carrier 填入(例如 /ABC1234), 這裡就會顯示條碼";
+        return;
+      }
+      box.innerHTML = `<div class="iv-bar">${code39Svg(c)}</div><div class="iv-code"></div>`;
+      box.querySelector(".iv-code").textContent = c;
+    }
+
     function render() {
       if (!data) return;
+      renderCarrier();
       renderTop();
       listEl.replaceChildren();
       if (filter === "unknown") return renderUnknown();
@@ -639,7 +691,7 @@ const InvoiceApp = (() => {
     };
   }
 
-  return { mount, parseInvoiceQR };
+  return { mount, parseInvoiceQR, code39Svg };
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("invoice", InvoiceApp);

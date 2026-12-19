@@ -7,6 +7,7 @@
 //! - 中獎的自動加到待辦清單(高優先, 到期日是領獎期限); 待辦打勾 = 已領取, 反過來也一樣
 //! - 找不到號碼但看起來是發票的信另外列出, 可以手動加入或標成「不是發票」
 //! - 資料存在 invoices.json(不進 Git)
+//! - 設定 invoice.carrier 是手機條碼(載具), 網頁上可以叫出條碼給店員掃
 
 pub mod lottery;
 pub mod parse;
@@ -163,6 +164,8 @@ struct Inner {
     retry: AtomicBool,
     logs: Mutex<Vec<(bool, String)>>,
     started: AtomicBool,
+    /// 手機條碼(載具), 例如 /ABC1234; 空的是沒設定
+    carrier: Mutex<String>,
 }
 
 /// 和網頁伺服器共用的狀態
@@ -171,6 +174,22 @@ pub struct Shared {
     inner: Arc<Inner>,
     mail: mail::Shared,
     todo: todo::Shared,
+}
+
+/// 手機條碼: 「/」加 7 個字元(數字、大寫英文、. + -); 小寫轉大寫, 空的表示不用
+pub fn parse_carrier(v: &str) -> Result<String, String> {
+    let v = v.trim().to_uppercase();
+    if v.is_empty() {
+        return Ok(v);
+    }
+    let ok = v.len() == 8
+        && v.starts_with('/')
+        && v[1..].chars().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase() || matches!(c, '.' | '+' | '-'));
+    if ok {
+        Ok(v)
+    } else {
+        Err(format!("手機條碼的格式是「/」加 7 個字元(數字、英文、. + -), 例如 /ABC1234, 不是 '{v}'"))
+    }
 }
 
 fn today() -> NaiveDate {
@@ -223,6 +242,7 @@ impl Shared {
                 retry: AtomicBool::new(false),
                 logs: Mutex::new(Vec::new()),
                 started: AtomicBool::new(false),
+                carrier: Mutex::new(String::new()),
             }),
             mail,
             todo,
@@ -234,6 +254,11 @@ impl Shared {
             }
         }));
         me
+    }
+
+    /// 手機條碼(沒設定是空的)
+    pub fn carrier(&self) -> String {
+        self.inner.carrier.lock().unwrap().clone()
     }
 
     fn log(&self, warn: bool, text: impl Into<String>) {
@@ -1025,6 +1050,20 @@ impl Plugin for Invoice {
         }
     }
 
+    fn settings(&self) -> Vec<(&str, &str, String)> {
+        vec![("carrier", "手機條碼(載具), 例如 /ABC1234; 發票 App 可以叫出條碼給店員掃", String::new())]
+    }
+
+    fn apply_setting(&mut self, key: &str, value: &str) -> Result<(), String> {
+        match key {
+            "carrier" => {
+                *self.shared.inner.carrier.lock().unwrap() = parse_carrier(value)?;
+                Ok(())
+            }
+            _ => Err(format!("不支援的設定 '{key}'")),
+        }
+    }
+
     fn web_meta(&self) -> Option<WebMeta> {
         Some(WebMeta::new("發票", "invoice", "green"))
     }
@@ -1064,6 +1103,18 @@ impl Plugin for Invoice {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn carrier_format() {
+        assert_eq!(super::parse_carrier(" /abc1234 ").unwrap(), "/ABC1234");
+        assert_eq!(super::parse_carrier("/A.+-123").unwrap(), "/A.+-123");
+        assert_eq!(super::parse_carrier("").unwrap(), "");
+        assert!(super::parse_carrier("ABC12345").is_err());
+        assert!(super::parse_carrier("/ABC123").is_err());
+        assert!(super::parse_carrier("/ABC12345").is_err());
+        assert!(super::parse_carrier("/ABC 123").is_err());
+        assert!(super::parse_carrier("/ABC中12").is_err());
+    }
+
     use super::*;
 
     fn rec(number: &str, period: &str) -> Record {
