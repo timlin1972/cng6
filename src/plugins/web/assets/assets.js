@@ -11,7 +11,7 @@
 // - 信用卡: 欠款記成負的(總資產自動扣掉); 顯示上期帳單、已繳、剩下應繳、離繳款截止日幾天;
 //   「繳卡費」用轉帳從銀行帳戶付
 // - 外幣用每天的匯率換成台幣, 算總資產
-// - 「收支統計」: 總資產走勢、每月收入與支出、分類排行(點分類看是哪些交易)
+// - 「收支統計」: 總資產走勢、每月或每年的收入與支出、分類排行(點分類看是哪些交易)
 "use strict";
 
 const AssetsApp = (() => {
@@ -64,7 +64,8 @@ const AssetsApp = (() => {
           </section>
           <section class="at-card">
             <div class="at-card-head">
-              <h3>每月收支</h3>
+              <h3 class="at-bars-title">每月收支</h3>
+              <div class="at-seg at-scale"><button type="button" data-s="month" class="on">月</button><button type="button" data-s="year">年</button></div>
               <span class="at-legend"><span><i class="kc-in"></i>收入</span><span><i class="kc-out"></i>支出</span></span>
               <button class="at-link at-rtable-btn" type="button">表格</button>
             </div>
@@ -74,7 +75,7 @@ const AssetsApp = (() => {
           <section class="at-card">
             <div class="at-card-head">
               <h3 class="at-cat-title">分類</h3>
-              <div class="at-seg"><button type="button" data-k="out" class="on">支出</button><button type="button" data-k="in">收入</button></div>
+              <div class="at-seg at-kseg"><button type="button" data-k="out" class="on">支出</button><button type="button" data-k="in">收入</button></div>
             </div>
             <div class="at-cats"></div>
             <div class="at-crows-list"></div>
@@ -139,6 +140,8 @@ const AssetsApp = (() => {
     let rep = null;
     let repMonth = "";
     let repKind = "out";
+    /** 收支圖表的單位: "month"(預設) 或 "year" */
+    let repScale = "month";
     /** 統計範圍: ""(總資產)、"life"(生活資產: 證券以外)、"stock"(證券資產: 證券帳戶與對應的銀行帳戶) */
     let repScope = "";
     const SCOPE_NAME = { "": "總資產", life: "生活資產", stock: "證券資產" };
@@ -163,6 +166,9 @@ const AssetsApp = (() => {
         },
         get repKind() {
           return repKind;
+        },
+        get repScale() {
+          return repScale;
         },
         get repScope() {
           return repScope;
@@ -1379,13 +1385,26 @@ const AssetsApp = (() => {
           loadReport().catch((e) => toast(e.message, false));
         }),
     );
-    root.querySelectorAll(".at-seg button").forEach(
+    root.querySelectorAll(".at-kseg button").forEach(
       (b) =>
         (b.onclick = () => {
           repKind = b.dataset.k;
           repCat = "";
-          root.querySelectorAll(".at-seg button").forEach((x) => x.classList.toggle("on", x === b));
+          root.querySelectorAll(".at-kseg button").forEach((x) => x.classList.toggle("on", x === b));
           paintCats();
+        }),
+    );
+    // 月 / 年: 換成年時, 範圍是「近 N 個月」的改成全部(不然只有一兩年, 頭尾還不完整); 換回月時回到近 12 個月
+    root.querySelectorAll(".at-scale button").forEach(
+      (b) =>
+        (b.onclick = () => {
+          if (repScale === b.dataset.s) return;
+          repScale = b.dataset.s;
+          root.querySelectorAll(".at-scale button").forEach((x) => x.classList.toggle("on", x === b));
+          repMonth = "";
+          repCat = "";
+          $(".at-rrange").value = repScale === "year" ? "0" : "12";
+          loadReport().catch((e) => toast(e.message, false));
         }),
     );
     new ResizeObserver(() => {

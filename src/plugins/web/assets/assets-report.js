@@ -1,4 +1,4 @@
-// 收支統計: 總資產走勢、每月收支、分類排行
+// 收支統計: 總資產走勢、每月或每年收支、分類排行
 // (從 assets.js 的 mount() 拆出來; ctx 是 mount 裡的常數與函式, S 是 mount 裡會變的狀態)
 "use strict";
 
@@ -55,6 +55,35 @@ const AssetsReport = (ctx, S) => {
   // 手機點了月份後不會有 pointerleave: 點到圖表以外的地方就收起來
   root.addEventListener("pointerdown", (e) => !e.target.closest(".at-chart") && hideTip());
 
+  /**
+   * 圖表、表格、分類用的期間: 每月就是伺服器給的; 每年把同一年的月份加起來
+   * (key 是 "YYYY-MM" 或 "YYYY", 查某期間的交易時當 month 送出; first/last 是有算到的月份, 頭尾不滿一年時提示)
+   */
+  function periods() {
+    const ms = S.rep.months;
+    if (S.repScale !== "year") return ms;
+    const by = new Map();
+    for (const m of ms) {
+      const y = m.month.slice(0, 4);
+      let p = by.get(y);
+      if (!p) by.set(y, (p = { month: y, income: 0, expense: 0, inc: {}, exp: {}, first: m.month, last: m.month }));
+      p.income += m.income;
+      p.expense += m.expense;
+      for (const [k, v] of Object.entries(m.inc)) p.inc[k] = (p.inc[k] || 0) + v;
+      for (const [k, v] of Object.entries(m.exp)) p.exp[k] = (p.exp[k] || 0) + v;
+      p.last = m.month;
+    }
+    return [...by.values()];
+  }
+  /** 期間的名稱: 2026 年 3 月 / 2026 年(不滿一年時加上算到的月份) */
+  function periodName(p) {
+    const y = Number(p.month.slice(0, 4));
+    if (p.month.length > 4) return `${y} 年 ${Number(p.month.slice(5, 7))} 月`;
+    const a = Number(p.first.slice(5, 7));
+    const b = Number(p.last.slice(5, 7));
+    return a === 1 && b === 12 ? `${y} 年` : `${y} 年 (${a}–${b} 月)`;
+  }
+
   function openReport() {
     S.view = "report";
     S.sel = mobile ? "" : S.sel;
@@ -76,7 +105,8 @@ const AssetsReport = (ctx, S) => {
       ra.value = "";
     }
     $(".at-trend-title").textContent = SCOPE_NAME[S.repScope];
-    if (S.repMonth && !S.rep.months.some((m) => m.month === S.repMonth)) S.repMonth = "";
+    if (S.repMonth && !periods().some((m) => m.month === S.repMonth)) S.repMonth = "";
+    $(".at-bars-title").textContent = S.repScale === "year" ? "每年收支" : "每月收支";
     S.repCat = "";
     paintTrend();
     paintBars();
@@ -183,7 +213,8 @@ const AssetsReport = (ctx, S) => {
   function paintBars() {
     const box = $(".at-bars");
     box.replaceChildren();
-    const ms = S.rep.months;
+    const ms = periods();
+    const yearly = S.repScale === "year";
     if (!ms.length) return;
     const W = Math.max(280, box.clientWidth);
     const H = mobile ? 190 : 220;
@@ -194,7 +225,7 @@ const AssetsReport = (ctx, S) => {
     const y = (v) => pad.t + (1 - Math.max(0, v) / hi) * (H - pad.t - pad.b);
     const slot = (W - pad.l - pad.r) / ms.length;
     const bw = Math.max(3, Math.min(22, (slot - 8) / 2 - 1));
-    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "at-svg", role: "img", "aria-label": "每月收入與支出" });
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "at-svg", role: "img", "aria-label": yearly ? "每年收入與支出" : "每月收入與支出" });
     for (const v of tk) {
       sv("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "base" : "grid" }, svg);
       sv("text", { x: pad.l - 6, y: y(v) + 4, class: "ytick" }, svg).textContent = compact(v);
@@ -222,12 +253,15 @@ const AssetsReport = (ctx, S) => {
       bar(g, cx + 1, m.expense, "out");
       if (i % every === 0 || m.month === S.repMonth) {
         const mm = Number(m.month.slice(5, 7));
-        sv("text", { x: cx, y: H - 6, class: "xtick" + (m.month === S.repMonth ? " on" : "") }, svg).textContent =
-          mm === 1 || i === 0 ? `${m.month.slice(2, 4)}/${mm}` : `${mm}月`;
+        sv("text", { x: cx, y: H - 6, class: "xtick" + (m.month === S.repMonth ? " on" : "") }, svg).textContent = yearly
+          ? m.month
+          : mm === 1 || i === 0
+            ? `${m.month.slice(2, 4)}/${mm}`
+            : `${mm}月`;
       }
       const show = (ev) =>
         showTip(ev.clientX, ev.clientY, [
-          [`收入 · ${m.month.replace("-", " 年 ")} 月`, money(m.income, "TWD"), "in"],
+          [`收入 · ${periodName(m)}`, money(m.income, "TWD"), "in"],
           ["支出", money(m.expense, "TWD"), "out"],
           ["結餘", money(m.income - m.expense, "TWD", { plus: true })],
         ]);
@@ -242,7 +276,7 @@ const AssetsReport = (ctx, S) => {
       });
     });
     box.append(svg);
-    box.append(h("div", "at-hint", "點一個月份看那個月的分類; 再點一次看整段期間。"));
+    box.append(h("div", "at-hint", yearly ? "點一年看那一年的分類; 再點一次看整段期間。" : "點一個月份看那個月的分類; 再點一次看整段期間。"));
   }
 
   function paintTable() {
@@ -250,16 +284,17 @@ const AssetsReport = (ctx, S) => {
     t.replaceChildren();
     const table = h("table");
     const head = h("tr");
-    for (const c of ["月份", "收入", "支出", "結餘"]) head.append(h("th", null, c));
+    const yearly = S.repScale === "year";
+    for (const c of [yearly ? "年" : "月份", "收入", "支出", "結餘"]) head.append(h("th", null, c));
     table.append(head);
     let ti = 0;
     let te = 0;
-    for (const m of [...S.rep.months].reverse()) {
+    for (const m of [...periods()].reverse()) {
       ti += m.income;
       te += m.expense;
       const r = h("tr");
       r.append(
-        h("td", null, m.month),
+        h("td", null, yearly ? periodName(m).replace(" 年", "") : m.month),
         h("td", null, money(m.income, "")),
         h("td", null, money(m.expense, "")),
         h("td", m.income - m.expense < 0 ? "neg" : "", money(m.income - m.expense, "", { plus: true })),
@@ -281,14 +316,15 @@ const AssetsReport = (ctx, S) => {
     const box = $(".at-cats");
     box.replaceChildren();
     $(".at-crows-list").replaceChildren();
-    const ms = S.repMonth ? S.rep.months.filter((m) => m.month === S.repMonth) : S.rep.months;
+    const all = periods();
+    const ms = S.repMonth ? all.filter((m) => m.month === S.repMonth) : all;
     const sum = {};
     for (const m of ms) for (const [k, v] of Object.entries(S.repKind === "in" ? m.inc : m.exp)) sum[k] = (sum[k] || 0) + v;
     const list = Object.entries(sum)
       .filter(([, v]) => Math.abs(v) >= 0.005)
       .sort((a, b) => b[1] - a[1]);
     const total = list.reduce((s, [, v]) => s + v, 0);
-    const when = S.repMonth ? `${Number(S.repMonth.slice(0, 4))} 年 ${Number(S.repMonth.slice(5, 7))} 月` : "整段期間";
+    const when = S.repMonth && ms.length ? periodName(ms[0]) : "整段期間";
     $(".at-cat-title").textContent = `分類 · ${when}`;
     if (!list.length) {
       box.append(h("div", "at-none", S.repKind === "in" ? "這段期間沒有收入" : "這段期間沒有支出"));
