@@ -7,7 +7,8 @@
 // - 全部在瀏覽器裡處理, 照片不會上傳(除非按「傳到互傳」)
 //
 // 偵測四邊(detectQuad): 模糊 → R、G、B 各自的 Sobel 邊緣取最強的(藍色證件放在咖啡色桌上, 灰階幾乎一樣亮) → 依邊緣方向投票的霍夫轉換找直線 →
-// 兩組大致平行的線圍成的四邊形中, 四條邊上邊緣最完整、面積夠大的那個
+// 兩組大致平行的線圍成的四邊形中, 四條邊上邊緣最完整(最弱的那條邊最要緊)、面積夠大,
+// 而且邊到角落就停了的那個(延長線上還有邊緣的, 多半是桌緣、墊子這些背景的長線湊出來的角)
 "use strict";
 
 const DocScan = (() => {
@@ -231,8 +232,8 @@ const DocScan = (() => {
     return true;
   }
 
-  /** 一條邊上有邊緣的比例(在加粗的邊緣圖上取樣) */
-  function support(thick, w, h, a, b) {
+  /** 一條邊上有邊緣的比例(在加粗的邊緣圖上取樣); 一半以上在畫面外時: 回傳 outside(預設 0) */
+  function support(thick, w, h, a, b, outside = 0) {
     const n = Math.max(8, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
     let hit = 0;
     let all = 0;
@@ -244,7 +245,7 @@ const DocScan = (() => {
       all++;
       hit += thick[y * w + x];
     }
-    return all >= n * 0.5 ? hit / all : 0;
+    return all >= n * 0.5 ? hit / all : outside;
   }
 
   /**
@@ -288,9 +289,25 @@ const DocScan = (() => {
         if (!ok) continue;
         const s = [0, 1, 2, 3].map((k) => support(thick, w, h, quad[k], quad[(k + 1) % 4]));
         const minS = Math.min(...s);
-        if (minS < 0.45) continue;
-        // 邊緣越完整越好, 大一點的比較可能是整張文件(而不是文件裡的表格)
-        const score = (s.reduce((x, y) => x + y, 0) / 4) * (0.6 + 0.4 * minS) * (0.55 + 0.45 * Math.sqrt(area));
+        // 有一條邊只有一半左右是邊緣的, 多半是背景的線(桌緣、墊子)湊出來的
+        if (minS < 0.55) continue;
+        // 延長線: 每條邊兩端各往外 20%, 上面的邊緣; 在畫面外的看不到, 不算(不能當成乾淨的)
+        const exts = [];
+        for (let k = 0; k < 4; k++) {
+          const a = quad[k];
+          const b = quad[(k + 1) % 4];
+          const dx = (b[0] - a[0]) * 0.2;
+          const dy = (b[1] - a[1]) * 0.2;
+          exts.push(support(thick, w, h, [b[0] + dx * 0.15, b[1] + dy * 0.15], [b[0] + dx, b[1] + dy], -1));
+          exts.push(support(thick, w, h, [a[0] - dx * 0.15, a[1] - dy * 0.15], [a[0] - dx, a[1] - dy], -1));
+        }
+        const seen = exts.filter((v) => v >= 0);
+        const ext = seen.length ? seen.reduce((x, y) => x + y, 0) / seen.length : 0;
+        // 邊緣越完整越好, 最弱的那條邊直接乘上去(一條邊很弱就大扣分); 延長線上有邊緣的扣分;
+        // 大一點的比較可能是整張文件(而不是文件裡的表格)
+        // 角落在畫面外的打折: 拍文件時通常整張都在畫面裡, 畫面外的角多半是背景的長線交出來的
+        const out = quad.some(([x, y]) => x < 0 || y < 0 || x > w || y > h) ? 0.8 : 1;
+        const score = (s.reduce((x, y) => x + y, 0) / 4) * minS * (1 - 0.6 * ext) * out * (0.55 + 0.45 * Math.sqrt(area));
         if (!best || score > best.score) best = { quad, score };
       }
     }
@@ -725,7 +742,9 @@ const DocScan = (() => {
             const now = Date.now();
             if (r) {
               lastHit = now;
-              smooth = smooth ? smooth.map((p, i) => [p[0] * 0.5 + r.quad[i][0] * 0.5, p[1] * 0.5 + r.quad[i][1] * 0.5]) : r.quad;
+              // 和上一個差不多才平均(框不要一直跳); 差很多(換成別的東西)就直接換, 不然會平均出不存在的角
+              const near = smooth && smooth.every((p, i) => Math.hypot(p[0] - r.quad[i][0], p[1] - r.quad[i][1]) < Math.min(vw, vh) * 0.08);
+              smooth = near ? smooth.map((p, i) => [p[0] * 0.5 + r.quad[i][0] * 0.5, p[1] * 0.5 + r.quad[i][1] * 0.5]) : r.quad;
             } else if (now - lastHit > 800) smooth = null;
             current = smooth;
             const cw = overlay.clientWidth;
