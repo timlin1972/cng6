@@ -4,6 +4,8 @@
 // - 點寄件者或主旨打開那封信(郵件 App); 沒中獎、已過期的可以把信刪掉(移到 Gmail 垃圾桶)
 // - 每期可以一次刪掉全部沒中獎的
 // - 找不到號碼的信另外列出: 打開來看, 手動加入號碼, 或標成「不是發票」
+// - 掃描加入: 用相機掃紙本電子發票左邊的 QR code, 讀出號碼、日期、金額、賣方統編, 確認後加入
+//   (有 BarcodeDetector 就用它; iPhone 的 Safari 沒有, 改用內嵌的 jsQR; 相機不能用時可以拍照 / 選照片)
 "use strict";
 
 const InvoiceApp = (() => {
@@ -35,6 +37,63 @@ const InvoiceApp = (() => {
     ["unknown", "找不到號碼"],
   ];
 
+  /**
+   * 電子發票左邊的 QR code(財政部格式, 前 77 碼固定):
+   * 發票號碼 10 · 民國年月日 7 · 隨機碼 4 · 銷售額(未稅) 8 碼 16 進位 · 總計(含稅) 8 碼 16 進位
+   * · 買方統編 8 · 賣方統編 8 · 加密驗證 24, 後面是 ":" 分開的品項
+   * 右邊那個(** 開頭)只有品項, 回傳 null
+   */
+  function parseInvoiceQR(text) {
+    const m = /^([A-Z]{2}\d{8})(\d{3})(\d{2})(\d{2})(\d{4})([0-9A-Fa-f]{8})([0-9A-Fa-f]{8})(\d{8})(\d{8})/.exec(String(text || "").trim());
+    if (!m) return null;
+    const [, number, ry, mm, dd, random, , total, buyer, seller] = m;
+    const y = Number(ry) + 1911;
+    const d = new Date(y, Number(mm) - 1, Number(dd));
+    if (d.getMonth() !== Number(mm) - 1 || d.getDate() !== Number(dd)) return null;
+    return {
+      number,
+      date: `${y}-${mm}-${dd}`,
+      random,
+      amount: parseInt(total, 16),
+      buyer: buyer === "00000000" ? "" : buyer,
+      seller,
+    };
+  }
+
+  // jsQR 用到才載入(250 KB)
+  let jsqrLoading = null;
+  function loadJsQR() {
+    if (window.jsQR) return Promise.resolve();
+    jsqrLoading ||= new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = "/invoice/jsqr.js";
+      s.onload = ok;
+      s.onerror = () => {
+        jsqrLoading = null;
+        fail(new Error("無法載入 QR code 解碼程式"));
+      };
+      document.head.append(s);
+    });
+    return jsqrLoading;
+  }
+  /** 解碼器: (畫面 canvas) → 讀到的所有 QR code 文字 */
+  async function qrDecoder() {
+    if ("BarcodeDetector" in window) {
+      try {
+        if ((await BarcodeDetector.getSupportedFormats()).includes("qr_code")) {
+          const det = new BarcodeDetector({ formats: ["qr_code"] });
+          return async (cv) => (await det.detect(cv)).map((b) => b.rawValue);
+        }
+      } catch {}
+    }
+    await loadJsQR();
+    return async (cv) => {
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      const r = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: "attemptBoth" });
+      return r ? [r.data] : [];
+    };
+  }
+
   function openMail(account, msg) {
     if (!msg) return;
     window.MailOpenRequest = { account, id: msg };
@@ -59,7 +118,8 @@ const InvoiceApp = (() => {
         <div class="iv-actions">
           <button class="iv-btn iv-scan" title="檢查新的信">檢查新信</button>
           <button class="iv-btn iv-full" title="全部重新掃描(找到的發票會保留)">全部重新掃描</button>
-          <button class="iv-btn primary iv-add">＋ 手動加入</button>
+          <button class="iv-btn iv-add">＋ 手動加入</button>
+          <button class="iv-btn primary iv-qr" title="用相機掃發票左邊的 QR code">📷 掃描加入</button>
         </div>
       </div>
       <div class="iv-filters"></div>
@@ -129,6 +189,7 @@ const InvoiceApp = (() => {
       toast(parts.join(", "), true, 5000);
     }
     $(".iv-add").onclick = () => manualDialog();
+    $(".iv-qr").onclick = () => scanDialog();
 
     // ---- 摘要與篩選 ----
     function renderTop() {
@@ -366,24 +427,32 @@ const InvoiceApp = (() => {
     }
 
     // ---- 手動加入 ----
-    function manualDialog(from = null) {
+    /** from: 從「找不到號碼」的信加入; scanned: 掃描讀到的(先填好, 確認後加入) */
+    function manualDialog(from = null, scanned = null) {
       overlay.hidden = false;
       const box = h("form", "iv-dialog");
       const d0 = from ? new Date(from.received * 1000) : new Date();
-      const date = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`;
+      const date = scanned ? scanned.date : `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, "0")}-${String(d0.getDate()).padStart(2, "0")}`;
       box.innerHTML = `
-        <h3>手動加入發票</h3>
+        <h3>${scanned ? "掃描到的發票" : "手動加入發票"}</h3>
         <div class="iv-from"></div>
         <label>發票號碼<input name="number" required placeholder="AB-12345678" autocapitalize="characters" autocomplete="off"></label>
         <label>發票日期<input name="date" type="date" required value="${date}"></label>
         <label>金額(選填)<input name="amount" type="number" min="0" inputmode="numeric"></label>
         <label>備註(選填)<input name="note" maxlength="200" placeholder="例如 商店名稱"></label>
         <div class="iv-err" hidden></div>
-        <div class="iv-dbtns"><button type="button" class="iv-btn iv-cancel">取消</button><button type="submit" class="iv-btn primary">加入</button></div>`;
+        <div class="iv-dbtns"><button type="button" class="iv-btn iv-cancel">取消</button>${scanned ? `<button type="submit" class="iv-btn iv-more" value="more">加入, 再掃一張</button>` : ""}<button type="submit" class="iv-btn primary">加入</button></div>`;
       if (from) box.querySelector(".iv-from").textContent = `${from.from} · ${from.subject}`;
+      if (scanned) {
+        box.querySelector('[name="number"]').value = fmtNo(scanned.number);
+        if (scanned.amount) box.querySelector('[name="amount"]').value = scanned.amount;
+        box.querySelector('[name="note"]').value = `統編 ${scanned.seller}`;
+        box.querySelector(".iv-from").textContent = `隨機碼 ${scanned.random}${scanned.buyer ? ` · 買方統編 ${scanned.buyer}` : ""}`;
+      }
       box.querySelector(".iv-cancel").onclick = () => (overlay.hidden = true);
       box.onsubmit = async (e) => {
         e.preventDefault();
+        const again = e.submitter?.value === "more";
         const f = new FormData(box);
         const err = box.querySelector(".iv-err");
         try {
@@ -398,6 +467,7 @@ const InvoiceApp = (() => {
           overlay.hidden = true;
           toast("已加入");
           load();
+          if (again) scanDialog();
         } catch (ex) {
           err.textContent = ex.message;
           err.hidden = false;
@@ -408,7 +478,124 @@ const InvoiceApp = (() => {
       overlay.onclick = (e) => {
         if (e.target === overlay) overlay.hidden = true;
       };
-      box.querySelector('[name="number"]').focus();
+      if (!scanned) box.querySelector('[name="number"]').focus();
+    }
+
+    /** 掃描加入: 相機畫面, 讀到發票左邊的 QR code 就打開確認的對話框 */
+    function scanDialog() {
+      overlay.hidden = false;
+      const box = h("div", "iv-dialog iv-scanbox");
+      box.innerHTML = `
+        <h3>掃描發票</h3>
+        <div class="iv-cam"><video playsinline muted></video><span class="iv-aim"></span></div>
+        <div class="iv-scanmsg">對準發票左邊的 QR code</div>
+        <div class="iv-dbtns">
+          <label class="iv-btn iv-photo">拍照 / 選照片<input type="file" accept="image/*" capture="environment" hidden></label>
+          <button type="button" class="iv-btn iv-cancel">取消</button>
+        </div>`;
+      overlay.replaceChildren(box);
+      const video = box.querySelector("video");
+      const msg = box.querySelector(".iv-scanmsg");
+      const cv = document.createElement("canvas");
+      let stream = null;
+      let stopped = false;
+      let decode = null;
+      let busy = false;
+      let lastRight = 0;
+      const stop = () => {
+        stopped = true;
+        stream?.getTracks().forEach((t) => t.stop());
+        stream = null;
+      };
+      const close = () => {
+        stop();
+        overlay.hidden = true;
+      };
+      box.querySelector(".iv-cancel").onclick = close;
+      overlay.onclick = (e) => {
+        if (e.target === overlay) close();
+      };
+      /** 讀到的文字: 是發票左邊的 QR code 就結束掃描; 回傳是否找到 */
+      const found = (texts) => {
+        for (const t of texts) {
+          const inv = parseInvoiceQR(t);
+          if (inv) {
+            stop();
+            navigator.vibrate?.(80);
+            manualDialog(null, inv);
+            return true;
+          }
+          if (/^\*\*/.test(t)) lastRight = Date.now();
+        }
+        if (Date.now() - lastRight < 1500) msg.textContent = "這是右邊的 QR code(只有品項), 請對準左邊那個";
+        return false;
+      };
+      // 照片: 太大的先縮小(解碼比較快, jsQR 也比較穩)
+      box.querySelector(".iv-photo input").onchange = async (e) => {
+        const file = e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        msg.textContent = "讀取照片中…";
+        try {
+          decode ||= await qrDecoder();
+          const img = await createImageBitmap(file);
+          let hit = false;
+          for (const max of [1600, 1000, 2400]) {
+            const k = Math.min(1, max / Math.max(img.width, img.height));
+            cv.width = Math.round(img.width * k);
+            cv.height = Math.round(img.height * k);
+            cv.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, cv.width, cv.height);
+            if ((hit = found(await decode(cv)))) break;
+          }
+          if (!hit && !stopped) msg.textContent = "照片裡找不到發票的 QR code, 請拍近一點、清楚一點";
+        } catch (ex) {
+          msg.textContent = `讀取失敗: ${ex.message}`;
+        }
+      };
+      (async () => {
+        try {
+          decode = await qrDecoder();
+          if (!navigator.mediaDevices?.getUserMedia) throw new Error("這個瀏覽器不能用相機");
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
+            audio: false,
+          });
+          if (stopped) return stop();
+          video.srcObject = stream;
+          await video.play();
+        } catch (ex) {
+          if (stopped) return;
+          box.querySelector(".iv-cam").hidden = true;
+          msg.textContent = ex.name === "NotAllowedError" ? "沒有相機權限, 可以改用「拍照 / 選照片」" : `相機不能用(${ex.message}), 可以改用「拍照 / 選照片」`;
+          return;
+        }
+        // 每 0.2 秒解一次中間那塊(發票的 QR code 很密, 用原本的解析度)
+        const loop = async () => {
+          if (stopped || closed) return stop();
+          if (!busy && video.videoWidth) {
+            busy = true;
+            const s = Math.min(video.videoWidth, video.videoHeight) * 0.8;
+            cv.width = cv.height = Math.min(1000, Math.round(s));
+            cv.getContext("2d", { willReadFrequently: true }).drawImage(
+              video,
+              (video.videoWidth - s) / 2,
+              (video.videoHeight - s) / 2,
+              s,
+              s,
+              0,
+              0,
+              cv.width,
+              cv.height,
+            );
+            try {
+              found(await decode(cv));
+            } catch {}
+            busy = false;
+          }
+          setTimeout(loop, 200);
+        };
+        loop();
+      })();
     }
 
     async function load() {
@@ -441,7 +628,7 @@ const InvoiceApp = (() => {
     };
   }
 
-  return { mount };
+  return { mount, parseInvoiceQR };
 })();
 
 if (typeof Apps !== "undefined") Apps.registerView("invoice", InvoiceApp);
