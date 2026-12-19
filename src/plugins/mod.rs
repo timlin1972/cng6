@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod claude;
 pub mod cli;
 pub mod cluster;
+pub mod docscan;
 pub mod drop;
 pub mod english;
 pub mod files;

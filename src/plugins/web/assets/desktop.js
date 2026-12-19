@@ -51,6 +51,7 @@ const VIEW_SIZE = {
   english: [1000, 740],
   calc: [320, 500],
   transit: [1080, 720],
+  docscan: [760, 760],
   assets: [1100, 740],
 };
 

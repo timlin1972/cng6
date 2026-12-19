@@ -188,6 +188,8 @@ impl App {
         app.register(Box::new(crate::plugins::calc::Calc));
         // 台北交通: 只有網頁畫面
         app.register(Box::new(crate::plugins::transit::Transit));
+        // 文件掃描: 只有網頁畫面
+        app.register(Box::new(crate::plugins::docscan::DocScan));
         // Claude Code 額度: statusLine 送來的用量, 給 Ulanzi 按鍵讀
         let claude = crate::plugins::claude::Shared::new();
         app.register(Box::new(crate::plugins::claude::Claude::new(claude.clone())));
