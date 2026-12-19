@@ -171,26 +171,10 @@ const CalendarApp = (() => {
         c.classList.toggle("we", d.getDay() === 0 || d.getDay() === 6);
         c.classList.toggle("holiday", holiday);
         c.append(h("span", "ev-num", String(d.getDate())));
-        if (mobile) {
-          const dots = h("span", "ev-dots");
-          for (const e of list.slice(0, 4)) {
-            const dot = h("i");
-            dot.style.background = colorOf(e);
-            dots.append(dot);
-          }
-          c.append(dots);
-        } else {
-          const max = 3;
-          for (const e of list.slice(0, list.length > max ? max - 1 : max)) {
-            const chip = h("span", `ev-chip ${e.all_day ? "allday" : ""} ${e.kind === "todo" ? "todo" : ""}`);
-            chip.style.setProperty("--c", colorOf(e));
-            const time = !e.all_day && e.first !== false ? `${e.start.slice(11, 16)} ` : "";
-            chip.textContent = `${time}${e.title}`;
-            chip.title = `${time}${e.title}`;
-            c.append(chip);
-          }
-          if (list.length > max) c.append(h("span", "ev-more", `還有 ${list.length - (max - 1)} 項`));
-        }
+        // 格子明確放在第幾列第幾欄: 行程長條也放進同一個 grid, 疊在格子上面
+        c.style.gridRow = String(Math.floor(i / 7) + 1);
+        c.style.gridColumn = String((i % 7) + 1);
+        if (list.length) c.title = list.map((e) => e.title).join("\n");
         c.onclick = () => {
           selected = key;
           if (d.getMonth() !== month.getMonth()) {
@@ -201,7 +185,94 @@ const CalendarApp = (() => {
         c.ondblclick = () => !mobile && editEvent(null, key);
         grid.append(c);
       }
+      for (let w = 0; w < 6; w++) grid.append(...weekBars(addDays(start, w * 7), w));
       renderDay();
+    }
+
+    /** 一週最多幾列行程(最後一列在放不下的那天改成「+N」) */
+    const LANES = 3;
+    /**
+     * 一週的行程長條(像 Google 日曆): 跨天的行程是一條橫跨那幾天的長條, 每個行程佔一列;
+     * 長的、全天的排在上面。長條只是畫面, 點下去是點到底下那一天的格子。
+     */
+    function weekBars(ws, w) {
+      const segs = new Map();
+      for (let c = 0; c < 7; c++) {
+        for (const e of byDay.get(ymd(addDays(ws, c))) || []) {
+          const k = `${e.kind}:${e.id}:${e.start}`;
+          const s = segs.get(k);
+          if (s) s.c1 = c;
+          else segs.set(k, { e, c0: c, c1: c });
+        }
+      }
+      const list = [...segs.values()].sort(
+        (a, b) =>
+          b.c1 - b.c0 - (a.c1 - a.c0) ||
+          a.c0 - b.c0 ||
+          Number(!!b.e.all_day) - Number(!!a.e.all_day) ||
+          String(a.e.start).localeCompare(String(b.e.start)) ||
+          a.e.title.localeCompare(b.e.title),
+      );
+      // 每個行程放進最上面一列空著的
+      const used = [];
+      for (const s of list) {
+        let lane = 0;
+        while ((used[lane] ||= Array(7).fill(false)).slice(s.c0, s.c1 + 1).some(Boolean)) lane++;
+        for (let c = s.c0; c <= s.c1; c++) used[lane][c] = true;
+        s.lane = lane;
+      }
+      // 有行程排到 LANES 列以後(畫不出來)的那天, 最後一列改成「+N」(N = 最後一列起的項數)
+      const over = Array(7).fill(false);
+      const hidden = Array(7).fill(0);
+      for (const s of list) {
+        for (let c = s.c0; c <= s.c1; c++) {
+          if (s.lane >= LANES) over[c] = true;
+          if (s.lane >= LANES - 1) hidden[c]++;
+        }
+      }
+      const out = [];
+      const bar = (s, c0, c1) => {
+        const e = s.e;
+        const b = h("span", `ev-bar ${e.all_day || c1 > c0 ? "allday" : ""} ${e.kind === "todo" ? "todo" : ""}`);
+        b.classList.toggle("cont-l", ymd(addDays(ws, c0)) !== String(e.start).slice(0, 10));
+        b.classList.toggle("cont-r", c1 === 6 && e.end && ymd(addDays(ws, 6)) < String(e.end).slice(0, 10));
+        b.style.setProperty("--c", colorOf(e));
+        b.style.setProperty("--lane", s.lane);
+        b.style.gridRow = String(w + 1);
+        b.style.gridColumn = `${c0 + 1} / span ${c1 - c0 + 1}`;
+        const time = !mobile && !e.all_day && e.first !== false ? `${e.start.slice(11, 16)} ` : "";
+        b.textContent = `${time}${e.title}`;
+        out.push(b);
+      };
+      for (const s of list) {
+        if (s.lane < LANES - 1) {
+          bar(s, s.c0, s.c1);
+          continue;
+        }
+        // 畫不出來的列: 算進那幾天的 +N
+        if (s.lane >= LANES) continue;
+        // 最後一列: 遇到放不下的日子就斷開, 那幾天改成 +N
+        let c = s.c0;
+        while (c <= s.c1) {
+          if (over[c]) {
+            c++;
+            continue;
+          }
+          let c1 = c;
+          while (c1 + 1 <= s.c1 && !over[c1 + 1]) c1++;
+          bar(s, c, c1);
+          c = c1 + 1;
+        }
+      }
+      over.forEach((o, c) => {
+        if (!o) return;
+        const m = h("span", "ev-bar ev-more", mobile ? `+${hidden[c]}` : `還有 ${hidden[c]} 項`);
+        m.style.setProperty("--lane", LANES - 1);
+        m.style.gridRow = String(w + 1);
+        m.style.gridColumn = String(c + 1);
+        out.push(m);
+      });
+      return out;
     }
 
     function renderDay() {
