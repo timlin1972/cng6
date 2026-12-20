@@ -579,11 +579,6 @@ impl App {
     }
 
     /// 執行一行指令(例如程式啟動時執行 startup script)
-    /// 輸出一行訊息到 Message
-    pub fn output(&mut self, level: Level, text: String) {
-        self.process(vec![Action::Output(level, text)]);
-    }
-
     pub fn execute(&mut self, line: &str) {
         self.process(vec![Action::Execute(line.to_string())]);
     }

@@ -13,8 +13,6 @@ Controller Next Generation Six
 | `library/` | 自己的內容: `music/`、`photos/`、`books/`、`wallpapers/`、`notebook/`、`drop/`(各自可用 `*.dir` 設定改位置) | ✗ |
 | `library/shared/` | 共用資料夾: 在 cluster 的機器之間同步(每台一份, 兩邊都改了會另存衝突版本); 筆記裡顯示成「共用/」(`notes.shared_dir` 可改位置) | ✗ |
 
-舊版把資料都放在根目錄, 啟動時會自動搬到 `data/`、`library/`(見 `src/paths.rs`)。
-
 ## 編譯與執行
 
 ```sh
