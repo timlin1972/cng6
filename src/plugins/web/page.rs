@@ -71,7 +71,8 @@ const DESKTOP_JS: &str = concat!(
     include_str!("assets/about.js")
 );
 const APPS_CSS: &str = include_str!("assets/apps.css");
-const COMMON_JS: &str = include_str!("assets/common.js");
+// 共用的小工具 + 手機條碼的 Code 39(發票 App、手機版長按底部分頁列都用)
+const COMMON_JS: &str = concat!(include_str!("assets/common.js"), "\n", include_str!("assets/code39.js"));
 const APPS_JS: &str = include_str!("assets/apps.js");
 /// 手機版
 const MOBILE_HTML: &str = include_str!("assets/mobile.html");

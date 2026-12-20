@@ -298,8 +298,15 @@ fn needs_login(entry: Entry, peer: &PeerAddr, headers: &HeaderMap) -> bool {
 
 /// 不用登入也可以拿的東西(登入頁要用的圖示)
 fn open_path(path: &str) -> bool {
-    matches!(path, "/login" | "/favicon.svg" | "/favicon.ico" | "/apple-touch-icon.png" | "/manifest.webmanifest")
-        || path.starts_with("/icons/")
+    matches!(
+        path,
+        "/login"
+            | "/favicon.svg"
+            | "/favicon.ico"
+            | "/apple-touch-icon.png"
+            | "/manifest.webmanifest"
+            | "/carrier.webmanifest"
+    ) || path.starts_with("/icons/")
 }
 
 /// 只能轉到本站的路徑

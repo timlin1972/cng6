@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="手機條碼">
+<title>手機條碼</title>
+<link rel="manifest" href="/carrier.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  /* 手機條碼: 一律白底黑條(深色模式也是), 結帳時給店員掃; 轉橫向時條碼更寬 */
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    background: #fff;
+    color: #111;
+    font: 15px -apple-system, system-ui, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  main {
+    box-sizing: border-box;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: env(safe-area-inset-top) 4vw env(safe-area-inset-bottom);
+  }
+  .bar {
+    width: min(94vw, 640px);
+  }
+  .bar svg {
+    display: block;
+    width: 100%;
+    height: min(26vh, 160px);
+  }
+  .code {
+    font: 600 26px ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.15em;
+  }
+  .hint {
+    color: #8e8e93;
+    font-size: 13px;
+    text-align: center;
+  }
+  .back {
+    position: fixed;
+    top: calc(env(safe-area-inset-top) + 10px);
+    left: 14px;
+    color: #0a84ff;
+    text-decoration: none;
+  }
+  @media (orientation: landscape) {
+    .bar {
+      width: 92vw;
+      max-width: none;
+    }
+    .bar svg {
+      height: 46vh;
+    }
+  }
+</style>
+</head>
+<body>
+<a class="back" href="/">‹ CNG6</a>
+<main>
+  <div class="bar"></div>
+  <div class="code"></div>
+  <div class="hint"></div>
+</main>
+<script>
+/*CODE39*/
+</script>
+<script>
+  "use strict";
+  // 號碼由伺服器放進頁面(沒網路時用 service worker 存的這一頁); 也記在手機裡給手機版長按底部分頁列用
+  const CARRIER = /*CARRIER*/;
+  const bar = document.querySelector(".bar");
+  const code = document.querySelector(".code");
+  const hint = document.querySelector(".hint");
+  if (CARRIER) {
+    bar.innerHTML = Code39.svg(CARRIER);
+    code.textContent = CARRIER;
+    hint.textContent = "螢幕亮度調高比較好掃 · 轉成橫向條碼會更大";
+    try {
+      localStorage.setItem("cng6.carrier", CARRIER);
+    } catch {}
+  } else {
+    hint.textContent = "還沒設定手機條碼: 在 CNG6 的「設定」填入 invoice.carrier(例如 /ABC1234)";
+  }
+  // 顯示條碼時螢幕不要自動變暗(切走再回來要重新要求)
+  let lock = null;
+  async function keepAwake() {
+    try {
+      if (document.visibilityState === "visible" && navigator.wakeLock && !lock) {
+        lock = await navigator.wakeLock.request("screen");
+        lock.addEventListener("release", () => (lock = null));
+      }
+    } catch {}
+  }
+  document.addEventListener("visibilitychange", keepAwake);
+  keepAwake();
+  // 主畫面圖示打開(獨立視窗)時不需要「回 CNG6」
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) document.querySelector(".back").hidden = true;
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+</script>
+</body>
+</html>
