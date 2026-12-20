@@ -3,6 +3,7 @@
 // - 總覽: 各 plugin 的狀態卡片(apps.js), 有自訂畫面的可以點進去
 // - 指令: 點選式組出指令(不用打字), 也可以直接輸入
 // - 設定: iOS 設定風格的列表, 外觀與桌布也在這裡
+// - 長按底部分頁列: 從下面滑出手機條碼(載具), 結帳時給店員掃
 "use strict";
 
 (() => {
@@ -284,6 +285,109 @@
     }
     tab = id;
     show();
+  }
+
+  // ---------------------------------------------------------- 手機條碼: 長按底部分頁列
+  // 號碼記在手機裡(cng6.carrier), 沒網路也顯示得出來; 打開時再問一次伺服器有沒有改
+  const CARRIER_KEY = "cng6.carrier";
+  let carrierSheet = null;
+  let wake = null;
+  function closeCarrier() {
+    if (!carrierSheet) return;
+    const s = carrierSheet;
+    carrierSheet = null;
+    s.classList.remove("show");
+    setTimeout(() => s.remove(), 250);
+    wake?.release().catch(() => {});
+    wake = null;
+  }
+  function paintCarrier(box, code) {
+    const bar = box.querySelector(".m-carrier-bar");
+    const text = box.querySelector(".m-carrier-code");
+    const hint = box.querySelector(".m-carrier-hint");
+    if (code) {
+      bar.innerHTML = Code39.svg(code);
+      text.textContent = code;
+      hint.textContent = "螢幕亮度調高比較好掃";
+    } else {
+      bar.replaceChildren();
+      text.textContent = "";
+      hint.textContent = "還沒設定手機條碼: 在「設定」填入 invoice.carrier(例如 /ABC1234)";
+    }
+  }
+  async function openCarrier() {
+    if (carrierSheet) return;
+    navigator.vibrate?.(20);
+    const s = h("div", "m-carrier");
+    s.innerHTML = `
+      <div class="m-carrier-card" role="dialog" aria-label="手機條碼">
+        <div class="m-carrier-grip"></div>
+        <div class="m-carrier-bar"></div>
+        <div class="m-carrier-code"></div>
+        <div class="m-carrier-hint"></div>
+        <a class="m-carrier-full" href="/carrier">全螢幕</a>
+      </div>`;
+    document.body.append(s);
+    carrierSheet = s;
+    let cached = "";
+    try {
+      cached = localStorage.getItem(CARRIER_KEY) || "";
+    } catch {}
+    paintCarrier(s, cached);
+    // 點卡片以外的地方、往下滑: 收起來
+    s.addEventListener("click", (e) => !e.target.closest(".m-carrier-card") && closeCarrier());
+    let y0 = null;
+    s.addEventListener("touchstart", (e) => (y0 = e.touches[0].clientY), { passive: true });
+    s.addEventListener("touchend", (e) => y0 != null && e.changedTouches[0].clientY - y0 > 60 && closeCarrier());
+    requestAnimationFrame(() => s.classList.add("show"));
+    try {
+      wake = await navigator.wakeLock?.request("screen");
+    } catch {}
+    try {
+      const r = await fetch("/api/invoice/carrier", { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok) throw new Error();
+      const code = d.carrier || "";
+      try {
+        if (code) localStorage.setItem(CARRIER_KEY, code);
+        else localStorage.removeItem(CARRIER_KEY);
+      } catch {}
+      if (carrierSheet === s && code !== cached) paintCarrier(s, code);
+    } catch {}
+  }
+  // 長按 0.5 秒(手指沒有移動); 長按之後放開不算點分頁
+  {
+    let timer = 0;
+    let start = null;
+    let fired = false;
+    const cancel = () => {
+      clearTimeout(timer);
+      timer = 0;
+    };
+    tabsEl.addEventListener("pointerdown", (e) => {
+      fired = false;
+      start = [e.clientX, e.clientY];
+      cancel();
+      timer = setTimeout(() => {
+        timer = 0;
+        fired = true;
+        openCarrier();
+      }, 500);
+    });
+    tabsEl.addEventListener("pointermove", (e) => start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10 && cancel());
+    tabsEl.addEventListener("pointerup", cancel);
+    tabsEl.addEventListener("pointercancel", cancel);
+    tabsEl.addEventListener("contextmenu", (e) => e.preventDefault());
+    tabsEl.addEventListener(
+      "click",
+      (e) => {
+        if (!fired) return;
+        fired = false;
+        e.stopPropagation();
+        e.preventDefault();
+      },
+      true,
+    );
   }
 
   // 郵件分頁的未讀數

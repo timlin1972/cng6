@@ -1,6 +1,6 @@
 // cng6 service worker
 // - 推播通知: 網頁關著也收得到(新郵件、發票中獎), 點通知打開那封信
-// - 離線: 連不到機器時, 顯示上次的畫面(資料要等連上才會更新)
+// - 離線: 連不到機器時, 顯示上次的畫面(資料要等連上才會更新); 手機條碼頁(/carrier)也一樣, 在店裡沒訊號也打得開
 // 只在瀏覽器信任的 HTTPS 下才會註冊(自簽憑證不行)。
 
 const PAGE_CACHE = "cng6-page-v1";
@@ -50,21 +50,23 @@ self.addEventListener("fetch", (e) => {
   );
 });
 
-// 主頁面: 先上網拿最新的, 拿不到才用上次存的
+// 主頁面、手機條碼頁: 先上網拿最新的, 拿不到才用上次存的
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || req.mode !== "navigate") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname !== "/") return;
+  if (url.origin !== self.location.origin || (url.pathname !== "/" && url.pathname !== "/carrier")) return;
+  const key = url.pathname === "/carrier" ? "/carrier" : PAGE_KEY;
   e.respondWith(
     (async () => {
       const cache = await caches.open(PAGE_CACHE);
       try {
         const res = await fetch(req);
-        if (res.ok) await cache.put(PAGE_KEY, res.clone());
+        // 要登入時回的是登入頁(401), 不要存
+        if (res.ok) await cache.put(key, res.clone());
         return res;
       } catch {
-        const old = await cache.match(PAGE_KEY);
+        const old = await cache.match(key);
         if (old) return old;
         return new Response(
           `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
