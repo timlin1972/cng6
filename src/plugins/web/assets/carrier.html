@@ -106,8 +106,18 @@
   }
   document.addEventListener("visibilitychange", keepAwake);
   keepAwake();
-  // 主畫面圖示打開(獨立視窗)時不需要「回 CNG6」
-  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) document.querySelector(".back").hidden = true;
+  // 返回: 從網站點進來的回上一頁; 從捷徑、主畫面圖示直接打開的回 CNG6 首頁
+  const back = document.querySelector(".back");
+  let fromSite = false;
+  try {
+    fromSite = !!document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1;
+  } catch {}
+  back.textContent = fromSite ? "‹ 返回" : "‹ CNG6";
+  back.onclick = (e) => {
+    if (!fromSite) return;
+    e.preventDefault();
+    history.back();
+  };
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 </script>
 </body>
