@@ -3,7 +3,7 @@
 // - 總覽: 各 plugin 的狀態卡片(apps.js), 有自訂畫面的可以點進去
 // - 指令: 點選式組出指令(不用打字), 也可以直接輸入
 // - 設定: iOS 設定風格的列表, 外觀與桌布也在這裡
-// - 長按底部分頁列: 從下面滑出手機條碼(載具), 結帳時給店員掃
+// - 長按底部分頁列: 從上面滑下手機條碼(載具), 結帳時給店員掃(手機遞出去時條碼在上緣); 可以放大成全螢幕
 "use strict";
 
 (() => {
@@ -321,11 +321,12 @@
     const s = h("div", "m-carrier");
     s.innerHTML = `
       <div class="m-carrier-card" role="dialog" aria-label="手機條碼">
-        <div class="m-carrier-grip"></div>
+        <button class="m-carrier-x" type="button" aria-label="關閉">✕</button>
         <div class="m-carrier-bar"></div>
         <div class="m-carrier-code"></div>
         <div class="m-carrier-hint"></div>
-        <a class="m-carrier-full" href="/carrier">全螢幕</a>
+        <button class="m-carrier-full" type="button">全螢幕</button>
+        <div class="m-carrier-grip"></div>
       </div>`;
     document.body.append(s);
     carrierSheet = s;
@@ -334,11 +335,17 @@
       cached = localStorage.getItem(CARRIER_KEY) || "";
     } catch {}
     paintCarrier(s, cached);
-    // 點卡片以外的地方、往下滑: 收起來
+    // 點卡片以外的地方、往上滑、按 ✕: 收起來; 「全螢幕」在這裡放大(不離開目前的畫面), 再按一次縮小
     s.addEventListener("click", (e) => !e.target.closest(".m-carrier-card") && closeCarrier());
+    s.querySelector(".m-carrier-x").onclick = () => closeCarrier();
+    const full = s.querySelector(".m-carrier-full");
+    full.onclick = () => {
+      const on = s.classList.toggle("full");
+      full.textContent = on ? "縮小" : "全螢幕";
+    };
     let y0 = null;
     s.addEventListener("touchstart", (e) => (y0 = e.touches[0].clientY), { passive: true });
-    s.addEventListener("touchend", (e) => y0 != null && e.changedTouches[0].clientY - y0 > 60 && closeCarrier());
+    s.addEventListener("touchend", (e) => y0 != null && !s.classList.contains("full") && y0 - e.changedTouches[0].clientY > 60 && closeCarrier());
     requestAnimationFrame(() => s.classList.add("show"));
     try {
       wake = await navigator.wakeLock?.request("screen");
