@@ -66,12 +66,9 @@ fn restart() -> ! {
 
 /// 執行主迴圈, 回傳是否要重新啟動
 fn run(terminal: &mut DefaultTerminal) -> io::Result<bool> {
-    // 舊版放在根目錄的資料搬到 data/、library/(plugin 建立時就會讀檔, 要在這之前)
-    let moved = paths::migrate(Path::new("."), Path::new(app::SETTINGS_FILE));
+    // 程式的資料都在 data/ 底下(plugin 建立時就會讀寫, 全新安裝時要先有這個資料夾)
+    let _ = std::fs::create_dir_all(paths::DATA_DIR);
     let mut app = App::new();
-    for (warn, text) in moved {
-        app.output(if warn { plugin::Level::Warn } else { plugin::Level::Info }, text);
-    }
     // 先讀設定檔, 再執行啟動 script
     app.load_settings();
 
