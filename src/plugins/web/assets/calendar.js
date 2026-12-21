@@ -475,6 +475,29 @@ const CalendarApp = (() => {
         const follow = ["weekly", "monthly", "yearly"].includes(k) && !rep.value.includes(",");
         fillRepeat(follow ? repeatOptions(sd).find((r) => r.startsWith(k)) : rep.value);
       };
+      // 換開始時間: 結束時間跟著移(保持原本的長度; 還沒有結束時間就先設一個小時), 跨過半夜結束日期也跟著改
+      const at = (d, t) => {
+        const x = parseYmd(d);
+        x.setHours(+t.slice(0, 2), +t.slice(3, 5));
+        return x;
+      };
+      let prevSt = q(".ev-f-st").value;
+      q(".ev-f-st").onchange = () => {
+        const sd = q(".ev-f-sd").value;
+        const st = q(".ev-f-st").value;
+        const et = q(".ev-f-et").value;
+        if (!sd || !st) return;
+        let len = 60 * 60000;
+        if (et && prevSt) {
+          const old = at(q(".ev-f-ed").value || sd, et) - at(sd, prevSt);
+          if (old > 0) len = old;
+        }
+        prevSt = st;
+        const end = new Date(at(sd, st).getTime() + len);
+        q(".ev-f-et").value = `${pad(end.getHours())}:${pad(end.getMinutes())}`;
+        const ed = ymd(end);
+        q(".ev-f-ed").value = ed !== sd || q(".ev-f-ed").value ? ed : "";
+      };
       q(".ev-f-cancel").onclick = closeModal;
       q(".ev-f-del").onclick = async () => {
         if (!confirm(`${inGoogle ? "從 Google 日曆" : ""}刪除「${ev.title}」?${ev.repeat || ev.custom_repeat ? "\n這是重複的行程, 每一次都會刪除。" : ""}`)) return;
