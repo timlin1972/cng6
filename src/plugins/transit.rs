@@ -1,4 +1,5 @@
 //! 台北交通: 只有網頁畫面; 台北捷運、新北捷運、桃園機場捷運的路線圖、路線規劃和票價(都在瀏覽器裡算)。
+//! 從機捷的站出發時, 下一班、下下班用官方時刻表(`web/transit_api.rs` 去桃園捷運官網查)。
 //!
 //! 車站資料 `assets/transit-data.json` 由 `utils/transit-data.py` 產生, 網頁從 `/transit/data.json` 讀。
 

@@ -524,6 +524,23 @@
   background: var(--c);
 }
 
+/* 機捷的下一班、下下班(官方時刻表) */
+.tr-next {
+  margin-top: 3px;
+  color: var(--tr-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tr-next > div:first-child {
+  color: var(--tr-text);
+  font-weight: 600;
+}
+
+.tr-next.bad {
+  color: var(--tr-text-3);
+}
+
 .tr-mid summary {
   color: var(--tr-text-3);
   font-size: 12px;

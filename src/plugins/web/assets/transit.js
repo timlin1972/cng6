@@ -318,6 +318,40 @@ const TransitApp = (() => {
   }
   const fmtMin = (m) => `${Math.round(m)} 分`;
 
+  // ---- 機捷班次少: 從機捷的站出發時, 用官方時刻表(伺服器去桃園捷運官網查)列下一班、下下班 ----
+  const ttCache = new Map(); // "A9>A1" → {day, p}
+  const aCode = (st) => st.codes.find((c) => /^A\d/.test(c));
+  function timetable(a, b) {
+    const k = `${a}>${b}`;
+    const day = new Date().toDateString();
+    let c = ttCache.get(k);
+    if (!c || c.day !== day) {
+      const p = fetch(`/api/transit/tymc?from=${encodeURIComponent(a)}&to=${encodeURIComponent(b)}`).then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `查不到機捷時刻表 (${r.status})`);
+        return j.trains || [];
+      });
+      c = { day, p };
+      p.catch(() => ttCache.get(k) === c && ttCache.delete(k));
+      ttCache.set(k, c);
+    }
+    return c.p;
+  }
+  // 凌晨(4 點以前)算前一天的末班車
+  const clockMin = (h, m) => (h < 4 ? h + 24 : h) * 60 + m;
+  /** 下一班、下下班(現在以後出發的) → 顯示的文字 */
+  function nextTrains(trains) {
+    if (!trains.length) return ["官網沒有今天的時刻表"];
+    const d = new Date();
+    const now = clockMin(d.getHours(), d.getMinutes());
+    const left = trains.filter((t) => clockMin(+t.dep.slice(0, 2), +t.dep.slice(3, 5)) >= now).slice(0, 2);
+    if (!left.length) return ["今天的車都開走了"];
+    return left.map((t, i) => {
+      const wait = clockMin(+t.dep.slice(0, 2), +t.dep.slice(3, 5)) - now;
+      return `${i ? "下下班" : "下一班"} ${t.dep} ${t.kind}(${wait ? `${wait} 分後` : "現在"}), ${t.arr} 到`;
+    });
+  }
+
   function mount(el, { device = "pc" } = {}) {
     const mobile = device === "mobile";
     const root = h("div", `tr-root ${mobile ? "tr-mobile" : "tr-pc"}`);
@@ -350,7 +384,7 @@ const TransitApp = (() => {
         </div>
         <div class="tr-msg" hidden></div>
         <section class="tr-plans"></section>
-        <p class="tr-help">也可以在路線圖上點車站, 設成起站或終站; 圖可以縮放、拖動。<br>時間是估計值(含平均等車和轉乘走路)。票價是單程全票: 台北捷運是官方票價, 新北捷運(輕軌、三鶯線)是依費率估的; 不同系統分開算, 沒有算轉乘優惠。實際以車站公告為準。</p>
+        <p class="tr-help">也可以在路線圖上點車站, 設成起站或終站; 圖可以縮放、拖動。<br>時間是估計值(含平均等車和轉乘走路); 從機捷的站出發時, 下一班、下下班是桃園捷運官網的時刻表。票價是單程全票: 台北捷運是官方票價, 新北捷運(輕軌、三鶯線)是依費率估的; 不同系統分開算, 沒有算轉乘優惠。實際以車站公告為準。</p>
         <details class="tr-legend"><summary>路線</summary><div class="tr-legend-list"></div></details>
       </aside>`;
     el.replaceChildren(root);
@@ -489,6 +523,34 @@ const TransitApp = (() => {
       return h("li", `tr-xfer tr-walk ${w.kind}`, w.note ? `${t}; ${w.note}` : t);
     }
 
+    /** 從機捷的站出發: 下一班、下下班(坐到離開機捷的那一站; 中間換直達 / 普通車也算同一段) */
+    function nextBox(p) {
+      let k = 0;
+      while (k + 1 < p.legs.length && p.legs[k + 1].line.fam === "A" && !p.legs[k + 1].via) k++;
+      const a = aCode(p.legs[0].from);
+      const b = aCode(p.legs[k].to);
+      const li = h("div", "tr-next", "查詢機捷時刻表…");
+      if (!a || !b) {
+        li.hidden = true;
+        return li;
+      }
+      timetable(a, b).then(
+        (trains) => {
+          li._trains = trains;
+          paintNext(li);
+        },
+        (e) => {
+          li.textContent = e.message;
+          li.classList.add("bad");
+        },
+      );
+      return li;
+    }
+
+    function paintNext(li) {
+      li.replaceChildren(...nextTrains(li._trains).map((t) => h("div", null, t)));
+    }
+
     function steps(p) {
       const ol = h("ol", "tr-steps");
       const stop = (st, cls) => {
@@ -526,6 +588,7 @@ const TransitApp = (() => {
           mid.append(h("summary", null, `經過 ${names.length} 站`), h("div", null, names.join("、")));
           ride.append(mid);
         }
+        if (n === 0 && !p.pre && g.line.fam === "A") ride.append(nextBox(p));
         ol.append(ride);
         ol.append(stop(g.to, n === p.legs.length - 1 && !p.post ? "last" : "mid"));
       });
@@ -1107,7 +1170,13 @@ const TransitApp = (() => {
       (e) => msg(e.message, true),
     );
 
+    // 下一班的「幾分後」跟著時間走
+    const tick = setInterval(() => {
+      for (const li of root.querySelectorAll(".tr-next")) if (li._trains) paintNext(li);
+    }, 30000);
+
     return () => {
+      clearInterval(tick);
       closed = true;
       ro.disconnect();
     };
