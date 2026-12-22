@@ -360,10 +360,13 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/photos/albums", get(photos_api::albums).post(photos_api::album_op))
         .route("/api/photos/dups", get(photos_api::dups).post(photos_api::dups_ignore))
         .route("/photos/leaflet/{name}", get(photos_api::leaflet))
-        .route("/transit/data.json", get(transit_data))
         // 上傳串流寫入檔案, 不限大小(影片可能很大)
         .route("/api/photos/upload", put(photos_api::upload).layer(DefaultBodyLimit::disable()))
         .with_state(state.services.photos.clone());
+    // 台北交通: 車站資料(編譯時放進來的)、機捷的官方時刻表
+    let transit = Router::new()
+        .route("/transit/data.json", get(transit_data))
+        .route("/api/transit/tymc", get(super::transit_api::tymc));
     let search = Router::new()
         .route("/api/search", get(search_api::all))
         .route("/api/search/mail", get(search_api::mail))
@@ -436,6 +439,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(notes)
         .merge(photos)
         .merge(search)
+        .merge(transit)
         .merge(invoice)
         .merge(push)
         .merge(super::ai_api::router(state.services.ai.clone()))
