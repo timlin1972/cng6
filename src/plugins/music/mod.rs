@@ -11,9 +11,7 @@
 pub mod library;
 pub mod lyrics;
 
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -24,8 +22,13 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::plugin::{Ctx, Plugin, complete_from_help};
+use crate::plugins::media::{self, Downloads, fmt_size};
 use crate::webui::{Card, Status, WebMeta};
 use library::{Cache, Track};
+
+pub use media::{JobState, JobView};
+
+const WORDS: media::Words = media::Words { cmd: "music", item: "歌曲", unit: "首", file: "音樂檔" };
 
 const DEFAULT_DIR: &str = crate::library_path!("music");
 /// yt-dlp 的 --sub-langs(可以用正規表示式)
@@ -57,48 +60,12 @@ pub struct Play {
     pub last: i64,
 }
 
-/// 下載工作的狀態
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "state", rename_all = "lowercase")]
-pub enum JobState {
-    /// 下載中: 百分比、剩餘時間、目前階段
-    Running {
-        percent: f64,
-        eta: String,
-        phase: String,
-    },
-    Done {
-        file: String,
-    },
-    Failed {
-        error: String,
-    },
-    Canceled,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct JobView {
-    pub id: u64,
-    pub url: String,
-    pub title: String,
-    #[serde(flatten)]
-    pub state: JobState,
-}
-
-struct Job {
-    view: JobView,
-    child: Option<Arc<Mutex<Child>>>,
-    /// 完成訊息已經輸出到 Message
-    notified: bool,
-}
-
 #[derive(Default)]
 struct Inner {
     dir: RwLock<PathBuf>,
     sub_langs: RwLock<String>,
     cache: Cache,
-    jobs: Mutex<Vec<Job>>,
-    next_id: AtomicU64,
+    downloads: Downloads,
     /// 曲目或播放清單改變時加一, 網頁用來判斷要不要重新整理
     version: AtomicU64,
     /// 檔名 → 播放紀錄
@@ -120,7 +87,6 @@ impl Shared {
         let s = Self::default();
         *s.0.dir.write().unwrap() = DEFAULT_DIR.into();
         *s.0.sub_langs.write().unwrap() = DEFAULT_SUB_LANGS.into();
-        s.0.next_id.store(1, Ordering::Relaxed);
         s.0.version.store(1, Ordering::Relaxed);
         if let Some(p) = std::fs::read(PLAYS_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             *s.0.plays.lock().unwrap() = p;
@@ -261,173 +227,38 @@ impl Shared {
     }
 
     pub fn jobs(&self) -> Vec<JobView> {
-        self.0.jobs.lock().unwrap().iter().map(|j| j.view.clone()).collect()
+        self.0.downloads.jobs()
     }
 
     fn running_jobs(&self) -> usize {
-        self.0.jobs.lock().unwrap().iter().filter(|j| matches!(j.view.state, JobState::Running { .. })).count()
-    }
-
-    fn update_job(&self, id: u64, f: impl FnOnce(&mut Job)) {
-        if let Some(j) = self.0.jobs.lock().unwrap().iter_mut().find(|j| j.view.id == id) {
-            f(j);
-        }
+        self.0.downloads.running()
     }
 
     /// 開始下載, 回傳工作編號
     fn download(&self, url: &str) -> Result<u64, String> {
-        let dir = self.dir();
-        std::fs::create_dir_all(&dir).map_err(|e| format!("無法建立資料夾 {}: {e}", dir.display()))?;
         let langs = self.0.sub_langs.read().unwrap().clone();
-        let mut cmd = Command::new("yt-dlp");
-        cmd.current_dir(&dir)
-            .args([
-                "--no-playlist",
-                // 最高音質的音訊; -x 但不指定格式 = 只把音訊取出, 不重新編碼
-                "-f",
-                "bestaudio/best",
-                "-x",
-                "--embed-metadata",
-                // 封面: 嵌入音樂檔(其他播放器也看得到), 同時另存 .jpg(有 --write-thumbnail 時會保留)
-                "--write-thumbnail",
-                "--convert-thumbnails",
-                "jpg",
-                "--embed-thumbnail",
-                // 字幕(歌詞) 轉成 srt
-                "--write-subs",
-                "--sub-langs",
-                &langs,
-                "--convert-subs",
-                "srt",
-                "-o",
-                "%(title)s.%(ext)s",
-                "--newline",
-                "--no-simulate",
-                "--progress-template",
-                "download:[cng6] %(progress._percent_str)s|%(progress._eta_str)s",
-                "--print",
-                "before_dl:[title] %(title)s",
-                "--print",
-                "after_move:[file] %(filepath)s",
-                url,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| format!("無法執行 yt-dlp: {e} (請確認已安裝 yt-dlp)"))?;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let child = Arc::new(Mutex::new(child));
-
-        let id = self.0.next_id.fetch_add(1, Ordering::Relaxed);
-        self.0.jobs.lock().unwrap().push(Job {
-            view: JobView {
-                id,
-                url: url.to_string(),
-                title: url.to_string(),
-                state: JobState::Running { percent: 0.0, eta: String::new(), phase: "準備中".into() },
-            },
-            child: Some(Arc::clone(&child)),
-            notified: false,
-        });
-
-        // 錯誤訊息: 留最後幾行 stderr
-        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-        if let Some(err) = stderr {
-            let errors = Arc::clone(&errors);
-            std::thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    let mut e = errors.lock().unwrap();
-                    e.push(line);
-                    if e.len() > 5 {
-                        e.remove(0);
-                    }
-                }
-            });
-        }
-
-        let shared = self.clone();
-        std::thread::spawn(move || {
-            let mut file = None;
-            if let Some(out) = stdout {
-                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                    shared.on_output(id, &line, &mut file);
-                }
-            }
-            let status = child.lock().unwrap().wait();
-            let state = match (status, file) {
-                (Ok(s), Some(f)) if s.success() => JobState::Done { file: f },
-                _ => {
-                    let canceled = shared
-                        .0
-                        .jobs
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|j| j.view.id == id && matches!(j.view.state, JobState::Canceled));
-                    if canceled {
-                        JobState::Canceled
-                    } else {
-                        let e = errors.lock().unwrap();
-                        let msg = e
-                            .iter()
-                            .rev()
-                            .find(|l| l.contains("ERROR"))
-                            .or_else(|| e.last())
-                            .cloned()
-                            .unwrap_or_else(|| "下載失敗".into());
-                        JobState::Failed { error: msg.trim_start_matches("ERROR: ").to_string() }
-                    }
-                }
-            };
-            shared.update_job(id, |j| {
-                j.view.state = state;
-                j.child = None;
-            });
-            shared.bump();
-        });
-        Ok(id)
-    }
-
-    /// 解析 yt-dlp 的輸出, 更新進度
-    fn on_output(&self, id: u64, line: &str, file: &mut Option<String>) {
-        if let Some(t) = line.strip_prefix("[title] ") {
-            let t = t.to_string();
-            self.update_job(id, |j| j.view.title = t);
-        } else if let Some(p) = line.strip_prefix("[file] ") {
-            *file = PathBuf::from(p).file_name().map(|f| f.to_string_lossy().into_owned());
-        } else if let Some(rest) = line.strip_prefix("[cng6] ") {
-            let (pct, eta) = rest.split_once('|').unwrap_or((rest, ""));
-            let percent = pct.trim().trim_end_matches('%').trim().parse().unwrap_or(0.0);
-            let eta = eta.trim().to_string();
-            self.update_job(id, |j| j.view.state = JobState::Running { percent, eta, phase: "下載中".into() });
-        } else if line.starts_with("[ExtractAudio]")
-            || line.starts_with("[ThumbnailsConvertor]")
-            || line.starts_with("[SubtitlesConvertor]")
-            || line.starts_with("[Metadata]")
-        {
-            self.update_job(id, |j| {
-                if let JobState::Running { phase, .. } = &mut j.view.state {
-                    *phase = "處理中".into();
-                }
-            });
-        }
-    }
-
-    fn cancel(&self, id: u64) -> Result<(), String> {
-        let child = {
-            let mut jobs = self.0.jobs.lock().unwrap();
-            let job = jobs.iter_mut().find(|j| j.view.id == id).ok_or_else(|| format!("沒有下載工作 #{id}"))?;
-            if !matches!(job.view.state, JobState::Running { .. }) {
-                return Err(format!("下載工作 #{id} 已經結束"));
-            }
-            job.view.state = JobState::Canceled;
-            job.child.clone()
-        };
-        if let Some(c) = child {
-            let _ = c.lock().unwrap().kill();
-        }
-        Ok(())
+        let args = [
+            // 最高音質的音訊; -x 但不指定格式 = 只把音訊取出, 不重新編碼
+            "-f",
+            "bestaudio/best",
+            "-x",
+            "--embed-metadata",
+            // 封面: 嵌入音樂檔(其他播放器也看得到), 同時另存 .jpg(有 --write-thumbnail 時會保留)
+            "--write-thumbnail",
+            "--convert-thumbnails",
+            "jpg",
+            "--embed-thumbnail",
+            // 字幕(歌詞) 轉成 srt
+            "--write-subs",
+            "--sub-langs",
+            &langs,
+            "--convert-subs",
+            "srt",
+            "-o",
+            "%(title)s.%(ext)s",
+        ];
+        let me = self.clone();
+        self.0.downloads.start(&self.dir(), &args, url, move || me.bump())
     }
 }
 
@@ -449,115 +280,9 @@ impl Music {
     }
 
     fn cmd_playlist(&mut self, args: &[&str], ctx: &mut Ctx) {
-        let dir = self.shared.dir();
-        let lists = library::playlists(&dir);
-        let exists = |n: &str| lists.contains_key(n);
-        let result: Result<String, String> = match args {
-            [] | ["list"] => {
-                if lists.is_empty() {
-                    ctx.info("  (還沒有播放清單, 用 music playlist create <name> 建立)");
-                }
-                for (n, f) in &lists {
-                    ctx.info(format!("  {n}  ({} 首)", f.len()));
-                }
-                return;
-            }
-            ["show", name] => match lists.get(*name) {
-                Some(files) => {
-                    for (i, f) in files.iter().enumerate() {
-                        ctx.info(format!("  {:>3}. {f}", i + 1));
-                    }
-                    if files.is_empty() {
-                        ctx.info("  (空的播放清單)");
-                    }
-                    return;
-                }
-                None => Err(format!("沒有播放清單 '{name}'")),
-            },
-            ["create", name] => {
-                if !library::is_playlist_name(name) {
-                    Err(format!("'{name}' 不能當作播放清單名稱"))
-                } else if exists(name) {
-                    Err(format!("播放清單 '{name}' 已經存在"))
-                } else {
-                    library::write_playlist(&dir, name, &[])
-                        .map(|()| format!("已建立播放清單 {name}"))
-                        .map_err(|e| e.to_string())
-                }
-            }
-            ["delete", name] => {
-                if !exists(name) {
-                    Err(format!("沒有播放清單 '{name}'"))
-                } else {
-                    std::fs::remove_file(library::playlist_path(&dir, name))
-                        .map(|()| format!("已刪除播放清單 {name}(歌曲沒有被刪除)"))
-                        .map_err(|e| e.to_string())
-                }
-            }
-            ["rename", old, new] => {
-                if !exists(old) {
-                    Err(format!("沒有播放清單 '{old}'"))
-                } else if !library::is_playlist_name(new) || exists(new) {
-                    Err(format!("'{new}' 不能使用(名稱不合法或已經存在)"))
-                } else {
-                    std::fs::rename(library::playlist_path(&dir, old), library::playlist_path(&dir, new))
-                        .map(|()| format!("播放清單 {old} 已改名為 {new}"))
-                        .map_err(|e| e.to_string())
-                }
-            }
-            ["add", name, file] => match lists.get(*name) {
-                None => Err(format!("沒有播放清單 '{name}'")),
-                Some(_) if !dir.join(file).is_file() || !library::is_audio(file) => Err(format!("沒有音樂檔 '{file}'")),
-                Some(files) if files.iter().any(|f| f == file) => Err(format!("'{file}' 已經在 {name} 裡")),
-                Some(files) => {
-                    let mut files = files.clone();
-                    files.push(file.to_string());
-                    library::write_playlist(&dir, name, &files)
-                        .map(|()| format!("已加入 {name}: {file}"))
-                        .map_err(|e| e.to_string())
-                }
-            },
-            ["remove", name, file] => match lists.get(*name) {
-                None => Err(format!("沒有播放清單 '{name}'")),
-                Some(files) if !files.iter().any(|f| f == file) => Err(format!("'{file}' 不在 {name} 裡")),
-                Some(files) => {
-                    let files: Vec<String> = files.iter().filter(|f| f != file).cloned().collect();
-                    library::write_playlist(&dir, name, &files)
-                        .map(|()| format!("已從 {name} 移除: {file}"))
-                        .map_err(|e| e.to_string())
-                }
-            },
-            // 調整順序: 把第 from 首移到第 to 首(從 1 開始)
-            ["move", name, from, to] => match (lists.get(*name), from.parse::<usize>(), to.parse::<usize>()) {
-                (None, ..) => Err(format!("沒有播放清單 '{name}'")),
-                (Some(files), Ok(a), Ok(b)) if (1..=files.len()).contains(&a) && (1..=files.len()).contains(&b) => {
-                    let mut files = files.clone();
-                    let f = files.remove(a - 1);
-                    files.insert(b - 1, f);
-                    library::write_playlist(&dir, name, &files)
-                        .map(|()| format!("{name}: 第 {a} 首移到第 {b} 首"))
-                        .map_err(|e| e.to_string())
-                }
-                _ => Err("用法: music playlist move <name> <from> <to> (從 1 開始)".into()),
-            },
-            _ => Err("用法: 輸入 'help music' 查看".into()),
-        };
-        match result {
-            Ok(msg) => {
-                self.shared.bump();
-                ctx.info(msg);
-            }
-            Err(e) => ctx.error(e),
+        if media::playlist_cmd(&self.shared.dir(), args, ctx, &WORDS, library::is_audio) {
+            self.shared.bump();
         }
-    }
-}
-
-fn fmt_size(b: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    if b as f64 >= 1024.0 * MIB {
-        format!("{:.1} GiB", b as f64 / 1024.0 / MIB)
-    } else {
-        format!("{:.0} MiB", b as f64 / MIB)
     }
 }
 
@@ -601,13 +326,7 @@ impl Plugin for Music {
             ["rename", _] => vec![("<新檔名>".into(), "副檔名可以省略".into())],
             ["tag", _] => library::TAG_FIELDS.iter().map(|(f, d)| (f.to_string(), d.to_string())).collect(),
             ["tag", _, _] => vec![("[value]".into(), "新的內容, 不寫表示清除".into())],
-            ["cancel"] => self
-                .shared
-                .jobs()
-                .into_iter()
-                .filter(|j| matches!(j.state, JobState::Running { .. }))
-                .map(|j| (j.id.to_string(), j.title))
-                .collect(),
+            ["cancel"] => self.shared.0.downloads.running_names(),
             ["playlist", "show" | "delete" | "rename" | "add" | "remove" | "move"] => self.playlist_names(),
             ["playlist", "add", _] => self.track_names(),
             ["playlist", "remove", name] => library::playlists(&self.shared.dir())
@@ -688,28 +407,9 @@ impl Plugin for Music {
                 Err(e) => ctx.error(e),
             },
             ["download", ..] => ctx.error("用法: music download <url>"),
-            ["downloads"] => {
-                let jobs = self.shared.jobs();
-                if jobs.is_empty() {
-                    ctx.info("  (沒有下載工作)");
-                }
-                for j in jobs {
-                    let state = match &j.state {
-                        JobState::Running { percent, eta, phase } => {
-                            format!(
-                                "{phase} {percent:.0}%{}",
-                                if eta.is_empty() { String::new() } else { format!(" 剩 {eta}") }
-                            )
-                        }
-                        JobState::Done { file } => format!("完成 → {file}"),
-                        JobState::Failed { error } => format!("失敗: {error}"),
-                        JobState::Canceled => "已取消".into(),
-                    };
-                    ctx.info(format!("  #{} {}  {state}", j.id, j.title));
-                }
-            }
+            ["downloads"] => self.shared.0.downloads.list(ctx),
             ["cancel", id] => match id.parse() {
-                Ok(id) => match self.shared.cancel(id) {
+                Ok(id) => match self.shared.0.downloads.cancel(id) {
                     Ok(()) => ctx.info(format!("已取消下載 #{id}")),
                     Err(e) => ctx.error(e),
                 },
@@ -723,13 +423,7 @@ impl Plugin for Music {
                 }
                 match library::delete_track(&dir, file) {
                     Ok(removed) => {
-                        // 從所有播放清單移除
-                        for (name, files) in library::playlists(&dir) {
-                            if files.iter().any(|f| f == file) {
-                                let kept: Vec<String> = files.into_iter().filter(|f| f != file).collect();
-                                let _ = library::write_playlist(&dir, &name, &kept);
-                            }
-                        }
+                        media::remove_from_playlists(&dir, file);
                         self.shared.edit_plays(|p| {
                             p.remove(*file);
                         });
@@ -776,31 +470,7 @@ impl Plugin for Music {
 
     fn on_tick(&mut self, ctx: &mut Ctx) {
         // 下載結束時在 Message 顯示一行
-        let mut jobs = self.shared.0.jobs.lock().unwrap();
-        for j in jobs.iter_mut().filter(|j| !j.notified) {
-            match &j.view.state {
-                JobState::Running { .. } => continue,
-                JobState::Done { file } => ctx.info(format!("music: 下載完成 {file}")),
-                JobState::Failed { error } => {
-                    ctx.error(format!("music: 下載失敗 {}: {error}", j.view.title));
-                }
-                JobState::Canceled => ctx.warn(format!("music: 已取消下載 {}", j.view.title)),
-            }
-            j.notified = true;
-        }
-        // 只保留最近 20 個已結束的工作
-        let finished = jobs.iter().filter(|j| !matches!(j.view.state, JobState::Running { .. })).count();
-        if finished > 20 {
-            let mut drop = finished - 20;
-            jobs.retain(|j| {
-                if drop > 0 && j.notified && !matches!(j.view.state, JobState::Running { .. }) {
-                    drop -= 1;
-                    false
-                } else {
-                    true
-                }
-            });
-        }
+        self.shared.0.downloads.notify(ctx, "music");
     }
 
     fn web_meta(&self) -> Option<WebMeta> {

@@ -32,6 +32,7 @@ mod sysmon;
 mod term_api;
 mod todo_api;
 mod transit_api;
+mod video_api;
 mod wallpaper_api;
 mod weather_api;
 mod worldclock_api;

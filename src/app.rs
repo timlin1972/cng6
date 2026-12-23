@@ -179,6 +179,9 @@ impl App {
         // 音樂: plugin 負責下載與檔案管理, web 提供播放
         let music = music::Shared::new();
         app.register(Box::new(Music::new(music.clone())));
+        // 影片: plugin 負責下載與檔案管理, web 提供播放
+        let video = crate::plugins::video::Shared::new();
+        app.register(Box::new(crate::plugins::video::VideoPlugin::new(video.clone())));
         // 天氣: plugin 在背景更新, web 讀取同一份資料
         let weather = weather::Shared::new();
         app.register(Box::new(Weather::new(weather.clone())));
@@ -383,6 +386,7 @@ impl App {
             crate::plugins::web::server::Services {
                 wallpaper,
                 music,
+                video,
                 weather,
                 worldclock,
                 books,
