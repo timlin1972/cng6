@@ -308,8 +308,12 @@ const Apps = (() => {
 })();
 
 // ---- 自動更新: 倒數重新啟動的橫幅, 重新啟動後前端程式有變就重新載入 ----
+// 伺服器重新啟動過(cng6 restart、web restart、機器重開): 連線中斷時顯示「重新連線中」, 連回來後重新載入,
+// 各個 App 的資料與即時連線才會回來(網路短暫斷線、伺服器沒重開就不重新載入, 免得打到一半的東西不見)
 (() => {
   let assets = null; // 這個頁面載入時的前端版本
+  let boot = null; // 這個頁面載入時伺服器的啟動編號
+  let fails = 0; // 連續連不上的次數
   let restarting = false; // 曾看到倒數或重新啟動中
   let deadline = 0;
   let info = null;
@@ -355,24 +359,35 @@ const Apps = (() => {
       show(`新版 ${t} 已編譯好, 等傳輸結束後重新啟動`, true);
     } else if (restarting) {
       show("重新啟動中, 稍候會自動重新連線…", false);
+    } else if (fails >= 2) {
+      show("和伺服器的連線中斷, 重新連線中…", false);
     } else hide();
   }
 
   async function poll() {
-    if (document.hidden && !restarting) return;
+    if (document.hidden && !restarting && !fails) return;
     let r;
     try {
-      r = await fetch("/api/update", { cache: "no-store" });
+      // 5 秒沒回應就當作連不上(透過 Tailscale 等代理時, 伺服器不在可能卡很久才失敗)
+      r = await fetch("/api/update", { cache: "no-store", signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined });
+      // 伺服器回來了但登入失效: 重新載入(會到登入頁)
+      if ((r.status === 401 || r.status === 403) && fails) {
+        location.reload();
+        return;
+      }
       if (!r.ok) throw new Error();
       info = await r.json();
     } catch {
-      // 重新啟動中連不上
-      if (restarting) render();
+      // 重新啟動中、或伺服器不見了
+      fails++;
+      render();
       return;
     }
+    fails = 0;
     if (assets === null) assets = info.assets;
-    else if (info.assets !== assets) {
-      // 新版的前端程式: 重新載入
+    if (boot === null) boot = info.boot;
+    if (info.assets !== assets || (info.boot && info.boot !== boot)) {
+      // 新版的前端程式, 或伺服器重新啟動過: 重新載入
       location.reload();
       return;
     }

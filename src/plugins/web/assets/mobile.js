@@ -270,6 +270,11 @@
   }
 
   function selectTab(id) {
+    // 總覽已經在第一頁時再點一次: 切到桌面面板(見 mobile-dash.js)
+    if (id === "overview" && tab === "overview" && stacks.overview.length === 1 && stacks.overview[0].setDash) {
+      stacks.overview[0].setDash(true);
+      return;
+    }
     // 再點一次目前的分頁: 回到第一頁
     if (id === tab && stacks[tab]) {
       while (stacks[tab].length > 1) pop();
@@ -458,6 +463,44 @@
     el.append(list, foot);
     let timer = null;
 
+    // ---- 桌面面板: 整個螢幕(頂部、底部分頁列、迷你播放列都藏起來); 點時鐘回來 ----
+    let dash = null;
+    let dashOn = false;
+    let dashWake = null;
+    const keepAwake = async () => {
+      if (!dashOn || document.hidden) return;
+      try {
+        dashWake = await navigator.wakeLock?.request("screen");
+      } catch {}
+    };
+    // 螢幕鎖定(切到別的 App)時 wake lock 會被放掉, 回來再要一次
+    document.addEventListener("visibilitychange", keepAwake);
+    function setDash(on) {
+      if (on === dashOn) return;
+      dashOn = on;
+      if (on && !dash) {
+        dash = MobileDash.create({
+          openApp: (name) => {
+            setDash(false);
+            MobileNav.openApp(name);
+          },
+          onExit: () => setDash(false),
+          onHold: () => openCarrier(),
+        });
+        document.body.append(dash.el);
+      }
+      document.body.classList.toggle("m-dash-on", on);
+      if (on) {
+        dash.start();
+        keepAwake();
+      } else {
+        dash.stop();
+        dashWake?.release().catch(() => {});
+        dashWake = null;
+        refresh();
+      }
+    }
+
     async function refresh() {
       try {
         await Apps.load();
@@ -519,9 +562,10 @@
         clearInterval(timer);
         refresh();
         timer = setInterval(() => {
-          if (!document.hidden && tab === "overview" && stacks.overview.length === 1) refresh();
+          if (!document.hidden && tab === "overview" && stacks.overview.length === 1 && !dashOn) refresh();
         }, 3000);
       },
+      setDash,
     };
   }
 

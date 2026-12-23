@@ -164,5 +164,5 @@ const Lyrics = (() => {
     };
   }
 
-  return { mount, pickLang, LANG_ORDER };
+  return { mount, load, pickLang, LANG_ORDER };
 })();

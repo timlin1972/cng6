@@ -179,6 +179,11 @@ pub fn start(
         None
     };
 
+    // 這次啟動的編號: 網頁看到它變了(cng6 或 web 重新啟動過)就重新載入
+    SERVER_START.store(
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let listener =
         std::net::TcpListener::bind(("0.0.0.0", cfg.port)).map_err(|e| format!("無法使用 port {}: {e}", cfg.port))?;
     listener.set_nonblocking(true).map_err(|e| format!("無法設定 socket: {e}"))?;
@@ -615,9 +620,13 @@ async fn index(
 }
 
 /// 自動更新的狀態, 加上前端程式的版本(網頁發現版本變了會重新載入)
+/// 網站這次啟動的時間(毫秒), 當作啟動編號; cng6 重開、`/web restart` 都會變
+static SERVER_START: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 async fn update_info(State(u): State<update::Shared>) -> Response {
     let mut v = serde_json::to_value(u.snapshot()).unwrap_or_default();
     v["assets"] = serde_json::Value::String(super::page::assets_version().to_string());
+    v["boot"] = serde_json::Value::String(SERVER_START.load(std::sync::atomic::Ordering::Relaxed).to_string());
     axum::Json(v).into_response()
 }
 

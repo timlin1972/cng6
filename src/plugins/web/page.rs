@@ -76,8 +76,9 @@ const COMMON_JS: &str = concat!(include_str!("assets/common.js"), "\n", include_
 const APPS_JS: &str = include_str!("assets/apps.js");
 /// 手機版
 const MOBILE_HTML: &str = include_str!("assets/mobile.html");
-const MOBILE_CSS: &str = include_str!("assets/mobile.css");
-const MOBILE_JS: &str = include_str!("assets/mobile.js");
+// 總覽的桌面面板(mobile-dash)接在後面 / 前面(mobile.js 會用到 MobileDash)
+const MOBILE_CSS: &str = concat!(include_str!("assets/mobile.css"), "\n", include_str!("assets/mobile-dash.css"));
+const MOBILE_JS: &str = concat!(include_str!("assets/mobile-dash.js"), "\n", include_str!("assets/mobile.js"));
 /// 音樂(PC 與手機共用)
 const MUSIC_CSS: &str = include_str!("assets/music.css");
 // 音樂: 播放器、歌詞在前面, 畫面(music.js)在最後
