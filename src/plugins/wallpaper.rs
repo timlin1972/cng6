@@ -30,12 +30,7 @@ pub fn is_image(name: &str) -> bool {
 
 /// 檔名是否安全(不含路徑、不是隱藏檔、是支援的圖片)
 pub fn is_safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 200
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
-        && is_image(name)
+    name.len() <= 200 && crate::plugins::media::is_safe_name(name) && is_image(name)
 }
 
 /// 和網頁伺服器共用的狀態
