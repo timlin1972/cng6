@@ -2,8 +2,8 @@
 //! 這裡讀出來給網站的「系統」視窗顯示, 太久沒有成功備份時推播提醒(一天最多一次)。
 //!
 //! 狀態檔(備份腳本寫的, 欄位都可能沒有):
-//! `{result: running|ok|error|unreachable, message, tried_at, ok_at, repo, added, snapshots}`
-//! 時間是 Unix 秒。這裡不會自己執行 restic(不碰備份密碼, 備份機器沒開也不會卡住)。
+//! `{result: running|ok|error|unreachable, message, tried_at, ok_at, repo, added, snapshots, total}`
+//! 時間是 Unix 秒; total 是備份庫全部佔用的 bytes(所有版本合起來)。這裡不會自己執行 restic(不碰備份密碼, 備份機器沒開也不會卡住)。
 
 use serde_json::{Value, json};
 

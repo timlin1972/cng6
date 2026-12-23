@@ -49,7 +49,7 @@ SFTP_OPT=(-o "sftp.args=-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInte
 
 restic_() { restic "${SFTP_OPT[@]}" "$@"; }
 
-# 寫狀態檔: write_status 結果(running|ok|error|unreachable) [訊息] [這次新增] [快照數]
+# 寫狀態檔: write_status 結果(running|ok|error|unreachable) [訊息] [這次新增] [快照數] [全部佔用(bytes)]
 # 沒給的欄位沿用上一次的(例如連不到時, 快照數還是上次的)
 write_status() {
     local prev='{}' ok_at=null
@@ -58,12 +58,13 @@ write_status() {
     command -v jq >/dev/null || return 0
     # 舊的狀態檔壞掉時當作空的
     printf '%s' "$prev" | jq -Rsc \
-        --arg result "$1" --arg msg "${2:-}" --arg added "${3:-}" --arg snaps "${4:-}" \
+        --arg result "$1" --arg msg "${2:-}" --arg added "${3:-}" --arg snaps "${4:-}" --arg total "${5:-}" \
         --argjson now "$(date +%s)" --argjson ok_at "$ok_at" \
         --arg repo "${RESTIC_REPOSITORY#sftp:}" '
         ((try fromjson catch {}) // {}) + {result: $result, message: $msg, tried_at: $now, ok_at: $ok_at, repo: $repo}
         + (if $added != "" then {added: $added} else {} end)
         + (if $snaps != "" then {snapshots: ($snaps | tonumber)} else {} end)
+        + (if ($total | test("^[0-9]+$")) then {total: ($total | tonumber)} else {} end)
     ' > "$STATUS.tmp" 2>/dev/null && mv "$STATUS.tmp" "$STATUS" || rm -f "$STATUS.tmp"
 }
 
@@ -145,7 +146,10 @@ backup() {
     cat "$out"
     rm -f "$out"
     date +%s > "$STAMP"
-    write_status ok "" "$added" "$(restic_ snapshots --json 2>/dev/null | jq length 2>/dev/null)"
+    # 備份庫全部佔用的空間(所有版本合起來, 去重、壓縮後; 讀索引就好, 幾秒鐘)
+    local total
+    total="$(restic_ stats --mode raw-data --json 2>/dev/null | jq -r '.total_size // empty' 2>/dev/null)"
+    write_status ok "" "$added" "$(restic_ snapshots --json 2>/dev/null | jq length 2>/dev/null)" "$total"
     log "備份完成"
 }
 
