@@ -45,17 +45,11 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     })
 }
 
-pub fn is_safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 400
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
-}
+pub use crate::plugins::media::is_safe_name;
 
 /// 書庫裡的相對路徑是否安全: 每一段都是安全的名稱(沒有 ..、不是隱藏檔、不是絕對路徑)
 pub fn is_safe_path(path: &str) -> bool {
-    path.len() <= 1000 && path.split('/').count() <= MAX_DEPTH + 1 && path.split('/').all(is_safe_name)
+    crate::plugins::media::is_safe_path(path) && path.split('/').count() <= MAX_DEPTH + 1
 }
 
 /// 相對路徑分成 (資料夾, 檔名); 在最上層時資料夾是 ""
