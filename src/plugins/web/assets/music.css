@@ -1457,21 +1457,6 @@
   border-radius: 50%;
 }
 
-/* ---- 從網路找歌詞 ---- */
-.mu-lyrics-find {
-  display: block;
-  margin: 14px auto 0;
-}
-
-.mu-lyrics-note {
-  max-width: 280px;
-  margin: 10px auto 0;
-  opacity: 0.6;
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: center;
-}
-
 /* ---- 資料夾 ---- */
 .mu-folder-ic {
   display: grid;

@@ -75,7 +75,7 @@ const Lyrics = (() => {
 
     async function setTrack() {
       const t = MusicPlayer.current();
-      const key = t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}|${MusicPlayer.lyricsState(t.file)}` : null;
+      const key = t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}` : null;
       if (key === file) return;
       file = key;
       el.replaceChildren();
@@ -84,29 +84,8 @@ const Lyrics = (() => {
       if (!t || !t.lyrics.length) {
         const e = document.createElement("div");
         e.className = "mu-lyrics-empty";
-        const st = t ? MusicPlayer.lyricsState(t.file) : "";
-        e.textContent = !t
-          ? "還沒有播放"
-          : st === "searching"
-            ? "正在從網路找歌詞…"
-            : st === "none"
-              ? "網路上找不到這首歌的歌詞"
-              : st === "error"
-                ? `找歌詞失敗: ${MusicPlayer.lyricsError}`
-                : "這首歌沒有歌詞";
+        e.textContent = !t ? "還沒有播放" : "這首歌沒有歌詞";
         el.appendChild(e);
-        // 手動再找一次(自動找不到的, 改了歌名或歌手之後可以再試)
-        if (t && st !== "searching") {
-          const b = document.createElement("button");
-          b.className = "mu-btn mu-lyrics-find";
-          b.textContent = st === "none" || st === "error" ? "再找一次" : "從網路找歌詞";
-          b.addEventListener("click", () => MusicPlayer.fetchLyrics(t.file, false));
-          el.appendChild(b);
-          const note = document.createElement("div");
-          note.className = "mu-lyrics-note";
-          note.textContent = "用歌名和歌手在 LRCLIB 搜尋有時間軸的歌詞; 找不到時可以先改好歌名、歌手再試";
-          el.appendChild(note);
-        }
         onLang && onLang(t, null);
         return;
       }

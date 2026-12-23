@@ -147,34 +147,7 @@ const MusicPlayer = (() => {
     audio.play().catch(() => {});
     updateSession();
     emit();
-    if (lib.lyrics_auto && !t.lyrics.length) fetchLyrics(t.file, true);
   }
-
-  // ---- 從網路找歌詞 ----
-  const lyricsState = new Map(); // 檔名 → searching | none | error
-  async function fetchLyrics(file, auto = false) {
-    if (lyricsState.get(file) === "searching") return;
-    lyricsState.set(file, "searching");
-    emit();
-    try {
-      const r = await fetch("/api/music/lyrics/fetch", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ file, auto }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-      if (d.state === "found") {
-        lyricsState.delete(file);
-        await load().catch(() => {});
-      } else lyricsState.set(file, d.state === "none" ? "none" : auto ? "skip" : "none");
-    } catch (e) {
-      lyricsState.set(file, "error");
-      lyricsError = e.message;
-    }
-    emit();
-  }
-  let lyricsError = "";
 
   /** 播放一個清單, 從 file 開始 */
   function playList(files, file, name) {
@@ -431,11 +404,6 @@ const MusicPlayer = (() => {
   return {
     audio,
     renamed,
-    fetchLyrics,
-    lyricsState: (f) => lyricsState.get(f) || "",
-    get lyricsError() {
-      return lyricsError;
-    },
     setSleep,
     get sleep() {
       return sleep;

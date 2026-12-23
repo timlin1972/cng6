@@ -5,14 +5,11 @@
 //!
 //! 下載用 yt-dlp: 最高音質的音訊(保留原始格式, 不重新編碼), 封面嵌入檔案並另存 `.jpg`,
 //! 字幕轉成 `<名稱>.<語言>.srt`, 在網頁當歌詞顯示。
-//!
-//! 沒有歌詞的歌: 播放時自動從 LRCLIB 找有時間軸的歌詞(見 `lyrics`, 設定 lyrics_auto 可以關掉)。
 
 pub mod library;
-pub mod lyrics;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use ratatui::Frame;
@@ -35,21 +32,6 @@ const DEFAULT_DIR: &str = crate::library_path!("music");
 const DEFAULT_SUB_LANGS: &str = "zh.*,ja,en";
 /// 播放紀錄(最近播放、最常聽), 只記在這台
 const PLAYS_FILE: &str = crate::data_path!("music-plays.json");
-/// 自動找歌詞找不到的歌(檔名 → 時間), 一段時間內不再自動找
-const LYRICS_MISS_FILE: &str = crate::data_path!("music-lyrics-miss.json");
-const LYRICS_RETRY: i64 = 7 * 24 * 3600;
-
-/// 找歌詞的結果
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "state", rename_all = "lowercase")]
-pub enum LyricsFetch {
-    /// 找到了, 存成這個檔
-    Found { file: String },
-    /// 找不到
-    None,
-    /// 已經有歌詞, 或最近自動找過找不到, 或正在找
-    Skip,
-}
 
 /// 一首歌的播放紀錄
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -70,12 +52,6 @@ struct Inner {
     version: AtomicU64,
     /// 檔名 → 播放紀錄
     plays: Mutex<HashMap<String, Play>>,
-    /// 播放時自動找歌詞
-    lyrics_auto: AtomicBool,
-    /// 正在找歌詞的歌
-    lyrics_busy: Mutex<std::collections::HashSet<String>>,
-    /// 自動找不到歌詞的歌: 檔名 → 時間
-    lyrics_miss: Mutex<HashMap<String, i64>>,
 }
 
 /// 和網頁伺服器共用的狀態
@@ -91,68 +67,7 @@ impl Shared {
         if let Some(p) = std::fs::read(PLAYS_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             *s.0.plays.lock().unwrap() = p;
         }
-        if let Some(m) = std::fs::read(LYRICS_MISS_FILE).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-            *s.0.lyrics_miss.lock().unwrap() = m;
-        }
-        s.0.lyrics_auto.store(true, Ordering::Relaxed);
         s
-    }
-
-    /// 播放時要不要自動找歌詞
-    pub fn lyrics_auto(&self) -> bool {
-        self.0.lyrics_auto.load(Ordering::Relaxed)
-    }
-
-    /// 從網路找這首歌的歌詞, 存成 `<名稱>.lrc`(會連網, 要在 blocking thread 呼叫)。
-    /// auto: 播放時自動找的, 已經有歌詞或最近找過找不到就跳過
-    pub fn fetch_lyrics(&self, file: &str, auto: bool) -> Result<LyricsFetch, String> {
-        let t = self.tracks().into_iter().find(|t| t.file == file).ok_or_else(|| format!("沒有音樂檔 '{file}'"))?;
-        let now = chrono::Utc::now().timestamp();
-        if auto
-            && (!t.lyrics.is_empty()
-                || !self.lyrics_auto()
-                || self.0.lyrics_miss.lock().unwrap().get(file).is_some_and(|&at| now - at < LYRICS_RETRY))
-        {
-            return Ok(LyricsFetch::Skip);
-        }
-        // 同一首同時只找一次
-        if !self.0.lyrics_busy.lock().unwrap().insert(file.to_string()) {
-            return Ok(LyricsFetch::Skip);
-        }
-        // 相對路徑(可能在子資料夾): 歌詞存在同一個資料夾, 搜尋只用檔名
-        let stem = file.rsplit_once('.').map_or(file, |(s, _)| s).to_string();
-        let base = library::split_path(&stem).1.to_string();
-        let r = lyrics::find(&t.title, &t.artist, &base, t.duration);
-        self.0.lyrics_busy.lock().unwrap().remove(file);
-        let edit_miss = |f: &dyn Fn(&mut HashMap<String, i64>)| {
-            let mut m = self.0.lyrics_miss.lock().unwrap();
-            f(&mut m);
-            if let Ok(b) = serde_json::to_vec(&*m) {
-                let _ = std::fs::write(LYRICS_MISS_FILE, b);
-            }
-        };
-        match r? {
-            Some(text) => {
-                let name = format!("{stem}.lrc");
-                let dir = self.dir();
-                let (sub, _) = library::split_path(&name);
-                let tmp = dir.join(sub).join(format!(".{base}.lrc.tmp"));
-                std::fs::write(&tmp, text)
-                    .and_then(|()| std::fs::rename(&tmp, dir.join(&name)))
-                    .map_err(|e| format!("無法儲存歌詞: {e}"))?;
-                edit_miss(&|m| {
-                    m.remove(file);
-                });
-                self.bump();
-                Ok(LyricsFetch::Found { file: name })
-            }
-            None => {
-                edit_miss(&|m| {
-                    m.insert(file.to_string(), now);
-                });
-                Ok(LyricsFetch::None)
-            }
-        }
     }
 
     /// 所有歌的播放紀錄
@@ -347,7 +262,6 @@ impl Plugin for Music {
                 "下載的歌詞(字幕)語言, 逗號分隔, 可用正規表示式 (yt-dlp --sub-langs)",
                 DEFAULT_SUB_LANGS.into(),
             ),
-            ("lyrics_auto", "播放沒有歌詞的歌時, 自動從 LRCLIB 找歌詞 (on/off)", "on".into()),
         ]
     }
 
@@ -362,14 +276,6 @@ impl Plugin for Music {
                     return Err("請輸入至少一個語言".into());
                 }
                 *self.shared.0.sub_langs.write().unwrap() = value.trim().to_string();
-            }
-            "lyrics_auto" => {
-                let on = match value.trim() {
-                    "on" | "true" | "1" => true,
-                    "off" | "false" | "0" => false,
-                    _ => return Err("請輸入 on 或 off".into()),
-                };
-                self.shared.0.lyrics_auto.store(on, Ordering::Relaxed);
             }
             _ => return Err(format!("不支援的設定 '{key}'")),
         }

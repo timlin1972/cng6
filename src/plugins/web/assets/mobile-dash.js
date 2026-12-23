@@ -653,13 +653,12 @@ const MobileDash = (() => {
     async function paintLyrics() {
       if (!P) return;
       const t = P.current();
-      const st = t && !P.station ? P.lyricsState(t.file) : "";
-      const key = P.station ? `radio|${P.station.url}` : t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}|${st}` : "";
+      const key = P.station ? `radio|${P.station.url}` : t ? `${t.file}|${t.lyrics.map((l) => l.file).join()}` : "";
       if (key === lyKey) return;
       lyKey = key;
       if (P.station) return lyNote("收音機沒有歌詞");
       if (!t) return lyNote("還沒有播放");
-      if (!t.lyrics.length) return lyNote(st === "searching" ? "正在從網路找歌詞…" : "這首歌沒有歌詞");
+      if (!t.lyrics.length) return lyNote("這首歌沒有歌詞");
       if (typeof Lyrics === "undefined") return lyNote("這首歌沒有歌詞");
       const lang = Lyrics.pickLang(t.lyrics);
       const lf = t.lyrics.find((l) => l.lang === lang) || t.lyrics[0];
