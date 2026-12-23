@@ -867,6 +867,8 @@ const SystemApp = (() => {
       if (b.repo) rows.push(["備份到", b.repo]);
       if (b.snapshots != null) rows.push(["版本", `${b.snapshots} 個`]);
       if (b.added) rows.push(["上次新增", b.added]);
+      // 所有版本合起來(去重、壓縮後)在備份機器上佔的空間
+      if (b.total != null) rows.push(["全部佔用", b.total >= GiB ? `${fmtGiB(b.total)} GiB` : `${Math.max(1, Math.round(b.total / 1024 ** 2))} MiB`]);
       const dl = h("dl", "sys-backup-rows");
       for (const [k, v] of rows) dl.append(h("dt", null, k), h("dd", null, v));
       bakBody.appendChild(dl);
