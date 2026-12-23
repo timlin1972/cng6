@@ -19,7 +19,7 @@ use serde::Serialize;
 // 檔名檢查、播放清單和影片共用
 use crate::plugins::media::{COVER_EXT, SUB_EXT as LYRICS_EXT, ext_of, stem, sub_key};
 pub use crate::plugins::media::{
-    is_playlist_name, is_safe_name, is_safe_path, playlist_path, playlists, split_path, write_playlist,
+    is_playlist_name, is_safe_name, is_safe_path, playlist_path, playlists, write_playlist,
 };
 
 pub const AUDIO_EXT: &[&str] = &["mp3", "m4a", "opus", "flac", "ogg", "oga", "wav", "webm", "aac"];

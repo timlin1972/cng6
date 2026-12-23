@@ -412,7 +412,6 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
     let music = Router::new()
         .route("/api/music", get(music_api::info))
         .route("/api/music/played", post(music_api::played))
-        .route("/api/music/lyrics/fetch", post(music_api::fetch_lyrics))
         .route("/music/file/{name}", get(music_api::file))
         .route("/music/cover/{name}", get(music_api::cover))
         .route("/music/lyrics/{name}", get(music_api::lyrics))
