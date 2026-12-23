@@ -1,0 +1,1079 @@
+/* cng6 影片: PC 視窗與手機共用 */
+
+.vd-root {
+  --vd-bg: #ffffff;
+  --vd-side: #f5f5f7;
+  --vd-line: rgba(0, 0, 0, 0.08);
+  --vd-hover: rgba(0, 0, 0, 0.05);
+  --vd-text: #1d1d1f;
+  --vd-text-2: #6e6e73;
+  --vd-text-3: #a1a1a6;
+  --vd-accent: #e5372b;
+  --vd-thumb-bg: linear-gradient(135deg, #e5e5ea, #d1d1d6);
+  --vd-danger: #d03b3b;
+  --vd-menu: #ffffff;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--vd-side-w, 200px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  background: var(--vd-bg);
+  color: var(--vd-text);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .vd-root {
+    --vd-bg: #1e1e20;
+    --vd-side: #252528;
+    --vd-line: rgba(255, 255, 255, 0.08);
+    --vd-hover: rgba(255, 255, 255, 0.06);
+    --vd-text: #f5f5f7;
+    --vd-text-2: #a1a1a6;
+    --vd-text-3: #6e6e73;
+    --vd-thumb-bg: linear-gradient(135deg, #3a3a3c, #2c2c2e);
+    --vd-danger: #ff6b6b;
+    --vd-menu: #2c2c2e;
+  }
+}
+
+:root[data-theme="dark"] .vd-root {
+  --vd-bg: #1e1e20;
+  --vd-side: #252528;
+  --vd-line: rgba(255, 255, 255, 0.08);
+  --vd-hover: rgba(255, 255, 255, 0.06);
+  --vd-text: #f5f5f7;
+  --vd-text-2: #a1a1a6;
+  --vd-text-3: #6e6e73;
+  --vd-thumb-bg: linear-gradient(135deg, #3a3a3c, #2c2c2e);
+  --vd-danger: #ff6b6b;
+  --vd-menu: #2c2c2e;
+}
+
+.vd-root button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.vd-root svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+/* ---------------------------------------------------------------- 側欄 */
+.vd-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--vd-side);
+  border-right: 1px solid var(--vd-line);
+}
+
+.vd-search {
+  padding: 12px 12px 6px;
+}
+
+.vd-search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--vd-line);
+  border-radius: 8px;
+  background: var(--vd-bg);
+  color: var(--vd-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.vd-search input:focus {
+  border-color: var(--vd-accent);
+}
+
+.vd-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.vd-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+}
+
+.vd-nav-item:hover {
+  background: var(--vd-hover);
+}
+
+.vd-nav-item.on {
+  background: color-mix(in srgb, var(--vd-accent) 14%, transparent);
+  color: var(--vd-accent);
+  font-weight: 600;
+}
+
+.vd-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-nav-count {
+  color: var(--vd-text-3);
+  font-size: 12px;
+}
+
+.vd-nav-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 4px 4px 9px;
+  color: var(--vd-text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- 主畫面 */
+.vd-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vd-mtabs {
+  display: none;
+}
+
+.vd-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px 10px;
+}
+
+.vd-head:empty {
+  display: none;
+}
+
+.vd-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vd-head-text {
+  min-width: 0;
+}
+
+.vd-head h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-head-sub {
+  color: var(--vd-text-2);
+  font-size: 12px;
+}
+
+.vd-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.vd-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 24px;
+}
+
+.vd-empty {
+  padding: 48px 16px;
+  color: var(--vd-text-2);
+  text-align: center;
+}
+
+/* 按鈕 */
+.vd-ib {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--vd-text-2);
+}
+
+.vd-ib:hover {
+  background: var(--vd-hover);
+  color: var(--vd-text);
+}
+
+.vd-ib.small {
+  width: 22px;
+  height: 22px;
+}
+
+.vd-ib.small svg {
+  width: 14px;
+  height: 14px;
+}
+
+.vd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--vd-line);
+  border-radius: 8px;
+  background: var(--vd-bg);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.vd-btn:hover:not(:disabled) {
+  background: var(--vd-hover);
+}
+
+.vd-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.vd-btn.primary {
+  border-color: var(--vd-accent);
+  background: var(--vd-accent);
+  color: #fff;
+}
+
+.vd-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--vd-accent) 88%, #000);
+}
+
+.vd-btn.icon {
+  width: 34px;
+  padding: 0;
+}
+
+.vd-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------------------------------------------------------------- 影片格子 */
+.vd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 18px 14px;
+}
+
+.vd-card {
+  min-width: 0;
+}
+
+.vd-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--vd-thumb-bg);
+  color: var(--vd-text-3);
+}
+
+.vd-thumb > svg {
+  width: 34px;
+  height: 34px;
+}
+
+.vd-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s;
+}
+
+.vd-thumb:hover img {
+  transform: scale(1.03);
+}
+
+.vd-badge {
+  position: absolute;
+  z-index: 1;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.vd-dur {
+  right: 6px;
+  bottom: 6px;
+}
+
+.vd-res {
+  top: 6px;
+  left: 6px;
+}
+
+.vd-res.hi {
+  background: rgba(229, 55, 43, 0.9);
+}
+
+.vd-seen {
+  top: 6px;
+  right: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  font-weight: 500;
+}
+
+.vd-prog {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.vd-prog i {
+  display: block;
+  height: 100%;
+  background: var(--vd-accent);
+}
+
+.vd-meta {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.vd-meta-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.vd-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.vd-sub {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-meta .vd-ib {
+  margin-top: -4px;
+}
+
+/* ---------------------------------------------------------------- 播放清單一覽(手機) */
+.vd-plist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vd-plist-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+
+.vd-plist-row:active {
+  background: var(--vd-hover);
+}
+
+.vd-plist-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 112px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--vd-thumb-bg);
+  color: var(--vd-text-3);
+}
+
+.vd-plist-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vd-plist-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vd-plist-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-plist-text span {
+  color: var(--vd-text-2);
+  font-size: 13px;
+}
+
+/* ---------------------------------------------------------------- 下載 */
+.vd-dl-form {
+  display: flex;
+  gap: 8px;
+  max-width: 640px;
+}
+
+.vd-dl-form input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--vd-line);
+  border-radius: 8px;
+  background: var(--vd-bg);
+  color: var(--vd-text);
+  font: inherit;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.vd-dl-form input:focus {
+  border-color: var(--vd-accent);
+}
+
+.vd-dl-form .vd-btn {
+  min-height: 34px;
+}
+
+.vd-note {
+  max-width: 640px;
+  margin: 8px 0 18px;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vd-dl-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+}
+
+.vd-dl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--vd-line);
+}
+
+.vd-dl-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.vd-dl-title {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-dl-sub {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.vd-dl-failed .vd-dl-sub {
+  color: var(--vd-danger);
+  white-space: normal;
+}
+
+.vd-progress {
+  height: 4px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--vd-line);
+}
+
+.vd-progress i {
+  display: block;
+  height: 100%;
+  background: var(--vd-accent);
+  transition: width 0.4s;
+}
+
+/* ---------------------------------------------------------------- 播放 */
+.vd-player {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--vd-bg);
+}
+
+.vd-pl-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--vd-line);
+}
+
+.vd-pl-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-pl-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "stage queue"
+    "info queue";
+  align-content: start;
+  gap: 0 18px;
+  padding: 16px 20px 24px;
+}
+
+/* 沒有「接下來」: 影片用整個寬度 */
+.vd-pl-scroll:has(.vd-pl-queue:empty) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "stage"
+    "info";
+}
+
+/* 不要 overflow: hidden: 那樣格子會把它壓扁(最小高度變成 0), 圓角改加在影片上 */
+.vd-stage {
+  grid-area: stage;
+  position: relative;
+  border-radius: 12px;
+  background: #000;
+}
+
+.vd-stage video {
+  display: block;
+  border-radius: inherit;
+  width: 100%;
+  max-height: calc(100vh - 220px);
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.vd-pl-msg {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.vd-pl-msg[hidden] {
+  display: none;
+}
+
+.vd-next {
+  position: absolute;
+  right: 12px;
+  bottom: 56px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 13px;
+}
+
+.vd-next span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 160px;
+}
+
+.vd-next .vd-btn:not(.primary) {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: transparent;
+  color: #fff;
+}
+
+.vd-pl-info {
+  grid-area: info;
+  padding-top: 12px;
+}
+
+.vd-pl-info h3 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.vd-pl-sub {
+  margin-top: 4px;
+  color: var(--vd-text-2);
+  font-size: 13px;
+}
+
+.vd-pl-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.vd-pl-queue {
+  grid-area: queue;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vd-q-head {
+  padding: 0 6px 6px;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.vd-q-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+
+.vd-q-row:hover {
+  background: var(--vd-hover);
+}
+
+.vd-q-row.on {
+  background: color-mix(in srgb, var(--vd-accent) 12%, transparent);
+}
+
+.vd-q-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 128px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--vd-thumb-bg);
+  color: var(--vd-text-3);
+}
+
+.vd-q-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vd-q-thumb .vd-dur {
+  right: 4px;
+  bottom: 4px;
+  font-size: 10px;
+}
+
+.vd-q-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vd-q-text b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.vd-q-text span {
+  overflow: hidden;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 視窗太窄: 「接下來」放到影片下面 */
+@container (max-width: 820px) {
+  .vd-pl-scroll {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      "stage"
+      "info"
+      "queue";
+  }
+}
+
+.vd-root {
+  container-type: inline-size;
+}
+
+.vd-pl-queue:not(:empty) {
+  padding-top: 4px;
+}
+
+/* ---------------------------------------------------------------- 選單 */
+.vd-menu-wrap {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+}
+
+.vd-menu {
+  position: absolute;
+  min-width: 200px;
+  max-width: min(320px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--vd-line);
+  border-radius: 10px;
+  background: var(--vd-menu);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+.vd-menu-head {
+  padding: 6px 10px;
+  overflow: hidden;
+  color: var(--vd-text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-menu-item {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vd-menu-item:hover:not(:disabled) {
+  background: var(--vd-hover);
+}
+
+.vd-menu-item:disabled {
+  color: var(--vd-text-3);
+  cursor: default;
+}
+
+.vd-menu-item.danger {
+  color: var(--vd-danger);
+}
+
+.vd-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vd-line);
+}
+
+/* 手機: 從底部出來的選單 */
+.vd-menu-wrap.sheet {
+  position: fixed;
+  z-index: 1002;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.vd-menu-wrap.sheet .vd-menu {
+  right: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  left: 8px;
+  max-width: none;
+  max-height: 70vh;
+  border-radius: 14px;
+}
+
+.vd-menu-wrap.sheet .vd-menu-item {
+  min-height: 46px;
+  font-size: 16px;
+  text-align: center;
+}
+
+.vd-menu-wrap.sheet .vd-menu-head {
+  text-align: center;
+}
+
+.vd-menu-wrap.sheet .vd-menu-item.cancel {
+  margin-top: 4px;
+  border-top: 1px solid var(--vd-line);
+  border-radius: 0 0 10px 10px;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- 提示 */
+.vd-toast {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: 20px;
+  max-width: calc(100% - 40px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(30, 30, 32, 0.92);
+  color: #fff;
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+.vd-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.vd-toast[data-ok="false"] {
+  background: rgba(208, 59, 59, 0.95);
+}
+
+/* ======================= 手機 ======================= */
+.vd-root.vd-mobile {
+  grid-template-columns: minmax(0, 1fr);
+  --vd-bg: var(--bg, #f2f2f7);
+  font-size: 15px;
+}
+
+.vd-mobile .vd-side {
+  display: none;
+}
+
+.vd-mobile .vd-mtabs {
+  flex: none;
+  display: flex;
+  margin: 10px 16px 0;
+  padding: 2px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--vd-text-3) 24%, transparent);
+}
+
+.vd-mobile .vd-mtabs button {
+  flex: 1;
+  min-height: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.vd-mobile .vd-mtabs button.on {
+  background: var(--seg-on, #fff);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  font-weight: 600;
+}
+
+.vd-mobile .vd-search {
+  padding: 10px 16px 0;
+}
+
+.vd-mobile .vd-search input {
+  height: 36px;
+  font-size: 16px;
+}
+
+/* 下載、播放清單一覽不需要搜尋 */
+.vd-mobile[data-view="downloads"] .vd-search,
+.vd-mobile[data-view="playlists"] .vd-search {
+  display: none;
+}
+
+.vd-mobile .vd-head {
+  padding: 12px 16px 8px;
+}
+
+.vd-mobile .vd-body {
+  padding: 0 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  -webkit-overflow-scrolling: touch;
+}
+
+.vd-mobile .vd-grid {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+
+.vd-mobile .vd-thumb {
+  border-radius: 12px;
+}
+
+.vd-mobile .vd-title {
+  font-size: 15px;
+}
+
+.vd-mobile .vd-ib {
+  width: 36px;
+  height: 36px;
+}
+
+.vd-mobile .vd-btn {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.vd-mobile .vd-btn.icon {
+  width: 40px;
+}
+
+/* 手機播放: 影片貼齊上方, 下面是資訊和接下來 */
+.vd-mobile .vd-player {
+  position: absolute;
+}
+
+.vd-mobile .vd-pl-scroll {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "stage"
+    "info"
+    "queue";
+  padding: 0 0 calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.vd-mobile .vd-stage {
+  border-radius: 0;
+}
+
+.vd-mobile .vd-stage video {
+  max-height: 60vh;
+}
+
+.vd-mobile .vd-pl-info {
+  padding: 12px 16px 4px;
+}
+
+.vd-mobile .vd-pl-queue {
+  padding: 12px 10px 0;
+}
+
+.vd-mobile .vd-q-thumb {
+  width: 140px;
+}
+
+.vd-mobile .vd-dl-form input {
+  height: 40px;
+  font-size: 16px;
+}
+
+.vd-mobile .vd-dl-form .vd-btn {
+  min-height: 40px;
+}

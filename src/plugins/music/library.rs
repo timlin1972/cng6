@@ -8,7 +8,7 @@
 //! - 子資料夾(最多 MAX_DEPTH 層)裡的歌也算, 用相對路徑當識別(例如 `一把青/歌.mp3`);
 //!   封面、歌詞在同一個資料夾裡配對
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -16,42 +16,18 @@ use std::time::SystemTime;
 use lofty::prelude::*;
 use serde::Serialize;
 
+// 檔名檢查、播放清單和影片共用
+use crate::plugins::media::{COVER_EXT, SUB_EXT as LYRICS_EXT, ext_of, stem, sub_key};
+pub use crate::plugins::media::{
+    is_playlist_name, is_safe_name, is_safe_path, playlist_path, playlists, split_path, write_playlist,
+};
+
 pub const AUDIO_EXT: &[&str] = &["mp3", "m4a", "opus", "flac", "ogg", "oga", "wav", "webm", "aac"];
-const COVER_EXT: &[&str] = &["jpg", "jpeg", "png", "webp"];
-const LYRICS_EXT: &[&str] = &["lrc", "srt", "vtt"];
-pub const PLAYLIST_EXT: &str = "m3u8";
 /// 往下找幾層子資料夾
 const MAX_DEPTH: usize = 4;
 
-fn ext_of(name: &str) -> Option<String> {
-    Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase)
-}
-
 pub fn is_audio(name: &str) -> bool {
     ext_of(name).is_some_and(|e| AUDIO_EXT.contains(&e.as_str()))
-}
-
-/// 檔名是否安全(不含路徑、不是隱藏檔)
-pub fn is_safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 400
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\'])
-        && !name.chars().any(char::is_control)
-}
-
-/// 相對路徑是否安全: 每一段都是安全的檔名(沒有 ..、不是隱藏檔、不是絕對路徑)
-pub fn is_safe_path(path: &str) -> bool {
-    path.len() <= 1000 && !path.contains('\\') && path.split('/').all(is_safe_name)
-}
-
-/// 相對路徑分成 (資料夾, 檔名); 在最上層時資料夾是 ""
-pub fn split_path(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
-fn stem(name: &str) -> &str {
-    name.rsplit_once('.').map_or(name, |(s, _)| s)
 }
 
 /// 一首歌的歌詞檔
@@ -166,10 +142,7 @@ impl Cache {
                 covers.entry(base).or_insert(name);
             } else if LYRICS_EXT.contains(&ext.as_str()) {
                 // <名稱>.<語言>.srt 或 <名稱>.srt
-                let (key, lang) = match base.rsplit_once('.') {
-                    Some((k, l)) if is_lang(l) => (k, l.to_string()),
-                    _ => (base, String::new()),
-                };
+                let (key, lang) = sub_key(base);
                 lyrics.entry(key).or_default().push(Lyrics { file: format!("{prefix}{name}"), lang });
             }
         }
@@ -206,15 +179,6 @@ impl Cache {
         });
         out.extend(tracks);
     }
-}
-
-/// 看起來像語言代碼: en、ja、zh-TW、zh-Hant、pt-BR…
-fn is_lang(s: &str) -> bool {
-    let mut parts = s.split('-');
-    let first = parts.next().unwrap_or("");
-    (2..=3).contains(&first.len())
-        && first.chars().all(|c| c.is_ascii_lowercase())
-        && parts.all(|p| (2..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
 /// 可以修改的標籤欄位
@@ -261,160 +225,17 @@ pub fn embedded_cover(path: &Path) -> Option<(Vec<u8>, String)> {
 
 /// 刪除一首歌與它的封面、歌詞檔(file 是相對路徑), 回傳刪除的檔案
 pub fn delete_track(root: &Path, file: &str) -> std::io::Result<Vec<String>> {
-    std::fs::remove_file(root.join(file))?;
-    let mut removed = vec![file.to_string()];
-    let (sub, file) = split_path(file);
-    let dir = &root.join(sub);
-    let prefix = if sub.is_empty() { String::new() } else { format!("{sub}/") };
-    let base = stem(file);
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            let Ok(name) = e.file_name().into_string() else {
-                continue;
-            };
-            let Some(ext) = ext_of(&name) else { continue };
-            let s = stem(&name);
-            let is_side = (COVER_EXT.contains(&ext.as_str()) && s == base)
-                || (LYRICS_EXT.contains(&ext.as_str())
-                    && (s == base || s.rsplit_once('.').is_some_and(|(k, l)| k == base && is_lang(l))));
-            // 同名的其他音樂檔(不同格式)共用封面時就不要刪
-            let shared = AUDIO_EXT.iter().any(|a| dir.join(format!("{base}.{a}")).exists());
-            if is_side && !shared && std::fs::remove_file(e.path()).is_ok() {
-                removed.push(format!("{prefix}{name}"));
-            }
-        }
-    }
-    Ok(removed)
+    crate::plugins::media::delete_media(root, file, AUDIO_EXT)
 }
 
-/// 歌曲改檔名(副檔名不變, 只給名稱時自動加上; 留在同一個資料夾), 封面與歌詞一起改名,
-/// 播放清單裡的也換掉。file 是相對路徑, 回傳新的相對路徑
+/// 歌曲改檔名(封面與歌詞一起改名, 播放清單裡的也換掉), 回傳新的相對路徑
 pub fn rename_track(root: &Path, rel: &str, new_name: &str) -> Result<String, String> {
-    let (sub, file) = split_path(rel);
-    let dir = &root.join(sub);
-    let prefix = if sub.is_empty() { String::new() } else { format!("{sub}/") };
-    let new_name = new_name.trim();
-    let ext = ext_of(file).unwrap_or_default();
-    let new_file =
-        if ext_of(new_name).is_some_and(|e| e == ext) { new_name.to_string() } else { format!("{new_name}.{ext}") };
-    if !is_safe_name(&new_file) || stem(&new_file).trim().is_empty() {
-        return Err("檔名不能是空的, 也不能有 / \\ 或以 . 開頭".into());
-    }
-    if new_file == file {
-        return Ok(format!("{prefix}{new_file}"));
-    }
-    // 只差大小寫時(在不分大小寫的檔案系統上)也算同一個檔案
-    if dir.join(&new_file).exists() && !new_file.eq_ignore_ascii_case(file) {
-        return Err(format!("已經有 {new_file}"));
-    }
-    let (old_base, new_base) = (stem(file), stem(&new_file));
-    // 同名的其他音樂檔(不同格式)共用封面、歌詞時, 只改音樂檔
-    let shared = AUDIO_EXT.iter().any(|a| *a != ext && dir.join(format!("{old_base}.{a}")).exists());
-    let mut sides = Vec::new();
-    if !shared && let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            let Ok(name) = e.file_name().into_string() else { continue };
-            let Some(e_ext) = ext_of(&name) else { continue };
-            let s = stem(&name);
-            let rest = if COVER_EXT.contains(&e_ext.as_str()) || LYRICS_EXT.contains(&e_ext.as_str()) {
-                if s == old_base {
-                    Some(String::new())
-                } else {
-                    s.rsplit_once('.')
-                        .filter(|(k, l)| *k == old_base && is_lang(l) && LYRICS_EXT.contains(&e_ext.as_str()))
-                        .map(|(_, l)| format!(".{l}"))
-                }
-            } else {
-                None
-            };
-            if let Some(rest) = rest {
-                let ext_part = &name[name.len() - e_ext.len()..];
-                let to = format!("{new_base}{rest}.{ext_part}");
-                if dir.join(&to).exists() {
-                    return Err(format!("已經有 {to}"));
-                }
-                sides.push((name, to));
-            }
-        }
-    }
-    std::fs::rename(dir.join(file), dir.join(&new_file)).map_err(|e| format!("無法改名: {e}"))?;
-    for (from, to) in sides {
-        let _ = std::fs::rename(dir.join(from), dir.join(to));
-    }
-    let new_rel = format!("{prefix}{new_file}");
-    for (name, files) in playlists(root) {
-        if files.iter().any(|f| f == rel) {
-            let v: Vec<String> = files.into_iter().map(|f| if f == rel { new_rel.clone() } else { f }).collect();
-            let _ = write_playlist(root, &name, &v);
-        }
-    }
-    Ok(new_rel)
-}
-
-// ---------------------------------------------------------------- 播放清單
-
-/// 播放清單名稱是否合法(會成為檔名)
-pub fn is_playlist_name(name: &str) -> bool {
-    is_safe_name(name) && name.chars().count() <= 60 && !name.ends_with(' ')
-}
-
-/// 所有播放清單: 名稱 → 曲目檔名
-pub fn playlists(dir: &Path) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return out;
-    };
-    for e in entries.flatten() {
-        let Ok(name) = e.file_name().into_string() else {
-            continue;
-        };
-        if let Some(list) = name.strip_suffix(&format!(".{PLAYLIST_EXT}"))
-            && is_safe_name(&name)
-        {
-            out.insert(list.to_string(), read_playlist(&e.path()));
-        }
-    }
-    out
-}
-
-fn read_playlist(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        // 只接受音樂資料夾裡的檔案(可以在子資料夾)
-        .filter(|l| is_safe_path(l))
-        .map(str::to_string)
-        .collect()
-}
-
-pub fn playlist_path(dir: &Path, name: &str) -> PathBuf {
-    dir.join(format!("{name}.{PLAYLIST_EXT}"))
-}
-
-pub fn write_playlist(dir: &Path, name: &str, files: &[String]) -> std::io::Result<()> {
-    let mut out = String::from("#EXTM3U\n");
-    for f in files {
-        out.push_str(f);
-        out.push('\n');
-    }
-    std::fs::write(playlist_path(dir, name), out)
+    crate::plugins::media::rename_media(root, rel, new_name, AUDIO_EXT)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lang_codes() {
-        assert!(is_lang("en"));
-        assert!(is_lang("zh-TW"));
-        assert!(is_lang("zh-Hant"));
-        assert!(!is_lang("MUSIC VIDEO"));
-        assert!(!is_lang("Official Music Video"));
-        assert!(!is_lang("e"));
-    }
 
     #[test]
     fn scan_pairs_sidecars() {

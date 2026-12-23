@@ -50,11 +50,13 @@ use super::search_api;
 use super::sysmon::{self, SysMon};
 use super::term_api;
 use super::todo_api;
+use super::video_api;
 use super::wallpaper_api::{self, WpState};
 use super::weather_api;
 use super::worldclock_api;
 use crate::plugins::{
-    books, cluster, files, invoice, mail, music, notes, photos, terminal, todo, update, wallpaper, weather, worldclock,
+    books, cluster, files, invoice, mail, music, notes, photos, terminal, todo, update, video, wallpaper, weather,
+    worldclock,
 };
 use crate::remote;
 
@@ -128,6 +130,7 @@ struct AppState {
 pub struct Services {
     pub wallpaper: wallpaper::Shared,
     pub music: music::Shared,
+    pub video: video::Shared,
     pub weather: weather::Shared,
     pub worldclock: worldclock::Shared,
     pub books: books::Shared,
@@ -415,6 +418,13 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/music/radio/stream", get(radio_api::stream))
         .route("/api/music/radio/now", get(radio_api::now))
         .with_state(state.services.music.clone());
+    let video = Router::new()
+        .route("/api/video", get(video_api::info))
+        .route("/api/video/progress", post(video_api::progress))
+        .route("/video/file/{name}", get(video_api::file))
+        .route("/video/thumb/{name}", get(video_api::thumb))
+        .route("/video/sub/{name}", get(video_api::sub))
+        .with_state(state.services.video.clone());
     let cli = Router::new().route("/api/cli", post(cli_api::cli)).with_state(state.remote.clone());
     // 把本機的檔案傳到另一台; 放在這裡, 別台看這台的檔案時也能叫這台傳送
     let cluster_send =
@@ -427,6 +437,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(cluster_send)
         .merge(wp)
         .merge(music)
+        .merge(video)
         .merge(weather)
         .merge(worldclock)
         .merge(claude)

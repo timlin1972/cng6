@@ -177,6 +177,9 @@ const NOTES_JS: &str = concat!(
 /// 相簿(PC 與手機共用)
 const PHOTOS_CSS: &str = include_str!("assets/photos.css");
 const PHOTOS_JS: &str = include_str!("assets/photos.js");
+/// 影片(PC 與手機共用)
+const VIDEO_CSS: &str = include_str!("assets/video.css");
+const VIDEO_JS: &str = include_str!("assets/video.js");
 /// 全域搜尋(PC 與手機共用)
 const SEARCH_CSS: &str = include_str!("assets/search.css");
 const SEARCH_JS: &str = include_str!("assets/search.js");
@@ -251,6 +254,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*DOCSCANJS*/", DOCSCAN_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
+            .replacen("/*VIDEOCSS*/", VIDEO_CSS, 1)
+            .replacen("/*VIDEOJS*/", VIDEO_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
             .replacen("/*SEARCHJS*/", SEARCH_JS, 1)
             .replacen("/*INVCSS*/", INV_CSS, 1)
@@ -304,6 +309,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*DOCSCANJS*/", DOCSCAN_JS, 1)
             .replacen("/*PHOTOSCSS*/", PHOTOS_CSS, 1)
             .replacen("/*PHOTOSJS*/", PHOTOS_JS, 1)
+            .replacen("/*VIDEOCSS*/", VIDEO_CSS, 1)
+            .replacen("/*VIDEOJS*/", VIDEO_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
             .replacen("/*SEARCHJS*/", SEARCH_JS, 1)
             .replacen("/*INVCSS*/", INV_CSS, 1)
