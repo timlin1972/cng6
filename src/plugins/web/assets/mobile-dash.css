@@ -1,0 +1,1184 @@
+/* cng6 手機版: 總覽的桌面面板(mobile-dash.js); 不分淺色/深色主題, 一律深藍底 */
+
+body.m-dash-on .m-head,
+body.m-dash-on .m-tabs,
+body.m-dash-on .mu-mini-m,
+body.m-dash-on .m-edge {
+  display: none !important;
+}
+
+body.m-dash-on {
+  background: #0a1d3b;
+}
+
+.dash {
+  --d-bg: #0a1d3b;
+  --d-card: #06142c;
+  --d-line: #1d4275;
+  --d-text: #eaf3ff;
+  --d-muted: #8ea8cc;
+  --d-cyan: #6fe7ff;
+  --d-yellow: #f6c933;
+  --d-light: #c8f2ff;
+  --d-red: #ff6b6b;
+  --d-green: #7cf29c;
+
+  position: fixed;
+  z-index: 900;
+  inset: 0;
+  display: none;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(120px, 1fr) auto;
+  grid-template-areas:
+    "clock cal"
+    "node wx"
+    "music music"
+    "today today"
+    "foot foot";
+  gap: 10px;
+  box-sizing: border-box;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px))
+    calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+  background: radial-gradient(120% 60% at 50% 0%, #12315e 0%, var(--d-bg) 70%);
+  color: var(--d-text);
+  font-size: 13px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.m-dash-on .dash {
+  display: grid;
+}
+
+.dash button {
+  font: inherit;
+  color: inherit;
+}
+
+.dash svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.dash-card {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--d-line);
+  border-radius: 12px;
+  background: var(--d-card);
+  text-align: left;
+}
+
+button.dash-card {
+  cursor: pointer;
+}
+
+button.dash-card:active {
+  filter: brightness(1.25);
+}
+
+.dash-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--d-cyan);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.dash-muted {
+  margin-top: 6px;
+  color: var(--d-muted);
+  font-size: 12px;
+}
+
+.dash-k {
+  color: var(--d-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.dash-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.dash-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--d-yellow);
+  transition: width 0.6s;
+}
+
+.dash-bar i.warm {
+  background: #ffa94d;
+}
+
+.dash-bar i.hot {
+  background: var(--d-red);
+}
+
+/* ---------------------------------------------------------------- 時鐘 */
+.dash-clock {
+  grid-area: clock;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.dash-time {
+  display: flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.dash-hm {
+  color: var(--d-text);
+  font-size: clamp(34px, 12.5vw, 64px);
+  font-weight: 300;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 18px rgba(111, 231, 255, 0.35);
+}
+
+.dash-s {
+  margin-left: 2px;
+  color: var(--d-cyan);
+  font-size: clamp(14px, 5vw, 26px);
+  font-weight: 400;
+}
+
+.dash-date {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dash-week {
+  color: var(--d-cyan);
+  font-size: 12px;
+}
+
+/* 時鐘下面: 另一個城市的時間(點一下換下一個) */
+.dash .dash-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 6px;
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+  background: rgba(29, 66, 117, 0.35);
+  cursor: pointer;
+}
+
+.dash .dash-zone[hidden] {
+  display: none;
+}
+
+.dash .dash-zone:active {
+  filter: brightness(1.3);
+}
+
+.dash-zone-name {
+  color: var(--d-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dash-zone-time {
+  color: var(--d-yellow);
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-zone-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dash-zone-date {
+  color: var(--d-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 剛進面板時: 左下角按鈕上方的提示 */
+.dash-hint {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--d-yellow);
+  color: #10213d;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
+
+.dash-hint::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  top: 100%;
+  border: 6px solid transparent;
+  border-top-color: var(--d-yellow);
+}
+
+.dash.hinting .dash-hint {
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------- 月曆 */
+.dash-cal {
+  /* 左右滑換月份, 上下照常 */
+  touch-action: pan-y;
+  grid-area: cal;
+  padding: 8px;
+  border-top: 3px solid var(--d-yellow);
+}
+
+.dash-cal-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  margin: 0 2px 4px;
+  color: var(--d-yellow);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 點了別天: 回到今天 */
+.dash .dash-cal-today {
+  padding: 1px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--d-yellow);
+  color: #10213d;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dash-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-cal-wd {
+  color: var(--d-muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dash .dash-cal-d {
+  position: relative;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  background: rgba(29, 66, 117, 0.55);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+/* 放假的日子: 週末與國定假日 */
+.dash-cal-d.off {
+  background: rgba(255, 107, 107, 0.26);
+  color: #ffb3b3;
+}
+
+.dash-cal-d.out {
+  background: none;
+  color: rgba(142, 168, 204, 0.5);
+}
+
+.dash-cal-d.out.off {
+  color: rgba(255, 140, 140, 0.45);
+}
+
+.dash-cal-d.today {
+  background: var(--d-yellow);
+  color: #10213d;
+  font-weight: 800;
+}
+
+.dash-cal-d.ev::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: var(--d-cyan);
+}
+
+.dash-cal-d.today.ev::after {
+  background: #10213d;
+}
+
+/* 換月份時從滑的方向進來 */
+.dash-cal-grid.from-right {
+  animation: dash-cal-in-r 0.22s ease-out;
+}
+
+.dash-cal-grid.from-left {
+  animation: dash-cal-in-l 0.22s ease-out;
+}
+
+@keyframes dash-cal-in-r {
+  from {
+    opacity: 0.3;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes dash-cal-in-l {
+  from {
+    opacity: 0.3;
+    transform: translateX(-24px);
+  }
+}
+
+.dash .dash-cal-d.sel {
+  box-shadow: inset 0 0 0 2px var(--d-cyan);
+  background: rgba(111, 231, 255, 0.22);
+  color: #fff;
+  font-weight: 800;
+}
+
+/* ---------------------------------------------------------------- cluster 設備 */
+.dash-node {
+  grid-area: node;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* S / C(Server / Client), 反白 */
+.dash-role {
+  flex: none;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--d-cyan);
+  color: #06142c;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 16px;
+  text-align: center;
+}
+
+.dash-role.s {
+  background: var(--d-yellow);
+}
+
+.dash-node-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--d-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-node-idx {
+  color: var(--d-muted);
+  font-weight: 500;
+}
+
+.dash-kvs {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dash-kv {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 時序圖正在畫的那一項 */
+.dash-kv.sel .dash-k {
+  color: var(--d-text);
+  text-decoration: underline 2px var(--d-yellow);
+  text-underline-offset: 3px;
+}
+
+/* 設備時序圖: 點一下換 CPU / 記憶體 / 溫度 */
+.dash-spark {
+  position: relative;
+  height: 38px;
+  margin-top: 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.dash-spark canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dash-spark-tag {
+  position: absolute;
+  left: 5px;
+  top: 2px;
+  color: var(--d-muted);
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.dash-spark-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--d-muted);
+  font-size: 11px;
+}
+
+.dash-v {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.dash-v.warm {
+  color: #ffa94d;
+}
+
+.dash-v.hot {
+  color: var(--d-red);
+}
+
+.dash-node.off .dash-v {
+  color: var(--d-muted);
+}
+
+/* ---------------------------------------------------------------- 天氣 */
+.dash .dash-wx {
+  grid-area: wx;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding-right: 8px;
+  border-color: transparent;
+  background: var(--d-light);
+  color: #0d2346;
+}
+
+.dash-wx .dash-label,
+.dash-wx .dash-muted {
+  color: #2a5a8c;
+}
+
+.dash-wx-now {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 右邊: 明天、後天上下兩列 */
+.dash-wx-next {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.dash-wx-day {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dash-wx-dicon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.dash-wx-dicon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.dash-wx-dtext {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.dash-wx-dtext b {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dash-wx-dtext span {
+  color: #2a5a8c;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dash-wx-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash-wx-icon {
+  display: inline-flex;
+  width: 52px;
+  height: 52px;
+  margin: -4px 0 -2px -4px;
+  flex: none;
+}
+
+.dash-wx-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.dash-wx-temp {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dash-wx-desc {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.dash-wx-sub {
+  color: #2a5a8c;
+  font-size: 13px;
+}
+
+.dash-wx-range {
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- 音樂與收音機 */
+.dash-music {
+  grid-area: music;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 10px;
+  height: 230px;
+  padding: 8px;
+}
+
+.dash-mlist {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3d8b2f transparent;
+  padding: 4px;
+  border: 1px solid #2f6a3a;
+  border-radius: 8px;
+  background: #0f1d16;
+  overscroll-behavior: contain;
+}
+
+.dash-mlist-head {
+  padding: 2px 4px 4px;
+  overflow: hidden;
+  color: var(--d-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-mrow {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  text-align: left;
+}
+
+.dash-mrow b {
+  overflow: hidden;
+  color: #b9f5c4;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-mrow span {
+  overflow: hidden;
+  color: #6fa57b;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-mrow.on {
+  background: #3d8b2f;
+}
+
+.dash-mrow.on b,
+.dash-mrow.on span {
+  color: #fff;
+}
+
+.dash-mside {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dash-mhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dash-mtitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dash-msrc {
+  padding: 2px 7px;
+  border: 1px solid var(--d-yellow);
+  border-radius: 6px;
+  background: none;
+  color: var(--d-yellow) !important;
+  font-size: 11px !important;
+  font-weight: 700;
+}
+
+.dash-now {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dash-now b {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-now span {
+  overflow: hidden;
+  color: var(--d-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 動態效果: 一次一種(data-fx), 點一下換 */
+.dash .dash-fx {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(29, 66, 117, 0.3);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.dash-fx > div {
+  display: none;
+  position: absolute;
+  inset: 0;
+}
+
+.dash-fx[data-fx="lyrics"] .dash-lyrics,
+.dash-fx[data-fx="vinyl"] .dash-fx-vinyl {
+  display: flex;
+}
+
+.dash-fx-tag {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(6, 20, 44, 0.85);
+  color: var(--d-yellow);
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+.dash-fx-tag.show {
+  opacity: 1;
+}
+
+.dash-fx-vinfo {
+  color: var(--d-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* 黑膠 */
+.dash-fx-vinyl {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 4px;
+  box-sizing: border-box;
+}
+
+.dash-disc {
+  position: relative;
+  height: 100%;
+  max-height: 110px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, transparent 0 31%, rgba(255, 255, 255, 0.06) 31.5% 32.5%, transparent 33%),
+    repeating-radial-gradient(circle, #151515 0 1.5px, #262626 1.5px 3px),
+    #111;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 3px 10px rgba(0, 0, 0, 0.5);
+  animation: dash-spin 4s linear infinite;
+  animation-play-state: paused;
+}
+
+.dash-disc.spin {
+  animation-play-state: running;
+}
+
+/* 唱片的反光 */
+.dash-disc::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(transparent 0 10%, rgba(255, 255, 255, 0.1) 14%, transparent 20% 60%, rgba(255, 255, 255, 0.08) 64%, transparent 70%);
+}
+
+.dash-disc-label {
+  position: absolute;
+  inset: 31%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--d-yellow) center / cover no-repeat;
+  color: #10213d;
+}
+
+.dash-disc-label::after {
+  content: "";
+  position: absolute;
+  width: 12%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #0a0a0a;
+}
+
+.dash-disc-label svg {
+  width: 45%;
+  height: 45%;
+}
+
+@keyframes dash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 歌詞: 唱到的那句亮起來, 捲到中間, 依時間從左到右填色 */
+.dash-lyrics {
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  align-items: center;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  text-align: center;
+  mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent);
+}
+
+.dash-lyrics::-webkit-scrollbar {
+  display: none;
+}
+
+.dash-ly {
+  padding: 2px 0;
+  color: var(--d-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: color 0.2s, font-size 0.2s;
+}
+
+.dash-ly:first-child {
+  margin-top: 30px;
+}
+
+.dash-ly:last-child {
+  margin-bottom: 30px;
+}
+
+.dash-ly.on {
+  color: var(--d-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 卡拉 OK: --k 是唱到這句的百分比 */
+/* 填色畫在 inline 的文字上: 折行時各行接成一條, 先填第一行再填第二行 */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .dash-ly.on .dash-ly-t {
+    background: linear-gradient(90deg, var(--d-yellow) var(--k, 0%), var(--d-text) var(--k, 0%));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-box-decoration-break: slice;
+    box-decoration-break: slice;
+    color: transparent;
+  }
+}
+
+.dash-ly-none {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--d-muted);
+  font-size: 11px;
+}
+
+.dash-mbtns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.dash-mbtn {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--d-light);
+  color: #0d2346 !important;
+  cursor: pointer;
+}
+
+.dash-mbtn:active {
+  filter: brightness(0.85);
+}
+
+.dash-mbtn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dash-vol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dash-vol[hidden] {
+  display: none;
+}
+
+.dash-vol span {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dash-vol input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--d-yellow);
+}
+
+/* ---------------------------------------------------------------- 今天 */
+.dash-today {
+  grid-area: today;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  cursor: pointer;
+}
+
+.dash-today-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.dash-today-head b {
+  color: var(--d-red);
+  font-size: 14px;
+}
+
+.dash-today-head b.other {
+  color: var(--d-cyan);
+}
+
+.dash-today-head span {
+  color: var(--d-cyan);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 項目多時可以上下捲(標題列固定在上面) */
+.dash-today-rows {
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 5px 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--d-line) transparent;
+}
+
+
+
+.dash-when {
+  padding-right: 10px;
+  border-right: 1px solid var(--d-line);
+  color: var(--d-green);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dash-when.late {
+  color: var(--d-red);
+}
+
+.dash-when.now {
+  color: var(--d-yellow);
+}
+
+.dash-what {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-what.hi {
+  color: var(--d-yellow);
+}
+
+.dash-what.holiday {
+  color: var(--d-red);
+}
+
+.dash-what small {
+  color: var(--d-muted);
+}
+
+.dash-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(111, 231, 255, 0.14);
+  color: var(--d-cyan);
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: 1px;
+}
+
+.dash-what.event .dash-tag {
+  background: rgba(246, 201, 51, 0.16);
+  color: var(--d-yellow);
+}
+
+.dash-none {
+  grid-column: 1 / -1;
+  padding: 10px 0;
+  color: var(--d-muted);
+}
+
+/* ---------------------------------------------------------------- 最下面 */
+.dash-foot {
+  grid-area: foot;
+  position: relative;
+  display: flex;
+  gap: 10px;
+}
+
+.dash-foot-more {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 左下角: 回到一般畫面(長按: 手機條碼) */
+.dash .dash-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: none;
+  width: 54px;
+  padding: 4px;
+  border-color: var(--d-yellow);
+  color: var(--d-yellow);
+  font-size: 11px;
+  font-weight: 700;
+  -webkit-touch-callout: none;
+}
+
+.dash .dash-home svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dash-foot .dash-card {
+  padding: 6px 10px;
+}
+
+.dash .dash-mail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 58px;
+  border-color: transparent;
+  background: var(--d-light);
+  color: #0d2346 !important;
+}
+
+.dash-mail svg {
+  display: none;
+}
+
+.dash-mail b {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.dash-mail span {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dash-claude {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dash-cl-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: var(--d-cyan);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dash-cl-head svg {
+  width: 16px;
+  height: 16px;
+}
+
+.dash-cl-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dash-cl-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 34px auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.dash-cl-v {
+  color: var(--d-green);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.dash-cl-row small {
+  color: var(--d-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* 橫放: 三欄, 音樂和今天並排 */
+@media (orientation: landscape) and (min-width: 700px) {
+  .dash {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "clock cal node"
+      "music today wx"
+      "foot foot foot";
+  }
+
+  .dash-music {
+    height: auto;
+  }
+}
