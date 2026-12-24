@@ -5,7 +5,7 @@
 // - 右上: 這個月的月曆; 放假的日子(週末、國定假日, 補班的週六除外)換顏色, 有行程的日子有小點
 // - cluster 一台設備的 CPU、記憶體與溫度(點一下換下一台, 記住選哪台); 下面是最近的時序圖, 點圖換 CPU / 記憶體 / 溫度、主要城市的天氣(右邊上下是明天、後天)
 // - 音樂與收音機: 左邊是播放佇列(或電台我的最愛), 右邊是動態效果、播放鍵與音量(iPhone 不能調音量, 不顯示)
-//   動態效果一次一種, 點一下換下一種(記住選哪個): 歌詞卡拉 OK 填色 / 黑膠唱片
+//   動態效果一次一種, 點一下換下一種(記住選哪個): 黑膠唱片(預設) / 歌詞卡拉 OK 填色
 // - 左下角的按鈕: 點一下回到一般畫面, 長按叫出手機條碼(底部分頁列藏起來了, 改在這裡長按)
 // - 月曆可以點別天、左右滑換月份: 右上角出現「今天」回到今天, 下面的清單換成那天的待辦與行程
 // - 今天: 今天要做(含過期)的待辦, 接著今天接下來的行程
@@ -15,7 +15,8 @@
 const MobileDash = (() => {
   const NODE_KEY = "cng6.dash.node";
   const ZONE_KEY = "cng6.dash.zone";
-  const FX_KEY = "cng6.dash.fx";
+  // 換過預設值(改成黑膠)時換一個 key, 之前存的選擇不算數
+  const FX_KEY = "cng6.dash.fx2";
   const METRIC_KEY = "cng6.dash.metric";
   const METRICS = [
     ["cpu", "CPU"],
@@ -25,8 +26,8 @@ const MobileDash = (() => {
   /** 時序圖保留多久(毫秒) */
   const SPAN_MS = 5 * 60000;
   const FX = [
-    ["lyrics", "歌詞"],
     ["vinyl", "黑膠"],
+    ["lyrics", "歌詞"],
   ];
   const pad = (n) => String(n).padStart(2, "0");
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -704,7 +705,7 @@ const MobileDash = (() => {
     // ---------------------------------------------------------- 動態效果: 歌詞 / 黑膠, 點一下換下一種
     const fxBox = $(".dash-fx");
     let fx = localStorage.getItem(FX_KEY);
-    if (!FX.some(([k]) => k === fx)) fx = "lyrics";
+    if (!FX.some(([k]) => k === fx)) fx = "vinyl";
     let fxTagTimer = 0;
     function setFx(next, flash) {
       fx = next;
