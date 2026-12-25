@@ -1,3 +1,6 @@
+// AI 工具說明(ai/tools.rs 的 json!)很長, 預設的巨集展開深度不夠
+#![recursion_limit = "256"]
+
 mod app;
 mod help_view;
 mod menu_view;

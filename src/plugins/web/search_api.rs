@@ -1,4 +1,4 @@
-//! 全域搜尋: 一次找音樂、書、筆記、待辦、照片(繁簡、大小寫不分; 空白分開的每個詞都要出現)。
+//! 全域搜尋: 一次找音樂、書、筆記、待辦、照片、文件、物品(繁簡、大小寫不分; 空白分開的每個詞都要出現)。
 //!
 //! - GET /api/search?q=        {groups: [{kind, label, total, items: [{title, sub, key}]}]}
 //! - GET /api/search/mail?q=   郵件(Gmail 搜尋, 比較慢, 分開查): 同上的格式, 一個帳號一組
@@ -144,6 +144,41 @@ fn search(s: &Services, q: &str) -> Vec<Group> {
         .map(|p| item(p.path.rsplit('/').next().unwrap_or(&p.path), local(p.taken, "%Y/%-m/%-d %H:%M"), &p.path))
         .collect();
     out.extend(group("photos", "照片", photos));
+
+    let docs: Vec<Item> = s
+        .docs
+        .list(q)
+        .into_iter()
+        .map(|v| {
+            let d = v.doc;
+            let mut sub = [d.date.as_str(), d.correspondent.as_str(), d.category.as_str()]
+                .iter()
+                .filter(|x| !x.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !v.snippet.is_empty() {
+                sub = format!("{sub} — {}", v.snippet);
+            }
+            item(d.title, sub, d.id)
+        })
+        .collect();
+    out.extend(group("docs", "文件", docs));
+
+    let items: Vec<Item> = s
+        .items
+        .list(q)
+        .into_iter()
+        .map(|i| {
+            let mut sub: Vec<String> =
+                [&i.location, &i.brand, &i.model].iter().filter(|x| !x.is_empty()).map(|x| (*x).clone()).collect();
+            if !i.disposed.is_empty() {
+                sub.insert(0, "已處理".into());
+            }
+            item(i.name, sub.join(" · "), i.id)
+        })
+        .collect();
+    out.extend(group("items", "物品", items));
 
     out
 }

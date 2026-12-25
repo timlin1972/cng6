@@ -25,6 +25,7 @@ pub fn router(ai: Shared) -> Router {
         .route("/api/ai/models", get(models))
         .route("/api/ai/model", post(set_model))
         .route("/api/ai/ask", post(ask))
+        .route("/api/ai/json", post(ask_json))
         .route("/api/ai/chats", post(create))
         .route("/api/ai/chats/{id}", get(view).delete(delete).patch(rename))
         .route("/api/ai/chats/{id}/send", post(send))
@@ -145,6 +146,20 @@ async fn ask(State(ai): State<Shared>, Json(r): Json<AskReq>) -> Response {
     match ai.ask(r.chat, &r.text).await {
         Ok((chat, text)) => Json(json!({ "chat": chat, "text": text })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct JsonReq {
+    parts: Vec<serde_json::Value>,
+}
+
+/// 單次問答回傳 JSON(別台的文件歸檔等經由 cluster 呼叫)
+async fn ask_json(State(ai): State<Shared>, Json(r): Json<JsonReq>) -> Response {
+    match tokio::task::spawn_blocking(move || ai.ask_json_parts(r.parts)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 

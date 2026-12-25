@@ -37,9 +37,11 @@ use super::calendar_api;
 use super::claude_api;
 use super::cli_api;
 use super::cluster_api;
+use super::docs_api;
 use super::drop_api;
 use super::files_api::{self, FilesState};
 use super::invoice_api;
+use super::items_api;
 use super::mail_api;
 use super::music_api;
 use super::notes_api;
@@ -131,6 +133,8 @@ pub struct Services {
     pub wallpaper: wallpaper::Shared,
     pub music: music::Shared,
     pub video: video::Shared,
+    pub docs: crate::plugins::docs::Shared,
+    pub items: crate::plugins::items::Shared,
     pub weather: weather::Shared,
     pub worldclock: worldclock::Shared,
     pub books: books::Shared,
@@ -429,6 +433,33 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/video/thumb/{name}", get(video_api::thumb))
         .route("/video/sub/{name}", get(video_api::sub))
         .with_state(state.services.video.clone());
+    let docs = Router::new()
+        .route("/api/docs", get(docs_api::list))
+        .route("/api/docs/upload", put(docs_api::upload).layer(DefaultBodyLimit::max(docs_api::MAX_UPLOAD as usize)))
+        .route("/api/docs/{id}", get(docs_api::get_doc).patch(docs_api::patch).delete(docs_api::remove))
+        .route("/api/docs/{id}/ai", post(docs_api::organize))
+        .route("/api/docs/{id}/reprocess", post(docs_api::reprocess))
+        .route("/api/docs/ai-all", post(docs_api::organize_all))
+        .route("/api/docs/ai-all/stop", post(docs_api::organize_stop))
+        .route("/api/docs/mail-import", post(docs_api::mail_import))
+        .route("/api/docs/mail-import/stop", post(docs_api::mail_import_stop))
+        .route("/docs/file/{id}", get(docs_api::file))
+        .route("/docs/page/{id}/{page}", get(docs_api::page))
+        .with_state(state.services.docs.clone());
+    let items = Router::new()
+        .route("/api/items", get(items_api::list).post(items_api::create))
+        .route("/api/items/export.csv", get(items_api::export))
+        .route("/api/items/mail-scan", post(items_api::mail_scan))
+        .route("/api/items/mail-scan/stop", post(items_api::mail_scan_stop))
+        .route("/api/items/{id}", get(items_api::get_item).patch(items_api::patch).delete(items_api::remove))
+        .route(
+            "/api/items/{id}/photos",
+            put(items_api::add_photo).layer(DefaultBodyLimit::max(crate::plugins::items::MAX_PHOTO)),
+        )
+        .route("/api/items/{id}/photos/{name}", axum::routing::delete(items_api::remove_photo))
+        .route("/api/items/{id}/ai", post(items_api::ai))
+        .route("/items/photo/{name}", get(items_api::photo))
+        .with_state(state.services.items.clone());
     let cli = Router::new().route("/api/cli", post(cli_api::cli)).with_state(state.remote.clone());
     // 把本機的檔案傳到另一台; 放在這裡, 別台看這台的檔案時也能叫這台傳送
     let cluster_send =
@@ -442,6 +473,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(wp)
         .merge(music)
         .merge(video)
+        .merge(docs)
+        .merge(items)
         .merge(weather)
         .merge(worldclock)
         .merge(claude)
