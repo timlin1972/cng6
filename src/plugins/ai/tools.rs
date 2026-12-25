@@ -22,6 +22,10 @@ pub struct Deps {
     pub notes: notes::Shared,
     pub books: books::Shared,
     pub photos: photos::Shared,
+    /// 文件歸檔(用到 AI, 比 AI 晚建立, 建好後用 `ai::Shared::set_docs` 放進來)
+    pub docs: std::sync::Arc<std::sync::OnceLock<crate::plugins::docs::Shared>>,
+    /// 物品與保固(同上, 建好後用 `ai::Shared::set_items` 放進來)
+    pub items: std::sync::Arc<std::sync::OnceLock<crate::plugins::items::Shared>>,
 }
 
 /// 給 Gemini 的工具說明
@@ -215,6 +219,69 @@ pub fn declarations() -> Value {
             }, "required": ["file", "field", "value"] }
         },
         {
+            "name": "search_docs",
+            "description": "搜尋文件歸檔(帳單、合約、收據、保單、說明書等, 已經讀出文字, 全文搜尋, 繁簡不分)。回傳文件清單: id、標題、日期、來源、類別、標籤、摘要、符合的片段。query 空字串時列出最新的文件。",
+            "parameters": { "type": "object", "properties": {
+                "query": { "type": "string", "description": "關鍵字, 空白分開的每個詞都要出現" },
+                "max": { "type": "integer", "description": "最多幾份, 預設 20, 最多 50" }
+            }, "required": ["query"] }
+        },
+        {
+            "name": "read_doc",
+            "description": "讀文件歸檔裡一份文件的資料與讀出來的全文(id 從 search_docs 取得)。",
+            "parameters": { "type": "object", "properties": {
+                "id": { "type": "string" }
+            }, "required": ["id"] }
+        },
+        {
+            "name": "import_mail_attachments",
+            "description": "把郵件的附件(PDF、Office、圖片等; 會略過簽名檔、Logo 等小圖片)存進文件歸檔。在背景執行, 呼叫後馬上回來; 已經存過的附件不會重複存, 看過的信下次不會再讀, 所以可以重複呼叫。action: start(開始, 要給 query)、status(看進度)、stop(停止)。匯入的文件會自動讀出文字, 使用者可以在文件歸檔按「AI 整理全部」整理標題與分類。",
+            "parameters": { "type": "object", "properties": {
+                "action": { "type": "string", "description": "start、status 或 stop" },
+                "query": { "type": "string", "description": "Gmail 搜尋條件, 一定要包含 has:attachment, 例如 'has:attachment'、'has:attachment from:taipower'、'has:attachment newer_than:1y'" },
+                "account": { "type": "string", "description": "帳號名稱(選填, 不填就是全部帳號)" }
+            }, "required": ["action"] }
+        },
+        {
+            "name": "import_mail_photos",
+            "description": "把郵件裡的照片和影片存進相簿(放在相簿的「郵件/年-月」資料夾)。會略過簽名檔、Logo、電子報圖片、截圖等不是照片的圖。在背景執行, 呼叫後馬上回來; 相簿已經有的照片不會重複存, 看過的信下次不會再讀, 所以可以重複呼叫。action: start(開始)、status(看進度)、stop(停止)。",
+            "parameters": { "type": "object", "properties": {
+                "action": { "type": "string", "description": "start、status 或 stop" },
+                "query": { "type": "string", "description": "Gmail 搜尋條件(選填)。不填就找所有含照片或影片附件的信(不含促銷、社群通知); 要限定範圍可以給例如 'has:attachment from:mom'、'has:attachment newer_than:1y filename:jpg'" },
+                "account": { "type": "string", "description": "帳號名稱(選填, 不填就是全部帳號)" }
+            }, "required": ["action"] }
+        },
+        {
+            "name": "search_items",
+            "description": "搜尋物品與保固清單(家裡的東西: 放在哪、品牌型號序號、購買日期價格、保固到期日; 也找連結收據的文字)。query 空字串列出全部(最近改的在前)。warranty 是 none / ok / soon(30 天內到期)/ expired。",
+            "parameters": { "type": "object", "properties": {
+                "query": { "type": "string" },
+                "max": { "type": "integer", "description": "最多幾件, 預設 30, 最多 100" }
+            }, "required": ["query"] }
+        },
+        {
+            "name": "save_item",
+            "description": "新增或修改物品與保固清單裡的一件物品。給 id 是修改(只改有給的欄位), 不給 id 是新增(要給 name)。日期格式 YYYY-MM-DD; location 用 / 分層(例如 客廳/電視櫃)。",
+            "parameters": { "type": "object", "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" }, "location": { "type": "string" }, "category": { "type": "string" },
+                "tags": { "type": "array", "items": { "type": "string" } }, "quantity": { "type": "integer" },
+                "brand": { "type": "string" }, "model": { "type": "string" }, "serial": { "type": "string" },
+                "purchase_date": { "type": "string" }, "price": { "type": "number" }, "store": { "type": "string" },
+                "warranty_until": { "type": "string" }, "warranty_note": { "type": "string" }, "notes": { "type": "string" },
+                "disposed": { "type": "string", "description": "處理掉(賣掉、丟掉)的日期; 空字串表示還在" }
+            } }
+        },
+        {
+            "name": "scan_mail_for_items",
+            "description": "從郵件找購物紀錄, 把買的耐用品(家電、3C、家具、工具等, 不含食物、日用品、衣服、票券、訂閱)加到物品與保固清單, 收據附件存進文件歸檔並連結。在背景執行(AI 一次讀幾封信), 呼叫後馬上回來; 讀過的信不會再讀, 同一件不會重複加; 加進來的物品有 #郵件匯入 標籤讓使用者檢查。action: start、status、stop。query 選填(Gmail 語法), 不填就用預設的(近三年的訂單、出貨、收據等信)。",
+            "parameters": { "type": "object", "properties": {
+                "action": { "type": "string", "description": "start、status 或 stop" },
+                "query": { "type": "string" },
+                "account": { "type": "string", "description": "帳號名稱(選填, 不填就是全部帳號)" }
+            }, "required": ["action"] }
+        },
+        {
             "name": "weather",
             "description": "使用者設定的城市的天氣: 目前天氣與未來幾天的預報、警特報。"
         }
@@ -249,6 +316,13 @@ pub fn label(name: &str) -> &'static str {
         "list_books" => "查看書庫",
         "rename_music" => "歌曲改檔名",
         "set_music_tag" => "修改歌曲資訊",
+        "search_docs" => "搜尋文件歸檔",
+        "read_doc" => "讀文件",
+        "import_mail_attachments" => "匯入郵件附件",
+        "import_mail_photos" => "匯入郵件照片",
+        "search_items" => "查看物品",
+        "save_item" => "儲存物品",
+        "scan_mail_for_items" => "從郵件找購物紀錄",
         _ => "使用工具",
     }
 }
@@ -292,9 +366,197 @@ pub async fn run(deps: &Deps, name: &str, args: &Value) -> Value {
             let (file, field, value) = (s(args, "file"), s(args, "field"), s(args, "value"));
             deps.music.set_tag(file, field, value).map(|()| json!({ "updated": { "file": file, field: value } }))
         }
+        "search_docs" => search_docs(deps, args),
+        "read_doc" => read_doc(deps, args),
+        "import_mail_attachments" => import_mail_attachments(deps, args).await,
+        "import_mail_photos" => import_mail_photos(deps, args).await,
+        "search_items" => search_items(deps, args),
+        "save_item" => save_item(deps, args),
+        "scan_mail_for_items" => scan_mail_for_items(deps, args).await,
         _ => Err(format!("沒有這個工具: {name}")),
     };
     r.unwrap_or_else(|e| json!({ "error": e }))
+}
+
+fn docs(deps: &Deps) -> Result<&crate::plugins::docs::Shared, String> {
+    deps.docs.get().ok_or_else(|| "文件歸檔還沒準備好".to_string())
+}
+
+fn search_docs(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let max = args["max"].as_u64().unwrap_or(20).clamp(1, 50) as usize;
+    let all = docs(deps)?.list(s(args, "query"));
+    let total = all.len();
+    let list: Vec<Value> = all
+        .into_iter()
+        .take(max)
+        .map(|v| {
+            let d = v.doc;
+            json!({
+                "id": d.id, "title": d.title, "date": d.date, "correspondent": d.correspondent,
+                "category": d.category, "tags": d.tags, "summary": d.summary, "snippet": v.snippet,
+                "file": d.file, "source": d.source,
+            })
+        })
+        .collect();
+    Ok(json!({ "total": total, "docs": list }))
+}
+
+fn read_doc(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let d = docs(deps)?.get(s(args, "id")).ok_or("沒有這份文件")?;
+    let mut text = d.text.clone();
+    if text.chars().count() > MAX_BODY {
+        text = text.chars().take(MAX_BODY).collect::<String>() + "\n…(後面省略)";
+    }
+    Ok(json!({
+        "id": d.id, "title": d.title, "date": d.date, "correspondent": d.correspondent,
+        "category": d.category, "tags": d.tags, "summary": d.summary, "note": d.note,
+        "file": d.file, "pages": d.pages, "source": d.source, "text": text,
+    }))
+}
+
+async fn import_mail_attachments(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let d = docs(deps)?.clone();
+    match s(args, "action") {
+        "status" => Ok(json!(d.mail_import())),
+        "stop" => {
+            d.stop_mail_import();
+            Ok(json!({ "stopping": true, "progress": d.mail_import() }))
+        }
+        "start" => {
+            let query = s(args, "query");
+            if !query.contains("has:attachment") {
+                return Err("query 要包含 has:attachment".into());
+            }
+            let account = s(args, "account");
+            let accounts: Vec<String> = if account.is_empty() { Vec::new() } else { vec![account.to_string()] };
+            let q = query.to_string();
+            let shared = tokio::task::spawn_blocking(move || d.start_mail_import(&accounts, &q).map(|_| d))
+                .await
+                .map_err(|e| e.to_string())??;
+            // 等搜尋完, 才能回報總共幾封
+            let mut st = shared.mail_import();
+            for _ in 0..30 {
+                if !st.searching {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                st = shared.mail_import();
+            }
+            Ok(json!({
+                "started": true,
+                "progress": st,
+                "note": "在背景匯入, 進度可以在文件歸檔 App 看到, 或用 action=status 查",
+            }))
+        }
+        other => Err(format!("不認得的 action '{other}'(start、status、stop)")),
+    }
+}
+
+async fn import_mail_photos(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let p = deps.photos.clone();
+    match s(args, "action") {
+        "status" => Ok(json!(p.mail_import())),
+        "stop" => {
+            p.stop_mail_import();
+            Ok(json!({ "stopping": true, "progress": p.mail_import() }))
+        }
+        "start" => {
+            let account = s(args, "account");
+            let accounts: Vec<String> = if account.is_empty() { Vec::new() } else { vec![account.to_string()] };
+            let q = s(args, "query").to_string();
+            let shared = tokio::task::spawn_blocking(move || p.start_mail_import(&accounts, &q).map(|_| p))
+                .await
+                .map_err(|e| e.to_string())??;
+            // 等搜尋完, 才能回報總共幾封
+            let mut st = shared.mail_import();
+            for _ in 0..30 {
+                if !st.searching {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                st = shared.mail_import();
+            }
+            Ok(json!({
+                "started": true,
+                "progress": st,
+                "note": "在背景匯入, 照片存在相簿的「郵件」資料夾, 可以用 action=status 查進度",
+            }))
+        }
+        other => Err(format!("不認得的 action '{other}'(start、status、stop)")),
+    }
+}
+
+fn items(deps: &Deps) -> Result<&crate::plugins::items::Shared, String> {
+    deps.items.get().ok_or_else(|| "物品與保固還沒準備好".to_string())
+}
+
+fn search_items(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let max = args["max"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+    let s_ = items(deps)?;
+    let today = crate::plugins::items::today();
+    let all = s_.list(s(args, "query"));
+    let total = all.len();
+    let list: Vec<Value> = all
+        .into_iter()
+        .take(max)
+        .map(|i| {
+            let docs: Vec<String> = s_.doc_refs(&i).into_iter().map(|d| d.title).collect();
+            json!({
+                "id": i.id, "name": i.name, "location": i.location, "category": i.category, "tags": i.tags,
+                "quantity": i.quantity, "brand": i.brand, "model": i.model, "serial": i.serial,
+                "purchase_date": i.purchase_date, "price": i.price, "store": i.store,
+                "warranty_until": i.warranty_until, "warranty": i.warranty(today), "warranty_days": i.warranty_days(today),
+                "warranty_note": i.warranty_note, "notes": i.notes, "docs": docs, "disposed": i.disposed,
+            })
+        })
+        .collect();
+    Ok(json!({ "total": total, "today": today.to_string(), "items": list }))
+}
+
+fn save_item(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let mut a = args.clone();
+    let id = s(args, "id").to_string();
+    if let Some(o) = a.as_object_mut() {
+        o.remove("id");
+    }
+    let e: crate::plugins::items::Edit = serde_json::from_value(a).map_err(|e| format!("欄位格式不對: {e}"))?;
+    let it = if id.is_empty() { items(deps)?.create(e)? } else { items(deps)?.update(&id, e)? };
+    Ok(
+        json!({ "saved": { "id": it.id, "name": it.name, "location": it.location, "warranty_until": it.warranty_until } }),
+    )
+}
+
+async fn scan_mail_for_items(deps: &Deps, args: &Value) -> Result<Value, String> {
+    let it = items(deps)?.clone();
+    match s(args, "action") {
+        "status" => Ok(json!(it.mail_scan())),
+        "stop" => {
+            it.stop_mail_scan();
+            Ok(json!({ "stopping": true, "progress": it.mail_scan() }))
+        }
+        "start" => {
+            let account = s(args, "account");
+            let accounts: Vec<String> = if account.is_empty() { Vec::new() } else { vec![account.to_string()] };
+            let q = s(args, "query").to_string();
+            let shared = tokio::task::spawn_blocking(move || it.start_mail_scan(&accounts, &q).map(|_| it))
+                .await
+                .map_err(|e| e.to_string())??;
+            let mut st = shared.mail_scan();
+            for _ in 0..30 {
+                if !st.searching {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                st = shared.mail_scan();
+            }
+            Ok(json!({
+                "started": true,
+                "progress": st,
+                "note": "在背景進行, 進度可以在物品 App 看到, 或用 action=status 查。加進來的物品有 #郵件匯入 標籤",
+            }))
+        }
+        other => Err(format!("不認得的 action '{other}'(start、status、stop)")),
+    }
 }
 
 async fn search_mail(deps: &Deps, args: &Value) -> Result<Value, String> {

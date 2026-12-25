@@ -46,6 +46,8 @@ const VIEW_SIZE = {
   notes: [960, 680],
   photos: [1000, 720],
   video: [1120, 720],
+  docs: [1080, 720],
+  items: [1080, 720],
   invoice: [860, 680],
   ai: [940, 720],
   oldplace: [1060, 720],

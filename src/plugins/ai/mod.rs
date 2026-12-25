@@ -273,6 +273,19 @@ impl Shared {
         }
     }
 
+    /// 同 `ask_json_parts`, AI 設定在別台(`ai.node`)時經由 cluster 送過去。
+    /// 會花幾秒, 要在一般的執行緒呼叫(不能在 async 裡)
+    pub fn ask_json_routed(&self, parts: Vec<Value>) -> Result<Value, String> {
+        match self.remote() {
+            None => self.ask_json_parts(parts),
+            Some(node) => {
+                let rt =
+                    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+                rt.block_on(remote_call(self.cluster(), &node, "POST", "/api/ai/json", Some(json!({ "parts": parts }))))
+            }
+        }
+    }
+
     pub fn me(&self) -> String {
         self.0.deps.cluster.name()
     }
@@ -722,6 +735,16 @@ impl Shared {
 
 impl Shared {
     /// 設定推播(app 建好推播之後)
+    /// 設定文件歸檔(文件歸檔用到 AI, 比 AI 晚建立)
+    pub fn set_docs(&self, docs: crate::plugins::docs::Shared) {
+        let _ = self.0.deps.docs.set(docs);
+    }
+
+    /// 設定物品與保固(同上)
+    pub fn set_items(&self, items: crate::plugins::items::Shared) {
+        let _ = self.0.deps.items.set(items);
+    }
+
     pub fn set_push(&self, push: crate::plugins::web::push::Shared) {
         *self.0.push.lock().unwrap() = Some(push);
     }

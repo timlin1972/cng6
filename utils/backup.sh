@@ -125,6 +125,7 @@ backup() {
     restic_ backup --one-file-system \
         --exclude "$ROOT/data/photo-thumbs" \
         --exclude "$ROOT/data/calendar-cache" \
+        --exclude "$ROOT/data/docs-cache" \
         --exclude '.tls-renew.*' \
         --exclude "$STATUS" --exclude "$STATUS.tmp" \
         "${paths[@]}" 2>&1 | tee "$out"

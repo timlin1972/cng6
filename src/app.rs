@@ -236,6 +236,8 @@ impl App {
         // 郵件: plugin 在背景連 Gmail(IMAP), web 提供信箱畫面
         let mail = mail::Shared::new();
         app.register(Box::new(Mail::new(mail.clone())));
+        // 相簿從郵件匯入照片用
+        photos.set_mail(mail.clone());
         // 電子發票: 從 Gmail 收集, 開獎後自動對獎, 中獎的加到待辦
         let invoice = invoice::Shared::new(mail.clone(), todo.clone());
         app.register(Box::new(Invoice::new(invoice.clone())));
@@ -251,6 +253,8 @@ impl App {
             notes: notes.clone(),
             books: books.clone(),
             photos: photos.clone(),
+            docs: Default::default(),
+            items: Default::default(),
         });
         app.register(Box::new(crate::plugins::ai::Ai::new(ai.clone())));
         // 古地名: 用 AI 查舊地名在今天的哪裡, 標在地圖上
@@ -262,6 +266,14 @@ impl App {
         // 資產: 銀行帳戶(截圖給 AI 讀交易), 只存一台(和 AI 同一台)
         let assets = crate::plugins::assets::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::assets::Assets::new(assets.clone())));
+        // 文件歸檔: 讀文字(OCR)、全文搜尋, AI 整理標題與標籤
+        let docs = crate::plugins::docs::Shared::new(ai.clone(), mail.clone());
+        ai.set_docs(docs.clone());
+        app.register(Box::new(crate::plugins::docs::DocsPlugin::new(docs.clone())));
+        // 物品與保固: 放在哪、保固到哪天, 收據連結到文件歸檔
+        let items = crate::plugins::items::Shared::new(docs.clone(), ai.clone(), mail.clone());
+        ai.set_items(items.clone());
+        app.register(Box::new(crate::plugins::items::Items::new(items.clone())));
         // 終端機: 網頁上的 shell(cluster 也能開別台的)
         let terminal = terminal::Shared::new();
         app.register(Box::new(Terminal::new(terminal.clone())));
@@ -306,6 +318,34 @@ impl App {
                         });
                     }
                     std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+            });
+        }
+        // 保固提醒: 30 天內到期、剛過期時各提醒一次(每小時檢查)
+        {
+            let (items, push) = (items.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    for (it, days) in items.take_reminders(crate::plugins::items::today()) {
+                        let when = match days {
+                            d if d < 0 => format!("已經在 {} 過期", it.warranty_until),
+                            0 => "今天到期".into(),
+                            d => format!("剩 {d} 天 ({} 到期)", it.warranty_until),
+                        };
+                        let mut body = format!("保固{when}");
+                        if !it.warranty_note.is_empty() {
+                            body.push('\n');
+                            body.push_str(&it.warranty_note);
+                        }
+                        push.notify(crate::plugins::web::push::Message {
+                            title: format!("保固: {}", it.name),
+                            body,
+                            tag: format!("items-{}", it.id),
+                            mail: None,
+                            app: Some("items".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
                 }
             });
         }
@@ -387,6 +427,8 @@ impl App {
                 wallpaper,
                 music,
                 video,
+                docs,
+                items,
                 weather,
                 worldclock,
                 books,

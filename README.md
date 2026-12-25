@@ -10,7 +10,7 @@ Controller Next Generation Six
 | `startup.cng` | 啟動時執行的指令 | ✓ |
 | `settings.conf` | 這台機器的設定(`settings set` 寫入) | ✗ |
 | `data/` | 程式產生的資料: 記錄、快取、帳號密碼、金鑰、憑證 | ✗ |
-| `library/` | 自己的內容: `music/`、`videos/`、`photos/`、`books/`、`wallpapers/`、`notebook/`、`drop/`(各自可用 `*.dir` 設定改位置) | ✗ |
+| `library/` | 自己的內容: `music/`、`videos/`、`photos/`、`books/`、`wallpapers/`、`notebook/`、`drop/`、`documents/`、`items/`(各自可用 `*.dir` 設定改位置) | ✗ |
 | `library/shared/` | 共用資料夾: 在 cluster 的機器之間同步(每台一份, 兩邊都改了會另存衝突版本); 筆記裡顯示成「共用/」(`notes.shared_dir` 可改位置) | ✗ |
 
 ## 編譯與執行

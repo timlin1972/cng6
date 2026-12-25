@@ -13,6 +13,7 @@
 //! - 相簿: 自己建的(`albums`, 存在 photo-albums.json)
 //! - 那年今日: 往年同一天拍的照片; 每天早上推播提醒(設定 memories 可以關掉)
 //! - 上傳: 網頁上傳(含手機的分享選單)放到 `上傳/YYYY-MM/`
+//! - 郵件: 把信裡的照片、影片存到 `郵件/YYYY-MM/`(`mail`)
 //! - AI 描述: AI(Gemini)看縮圖寫的一句話描述與關鍵字, 存在 photo-ai.json, 用來搜尋(「海邊」「生日蛋糕」)
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ use crate::webui::{Card, WebMeta};
 
 pub mod albums;
 pub mod dups;
+pub mod mail;
 pub mod places;
 
 pub use albums::Album;
@@ -167,6 +169,12 @@ struct Inner {
     dups: Mutex<dups::Index>,
     /// 背景算 dHash 的進度
     dup_job: Mutex<DupJob>,
+    /// 郵件(比相簿晚建立, 用 `set_mail` 放進來), 從郵件匯入照片用
+    mail: std::sync::OnceLock<crate::plugins::mail::Shared>,
+    /// 從郵件匯入照片的進度
+    mail_import: Mutex<crate::plugins::docs::mail::MailImport>,
+    /// 要顯示在 log 的訊息(警告, 內容)
+    logs: Mutex<Vec<(bool, String)>>,
 }
 
 /// 背景算 dHash 的進度
@@ -298,7 +306,11 @@ fn exif_info(path: &Path) -> Option<ExifInfo> {
     use std::io::Read;
     let mut buf = vec![0u8; 256 * 1024];
     let n = std::fs::File::open(path).ok()?.read(&mut buf).ok()?;
-    let b = &buf[..n];
+    jpeg_exif(&buf[..n])
+}
+
+/// JPEG 開頭(前 256KB 就夠)的 EXIF
+fn jpeg_exif(b: &[u8]) -> Option<ExifInfo> {
     if b.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
@@ -539,6 +551,9 @@ impl Shared {
             memories: AtomicBool::new(true),
             dups: Mutex::new(dups::Index::load(Path::new(dups::FILE))),
             dup_job: Mutex::new(DupJob::default()),
+            mail: std::sync::OnceLock::new(),
+            mail_import: Mutex::default(),
+            logs: Mutex::default(),
         }))
     }
 
@@ -1311,6 +1326,8 @@ impl Plugin for Photos {
             ("status", "資料夾、照片數與縮圖快取"),
             ("albums", "列出相簿(自己建的與依地點分的)"),
             ("memories", "那年今日: 往年今天拍的照片"),
+            ("mail-import [query]", "把郵件裡的照片、影片存進相簿(Gmail 語法; 在背景, 不會重複存)"),
+            ("mail-stop", "停止從郵件匯入照片"),
         ]
     }
 
@@ -1360,6 +1377,21 @@ impl Plugin for Photos {
                 ctx.info(format!("縮圖:   {thumbs} 個 ({THUMB_DIR}/)"));
                 let gps = list.iter().filter(|p| p.gps.is_some()).count();
                 ctx.info(format!("有地點: {gps} 張"));
+                let m = self.shared.mail_import();
+                if m.running {
+                    ctx.info(format!("郵件匯入: {} / {} 封, 存了 {} 張", m.done, m.total, m.saved));
+                }
+            }
+            ["mail-import", q @ ..] => {
+                let q = q.join(" ");
+                match self.shared.start_mail_import(&[], &q) {
+                    Ok(p) => ctx.info(format!("開始從郵件匯入照片({}), 在背景進行", p.query)),
+                    Err(e) => ctx.error(e),
+                }
+            }
+            ["mail-stop"] => {
+                self.shared.stop_mail_import();
+                ctx.info("停止從郵件匯入照片");
             }
             ["albums"] => {
                 for a in self.shared.albums() {
@@ -1385,6 +1417,16 @@ impl Plugin for Photos {
                 ctx.info(format!("  那年今日共 {} 張", list.len()));
             }
             _ => ctx.error("用法: 輸入 'help photos' 查看"),
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut Ctx) {
+        for (warn, text) in std::mem::take(&mut *self.shared.0.logs.lock().unwrap()) {
+            if warn {
+                ctx.warn(text);
+            } else {
+                ctx.info(text);
+            }
         }
     }
 

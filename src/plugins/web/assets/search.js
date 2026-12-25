@@ -16,6 +16,8 @@ const GlobalSearch = (() => {
     todo: { icon: "todo", color: "orange", app: "todo" },
     photos: { icon: "photo", color: "purple", app: "photos" },
     mail: { icon: "mail", color: "red", app: "mail" },
+    docs: { icon: "archive", color: "teal", app: "docs" },
+    items: { icon: "box", color: "orange", app: "items" },
   };
 
   const mobile = () => !!window.MobileNav;
@@ -53,6 +55,12 @@ const GlobalSearch = (() => {
       case "photos":
         PhotosApp.openPhoto(it.key);
         return openApp("photos");
+      case "items":
+        ItemsApp.openItem(it.key);
+        return openApp("items");
+      case "docs":
+        DocsApp.openDoc(it.key);
+        return openApp("docs");
       case "mail":
         return openMail(it.account, it.key);
       default:
@@ -71,7 +79,7 @@ const GlobalSearch = (() => {
     wrap = h("div", `gs-wrap ${mobile() ? "gs-mobile" : ""}`);
     wrap.innerHTML = `
       <div class="gs-box" role="dialog" aria-label="搜尋">
-        <div class="gs-input">${ICON}<input type="search" placeholder="搜尋 App、音樂、書、筆記、待辦、照片、郵件" spellcheck="false" enterkeyhint="search" autocomplete="off"><button class="gs-close">取消</button></div>
+        <div class="gs-input">${ICON}<input type="search" placeholder="搜尋 App、音樂、書、筆記、待辦、照片、文件、物品、郵件" spellcheck="false" enterkeyhint="search" autocomplete="off"><button class="gs-close">取消</button></div>
         <div class="gs-results"><div class="gs-hint">繁簡不分; 空白分開的每個詞都要出現</div></div>
       </div>`;
     document.body.append(wrap);

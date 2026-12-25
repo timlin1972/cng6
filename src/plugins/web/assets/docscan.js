@@ -4,7 +4,7 @@
 // - 調整: 拍下後可以拖四個角微調(拖的時候有放大鏡)
 // - 拉正: 依四個角做透視轉換; 比例可以選自動 / A4 / 證件; 濾鏡: 原色、增強(去陰影、紙變白)、灰階、黑白
 // - 多頁: 每拍一張加一頁; 分享、下載(一頁 JPEG, 多頁 PDF), 或傳到「互傳」
-// - 全部在瀏覽器裡處理, 照片不會上傳(除非按「傳到互傳」)
+// - 全部在瀏覽器裡處理, 照片不會上傳(除非按「傳到互傳」或「存到文件歸檔」)
 //
 // 偵測四邊(detectQuad): 模糊 → R、G、B 各自的 Sobel 邊緣取最強的(藍色證件放在咖啡色桌上, 灰階幾乎一樣亮) → 依邊緣方向投票的霍夫轉換找直線 →
 // 兩組大致平行的線圍成的四邊形中, 四條邊上邊緣最完整(最弱的那條邊最要緊)、面積夠大,
@@ -1012,6 +1012,7 @@ const DocScan = (() => {
           <button class="ds-btn ds-share" type="button">分享</button>
           <button class="ds-btn ds-save" type="button">下載</button>
           <button class="ds-btn ds-drop" type="button">傳到互傳</button>
+          <button class="ds-btn ds-archive" type="button">存到文件歸檔</button>
           <button class="ds-btn ds-clear" type="button">清除</button>
         </div>`;
       const grid = root.querySelector(".ds-grid");
@@ -1046,6 +1047,19 @@ const DocScan = (() => {
           await navigator.share({ files: [f], title: f.name });
         } catch (ex) {
           if (ex.name !== "AbortError") toast(ex.message, false);
+        }
+      };
+      root.querySelector(".ds-archive").onclick = async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const f = await exportFile();
+          await DocsApp.save(f, f.name, "文件掃描");
+          toast("已存到文件歸檔, 正在讀取文字");
+        } catch (ex) {
+          toast(`存檔失敗: ${ex.message}`, false);
+        } finally {
+          btn.disabled = false;
         }
       };
       root.querySelector(".ds-drop").onclick = async (e) => {

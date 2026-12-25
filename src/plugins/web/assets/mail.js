@@ -889,7 +889,27 @@ const MailApp = (() => {
       dl.href = `${url}?dl=1`;
       dl.download = x.name;
       dl.innerHTML = `${svg(`<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>`)}<span>下載</span>`;
-      bar.append(back, h("span", "ml-viewer-name", x.name), dl);
+      bar.append(back, h("span", "ml-viewer-name", x.name));
+      // 存到文件歸檔(帳單、合約等附件)
+      if (typeof DocsApp !== "undefined" && /\.(pdf|jpe?g|png|webp|gif|tiff?|bmp|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|md|csv)$/i.test(x.name)) {
+        const keep = h("button", "ml-btn ml-viewer-dl");
+        keep.innerHTML = `${svg(`<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>`)}<span>歸檔</span>`;
+        keep.title = "存到文件歸檔";
+        keep.onclick = async () => {
+          keep.disabled = true;
+          try {
+            const r = await fetch(url);
+            if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+            await DocsApp.save(await r.blob(), x.name, `郵件: ${m.subject || ""}`.slice(0, 80));
+            toast("已存到文件歸檔");
+          } catch (ex) {
+            toast(`存檔失敗: ${ex.message}`, false);
+            keep.disabled = false;
+          }
+        };
+        bar.append(keep);
+      }
+      bar.append(dl);
       const body = h("div", "ml-viewer-body");
       el.append(bar, body);
       root.append(el);
