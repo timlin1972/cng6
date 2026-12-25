@@ -48,8 +48,8 @@ const DocsApp = (() => {
   }
 
   /** 存一個檔案進文件歸檔(文件掃描、郵件附件也用); 回傳新的文件 */
-  async function save(blob, name, source = "") {
-    const q = new URLSearchParams({ name, source });
+  async function save(blob, name, source = "", origin = "") {
+    const q = new URLSearchParams({ name, source, origin });
     return api(`/api/docs/upload?${q}`, { method: "PUT", body: blob });
   }
 
@@ -675,6 +675,24 @@ const DocsApp = (() => {
             return r;
           }),
         );
+        // 從郵件來的: 打開原本那封信
+        if (doc.origin.startsWith("mail:")) {
+          const r = h("div", "dc-meta-r");
+          const a = h("button", "dc-link", "打開原本的郵件");
+          a.type = "button";
+          a.onclick = async () => {
+            a.disabled = true;
+            try {
+              const m = await api(`/api/docs/${enc(doc.id)}/mail`);
+              openMail(m.account, m.id);
+            } catch (ex) {
+              toast(ex.message, false, 4000);
+            }
+            a.disabled = false;
+          };
+          r.append(h("span", "", "來源"), a);
+          meta.appendChild(r);
+        }
         const chars = doc.text.trim().length;
         textSum.textContent = chars ? `讀出來的文字(${chars.toLocaleString()} 字${doc.ocr ? " · OCR" : ""})` : "沒有讀到文字";
         textBox.hidden = !hasPages(doc);

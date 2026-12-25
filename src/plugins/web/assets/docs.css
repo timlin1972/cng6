@@ -878,3 +878,22 @@
 .dc-mobile .dc-toast {
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
+
+.dc-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dc-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dc-link:hover {
+  text-decoration: underline;
+}
+
+.dc-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

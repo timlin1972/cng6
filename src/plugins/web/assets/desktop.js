@@ -266,7 +266,7 @@ function closeApp(w) {
 /** 縮到 Dock 圖示的位置 */
 function minimize(w) {
   const r = rectOf(w.el);
-  const icon = (dockItemOf(w.app.id) || dock).getBoundingClientRect();
+  const icon = dockAnchorOf(w.app.id).getBoundingClientRect();
   const d = desktop.getBoundingClientRect();
   const dx = icon.left + icon.width / 2 - d.left - (r.x + r.w / 2);
   const dy = icon.top - d.top - (r.y + r.h / 2);
@@ -600,13 +600,37 @@ window.Desktop = {
 // ---- Dock(從 plugin 清單產生) ----
 // App 太多時: 圖示自動縮小; 縮到最小還放不下, 其餘收進「所有 App」面板。
 // 使用者可以在面板裡選哪些 App 放在 Dock(存在這台瀏覽器)。
+// 群組: 自己取名、挑幾個 App 放進去, 可以選要不要放在 Dock(像資料夾, 點了在上方列出 App);
+// 「群組裡的 App 不另外放在 Dock」打開時, 那些 App 只在群組裡(執行中的還是會出現)
 const DOCK_KEY = "cng6.dock.hidden";
+const GROUPS_KEY = "cng6.dock.groups";
+// 順序: 在 Dock 上拖曳圖示排的(App id 或 group:<id>); 沒排過的照原本的順序放在後面
+const ORDER_KEY = "cng6.dock.order";
+let dockOrder = [];
+try {
+  dockOrder = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]").filter((x) => typeof x === "string");
+} catch {}
 // 圖示大小上下限: 風格可以用 CSS 變數 --dock-max / --dock-min 改(例如 Windows 的工作列比較小)
 const cssPx = (name, def) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || def;
 let dockHidden = new Set();
 try {
   dockHidden = new Set(JSON.parse(localStorage.getItem(DOCK_KEY) || "[]"));
 } catch {}
+
+/** 群組: [{ id, name, apps: [App id], dock: 放在 Dock, solo: 群組裡的 App 不另外放在 Dock }] */
+let groups = [];
+try {
+  groups = JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]").filter((g) => g && g.id && Array.isArray(g.apps));
+} catch {}
+
+function saveGroups() {
+  try {
+    localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
+  } catch {}
+}
+
+/** 群組裡現在有的 App(plugin 拿掉了就不列) */
+const groupApps = (g) => g.apps.map((id) => APPS.find((a) => a.id === id)).filter(Boolean);
 
 function saveDockHidden() {
   try {
@@ -616,6 +640,12 @@ function saveDockHidden() {
 
 function dockItemOf(id) {
   return dock.querySelector(`.dock-item[data-app="${CSS.escape(id)}"]`);
+}
+
+/** App 在 Dock 上的位置: 它自己的圖示, 沒有時用放它的群組 */
+function dockAnchorOf(id) {
+  const g = groups.find((g) => g.dock && g.apps.includes(id));
+  return dockItemOf(id) || (g && dockItemOf(`group:${g.id}`)) || dock;
 }
 
 function dockClick(app) {
@@ -643,17 +673,19 @@ function dockButton(id, title, iconEl, onClick) {
 
 /** 決定 Dock 上放哪些 App 與圖示大小 */
 function dockLayout() {
-  const want = APPS.filter((a) => !dockHidden.has(a.id) || wins.has(a.id));
+  const shownGroups = groups.filter((g) => g.dock && groupApps(g).length);
+  const grouped = new Set(shownGroups.filter((g) => g.solo).flatMap((g) => g.apps));
+  const want = APPS.filter((a) => wins.has(a.id) || (!dockHidden.has(a.id) && !grouped.has(a.id)));
   const DOCK_MAX = cssPx("--dock-max", 52);
   const DOCK_MIN = cssPx("--dock-min", 38);
   // 直的 Dock(Ubuntu)看高度; --dock-reserve: 同一列上要留給其他東西的空間(Windows 工作列兩邊)
   const vertical = getComputedStyle(dock).flexDirection === "column";
   const avail = (vertical ? window.innerHeight - cssPx("--menubar-h", 28) : window.innerWidth) - 28 - cssPx("--dock-reserve", 0);
   const slot = (size) => size * 1.2; // 圖示 + 間距
-  const n = want.length + 1; // + 「所有 App」
+  const n = want.length + shownGroups.length + 1; // + 「所有 App」
   const size = Math.max(DOCK_MIN, Math.min(DOCK_MAX, Math.floor(avail / n / 1.2)));
-  const cap = Math.max(1, Math.floor(avail / slot(size)) - 1);
-  if (want.length <= cap) return { size, shown: want };
+  const cap = Math.max(1, Math.floor(avail / slot(size)) - 1 - shownGroups.length);
+  if (want.length <= cap) return { size, items: ordered(want, shownGroups) };
   // 放不下: 執行中的優先, 其餘依原本順序補滿
   const keep = new Set(
     want
@@ -665,16 +697,48 @@ function dockLayout() {
     if (keep.size >= cap) break;
     keep.add(a.id);
   }
-  return { size, shown: want.filter((a) => keep.has(a.id)) };
+  return { size, items: ordered(want.filter((a) => keep.has(a.id)), shownGroups) };
+}
+
+/** Dock 上的東西照使用者排的順序: [{ key, app } | { key, group }] */
+function ordered(apps, gs) {
+  const items = [...apps.map((app) => ({ key: app.id, app })), ...gs.map((group) => ({ key: `group:${group.id}`, group }))];
+  const rank = (k) => {
+    const i = dockOrder.indexOf(k);
+    return i < 0 ? Infinity : i;
+  };
+  return items.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x.key) - rank(b.x.key) || a.i - b.i).map((e) => e.x);
+}
+
+/** 群組的圖示: 前四個 App 的小圖示排成 2×2 */
+function groupIcon(g) {
+  const el = document.createElement("span");
+  el.className = "app-icon dock-group-icon";
+  for (const a of groupApps(g).slice(0, 4)) el.appendChild(Apps.icon(a.icon, a.color, "dg-mini"));
+  return el;
 }
 
 function buildDock() {
-  const { size, shown } = dockLayout();
+  const { size, items } = dockLayout();
   dock.style.setProperty("--dock-icon", `${size}px`);
   dock.replaceChildren();
-  for (const app of shown) {
-    const item = dockButton(app.id, app.title, Apps.icon(app.icon, app.color), () => dockClick(app));
-    if (wins.has(app.id)) item.classList.add("running");
+  for (const { app, group: g } of items) {
+    let item;
+    if (app) {
+      item = dockButton(app.id, app.title, Apps.icon(app.icon, app.color), () => dockClick(app));
+      if (wins.has(app.id)) item.classList.add("running");
+    } else {
+      item = dockButton(`group:${g.id}`, g.name, groupIcon(g), (e) => {
+        e.stopPropagation();
+        toggleGroupPop(g, item);
+      });
+      item.classList.add("dock-group");
+      item.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        editGroup(g);
+      });
+    }
+    dockDraggable(item);
     dock.appendChild(item);
   }
   const all = document.createElement("span");
@@ -687,11 +751,70 @@ function buildDock() {
   allBtn.classList.add("dock-all");
   dock.appendChild(allBtn);
   if (launcher && !launcher.hidden) paintLauncher();
+  if (groupPop && !groupPop.hidden) {
+    const g = groups.find((x) => x.id === groupPop.dataset.group);
+    const item = g && dockItemOf(`group:${g.id}`);
+    if (item) paintGroupPop(g, item);
+    else groupPop.hidden = true;
+  }
+}
+
+// ---- 拖曳 Dock 圖示排順序 ----
+let dragKey = null;
+
+function dockDropSide(item, e) {
+  const r = item.getBoundingClientRect();
+  const vertical = getComputedStyle(dock).flexDirection === "column";
+  return vertical ? (e.clientY < r.top + r.height / 2 ? "before" : "after") : e.clientX < r.left + r.width / 2 ? "before" : "after";
+}
+
+function clearDropMarks() {
+  dock.querySelectorAll(".drop-before, .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+}
+
+function dockDraggable(item) {
+  item.draggable = true;
+  item.addEventListener("dragstart", (e) => {
+    dragKey = item.dataset.app;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragKey);
+    item.classList.add("dragging");
+    if (groupPop) groupPop.hidden = true;
+  });
+  item.addEventListener("dragend", () => {
+    dragKey = null;
+    item.classList.remove("dragging");
+    clearDropMarks();
+  });
+  item.addEventListener("dragover", (e) => {
+    if (!dragKey || dragKey === item.dataset.app) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    clearDropMarks();
+    item.classList.add(`drop-${dockDropSide(item, e)}`);
+  });
+  item.addEventListener("drop", (e) => {
+    if (!dragKey || dragKey === item.dataset.app) return;
+    e.preventDefault();
+    const side = dockDropSide(item, e);
+    // 現在 Dock 上的順序, 把拖的那個移到放下的位置
+    const keys = [...dock.querySelectorAll(".dock-item:not(.dock-all)")].map((x) => x.dataset.app).filter((k) => k !== dragKey);
+    keys.splice(keys.indexOf(item.dataset.app) + (side === "after" ? 1 : 0), 0, dragKey);
+    // 不在 Dock 上的(隱藏的、放不下的)保留原本排的順序, 接在後面
+    dockOrder = [...keys, ...dockOrder.filter((k) => !keys.includes(k))];
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(dockOrder));
+    } catch {}
+    dragKey = null;
+    buildDock();
+  });
 }
 
 // ---- 所有 App 面板 ----
 let launcher = null;
 let launcherEdit = false;
+/** 面板裡打開的群組(只列它的 App) */
+let launcherGroup = null;
 
 function toggleLauncher(open) {
   if (!launcher) makeLauncher();
@@ -700,6 +823,7 @@ function toggleLauncher(open) {
   dockItemOf("__all")?.classList.toggle("running", show);
   if (show) {
     launcherEdit = false;
+    launcherGroup = null;
     launcher.querySelector(".lp-search").value = "";
     paintLauncher();
     if (matchMedia("(hover: hover)").matches) launcher.querySelector(".lp-search").focus();
@@ -713,7 +837,8 @@ function makeLauncher() {
   launcher.innerHTML = `
     <div class="lp-head">
       <input class="lp-search" type="search" placeholder="搜尋 App" autocomplete="off">
-      <button class="lp-edit" type="button">編輯 Dock</button>
+      <button class="lp-edit lp-new-group" type="button" title="自己取名、挑幾個 App 放在一起">＋ 群組</button>
+      <button class="lp-edit lp-edit-dock" type="button">編輯 Dock</button>
     </div>
     <div class="lp-hint" hidden>點選 App 決定要不要放在 Dock(打勾的會顯示)。執行中的 App 一定會出現在 Dock。</div>
     <div class="lp-grid"></div>`;
@@ -723,12 +848,14 @@ function makeLauncher() {
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter") launcher.querySelector(".lp-tile")?.click();
   });
-  launcher.querySelector(".lp-edit").addEventListener("click", () => {
+  launcher.querySelector(".lp-edit-dock").addEventListener("click", () => {
     launcherEdit = !launcherEdit;
+    launcherGroup = null;
     paintLauncher();
   });
+  launcher.querySelector(".lp-new-group").addEventListener("click", () => editGroup(null));
   document.addEventListener("pointerdown", (e) => {
-    if (!launcher.hidden && !launcher.contains(e.target) && !e.target.closest(".dock-all")) toggleLauncher(false);
+    if (!launcher.hidden && !launcher.contains(e.target) && !e.target.closest(".dock-all, #dock-group-edit")) toggleLauncher(false);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !launcher.hidden) toggleLauncher(false);
@@ -738,11 +865,57 @@ function makeLauncher() {
 function paintLauncher() {
   const q = launcher.querySelector(".lp-search").value.trim().toLowerCase();
   launcher.classList.toggle("editing", launcherEdit);
-  launcher.querySelector(".lp-edit").textContent = launcherEdit ? "完成" : "編輯 Dock";
+  launcher.querySelector(".lp-edit-dock").textContent = launcherEdit ? "完成" : "編輯 Dock";
   launcher.querySelector(".lp-hint").hidden = !launcherEdit;
   const grid = launcher.querySelector(".lp-grid");
   grid.replaceChildren();
-  for (const app of APPS) {
+  const g0 = launcherGroup && groups.find((g) => g.id === launcherGroup);
+  if (g0) {
+    // 打開的群組: 返回、群組名稱、編輯
+    const head = document.createElement("div");
+    head.className = "lp-group-head";
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "lp-edit";
+    back.textContent = "‹ 所有 App";
+    back.onclick = () => {
+      launcherGroup = null;
+      paintLauncher();
+    };
+    const name = document.createElement("b");
+    name.textContent = g0.name;
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "lp-edit";
+    edit.textContent = "編輯群組";
+    edit.onclick = () => editGroup(g0);
+    head.append(back, name, edit);
+    grid.appendChild(head);
+  } else if (!launcherEdit) {
+    // 群組放在最前面
+    for (const g of groups) {
+      if (q && !g.name.toLowerCase().includes(q)) continue;
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "lp-tile lp-group";
+      tile.title = `${groupApps(g).length} 個 App${g.dock ? " · 在 Dock 上" : ""}(右鍵編輯)`;
+      const name = document.createElement("span");
+      name.className = "lp-name";
+      name.textContent = g.name;
+      tile.append(groupIcon(g), name);
+      tile.onclick = () => {
+        launcherGroup = g.id;
+        launcher.querySelector(".lp-search").value = "";
+        paintLauncher();
+      };
+      tile.oncontextmenu = (e) => {
+        e.preventDefault();
+        editGroup(g);
+      };
+      grid.appendChild(tile);
+    }
+  }
+  for (const app of g0 ? groupApps(g0) : APPS) {
     if (q && !app.title.toLowerCase().includes(q) && !app.id.includes(q)) continue;
     const tile = document.createElement("button");
     tile.type = "button";
@@ -772,12 +945,192 @@ function paintLauncher() {
     });
     grid.appendChild(tile);
   }
-  if (!grid.children.length) {
+  if (!grid.querySelector(".lp-tile")) {
     const empty = document.createElement("div");
     empty.className = "lp-empty";
-    empty.textContent = "找不到 App";
+    empty.textContent = g0 ? "群組裡沒有 App, 按「編輯群組」加進來" : "找不到 App";
     grid.appendChild(empty);
   }
+}
+
+// ---- Dock 上的群組: 點了在上方列出 App ----
+let groupPop = null;
+
+function toggleGroupPop(g, item) {
+  if (!groupPop) {
+    groupPop = document.createElement("div");
+    groupPop.id = "dock-group-pop";
+    groupPop.hidden = true;
+    document.body.appendChild(groupPop);
+    document.addEventListener("pointerdown", (e) => {
+      if (!groupPop.hidden && !groupPop.contains(e.target) && !e.target.closest(".dock-group")) groupPop.hidden = true;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") groupPop.hidden = true;
+    });
+  }
+  if (!groupPop.hidden && groupPop.dataset.group === g.id) {
+    groupPop.hidden = true;
+    return;
+  }
+  if (launcher) toggleLauncher(false);
+  paintGroupPop(g, item);
+}
+
+function paintGroupPop(g, item) {
+  groupPop.dataset.group = g.id;
+  groupPop.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "dgp-head";
+  const name = document.createElement("b");
+  name.textContent = g.name;
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "lp-edit";
+  edit.textContent = "編輯";
+  edit.onclick = () => {
+    groupPop.hidden = true;
+    editGroup(g);
+  };
+  head.append(name, edit);
+  const grid = document.createElement("div");
+  grid.className = "dgp-grid";
+  for (const app of groupApps(g)) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "lp-tile";
+    if (wins.has(app.id)) tile.classList.add("running");
+    const n = document.createElement("span");
+    n.className = "lp-name";
+    n.textContent = app.title;
+    tile.append(Apps.icon(app.icon, app.color), n);
+    tile.onclick = () => {
+      groupPop.hidden = true;
+      window.DeskNav.openApp(app.id);
+    };
+    grid.appendChild(tile);
+  }
+  groupPop.append(head, grid);
+  const cols = Math.min(4, Math.max(2, Math.ceil(Math.sqrt(groupApps(g).length))));
+  groupPop.style.setProperty("--dgp-cols", cols);
+  groupPop.hidden = false;
+  // 放在群組圖示旁邊: 直的 Dock 放右邊, 橫的放上面
+  const r = item.getBoundingClientRect();
+  const p = groupPop.getBoundingClientRect();
+  const vertical = getComputedStyle(dock).flexDirection === "column";
+  const clampX = (x) => Math.max(8, Math.min(window.innerWidth - p.width - 8, x));
+  const clampY = (y) => Math.max(cssPx("--menubar-h", 28) + 8, Math.min(window.innerHeight - p.height - 8, y));
+  if (vertical) {
+    groupPop.style.left = `${r.right + 10}px`;
+    groupPop.style.top = `${clampY(r.top + r.height / 2 - p.height / 2)}px`;
+  } else if (r.top > window.innerHeight / 2) {
+    groupPop.style.left = `${clampX(r.left + r.width / 2 - p.width / 2)}px`;
+    groupPop.style.top = `${clampY(r.top - p.height - 12)}px`;
+  } else {
+    groupPop.style.left = `${clampX(r.left + r.width / 2 - p.width / 2)}px`;
+    groupPop.style.top = `${clampY(r.bottom + 12)}px`;
+  }
+}
+
+// ---- 新增 / 編輯群組 ----
+function editGroup(g) {
+  const isNew = !g;
+  const draft = g ? { ...g, apps: [...g.apps] } : { id: Math.random().toString(36).slice(2, 10), name: "", apps: [], dock: true, solo: true };
+  document.getElementById("dock-group-edit")?.remove();
+  const box = document.createElement("div");
+  box.id = "dock-group-edit";
+  box.innerHTML = `
+    <div class="dge-card" role="dialog" aria-label="${isNew ? "新增群組" : "編輯群組"}">
+      <h3>${isNew ? "新增群組" : "編輯群組"}</h3>
+      <input class="lp-search dge-name" placeholder="群組名稱, 例如「家裡」「工作」" maxlength="30">
+      <label class="dge-check"><input type="checkbox" class="dge-dock"> 放在 Dock 上</label>
+      <label class="dge-check"><input type="checkbox" class="dge-solo"> 群組裡的 App 不另外放在 Dock(執行中的還是會出現)</label>
+      <div class="dge-sub">點選要放進群組的 App(<span class="dge-n"></span>)</div>
+      <div class="lp-grid dge-grid"></div>
+      <div class="dge-foot">
+        ${isNew ? "" : `<button type="button" class="lp-edit dge-del">刪除群組</button>`}
+        <span></span>
+        <button type="button" class="lp-edit dge-cancel">取消</button>
+        <button type="button" class="lp-edit dge-ok">${isNew ? "建立" : "儲存"}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(box);
+  const $ = (sel) => box.querySelector(sel);
+  const name = $(".dge-name");
+  name.value = draft.name;
+  $(".dge-dock").checked = draft.dock;
+  $(".dge-solo").checked = draft.solo;
+  const syncSolo = () => {
+    $(".dge-solo").disabled = !$(".dge-dock").checked;
+    $(".dge-solo").parentElement.classList.toggle("off", !$(".dge-dock").checked);
+  };
+  $(".dge-dock").onchange = syncSolo;
+  syncSolo();
+  const paint = () => {
+    const grid = $(".dge-grid");
+    grid.replaceChildren();
+    for (const app of APPS) {
+      const on = draft.apps.includes(app.id);
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "lp-tile";
+      const n = document.createElement("span");
+      n.className = "lp-name";
+      n.textContent = app.title;
+      const mark = document.createElement("span");
+      mark.className = "lp-mark" + (on ? " on" : "");
+      mark.textContent = on ? "✓" : "";
+      tile.append(Apps.icon(app.icon, app.color), n, mark);
+      tile.onclick = () => {
+        if (on) draft.apps = draft.apps.filter((id) => id !== app.id);
+        else draft.apps.push(app.id);
+        paint();
+      };
+      grid.appendChild(tile);
+    }
+    $(".dge-n").textContent = draft.apps.length ? `已選 ${draft.apps.length} 個` : "還沒選";
+  };
+  paint();
+  const close = () => box.remove();
+  $(".dge-cancel").onclick = close;
+  box.addEventListener("pointerdown", (e) => {
+    if (e.target === box) close();
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+    }
+  });
+  $(".dge-ok").onclick = () => {
+    draft.name = name.value.trim();
+    if (!draft.name) {
+      name.focus();
+      name.classList.add("bad");
+      return;
+    }
+    draft.dock = $(".dge-dock").checked;
+    draft.solo = $(".dge-solo").checked;
+    const i = groups.findIndex((x) => x.id === draft.id);
+    if (i >= 0) groups[i] = draft;
+    else groups.push(draft);
+    saveGroups();
+    close();
+    buildDock();
+  };
+  $(".dge-del")?.addEventListener("click", () => {
+    if (!confirm(`刪除群組「${draft.name}」? (App 本身不會刪掉)`)) return;
+    groups = groups.filter((x) => x.id !== draft.id);
+    if (launcherGroup === draft.id) launcherGroup = null;
+    saveGroups();
+    close();
+    if (groupPop) groupPop.hidden = true;
+    buildDock();
+  });
+  name.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $(".dge-ok").click();
+  });
+  name.focus();
 }
 
 let dockResizeTimer = 0;

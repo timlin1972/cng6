@@ -121,7 +121,13 @@ const AiApp = (() => {
           } else break;
         }
         const tag = ordered ? "ol" : "ul";
-        out.push(`<${tag}>${items.map((it) => `<li>${inline(it[0])}${it.length > 1 ? markdown(it.slice(1).join("\n")) : ""}</li>`).join("")}</${tag}>`);
+        // 任務清單: - [ ] 待做 / - [x] 做完
+        const li = (it) => {
+          const t = it[0].match(/^\[([ xX])\](?:\s+|$)(.*)/);
+          const box = t ? `<input type="checkbox" class="md-task"${t[1] === " " ? "" : " checked"} disabled>` : "";
+          return `<li${t ? ' class="md-task-item"' : ""}>${box}${inline(t ? t[2] : it[0])}${it.length > 1 ? markdown(it.slice(1).join("\n")) : ""}</li>`;
+        };
+        out.push(`<${tag}>${items.map(li).join("")}</${tag}>`);
         continue;
       }
       const buf = [];

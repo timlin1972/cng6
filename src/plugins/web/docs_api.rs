@@ -79,6 +79,9 @@ pub struct UploadQ {
     name: String,
     #[serde(default)]
     source: String,
+    /// 從哪裡來(例如郵件的 `mail:<帳號>:<信件 id>:<檔名>`), 用來打開原本的信
+    #[serde(default)]
+    origin: String,
 }
 
 pub async fn upload(State(s): State<Shared>, Query(q): Query<UploadQ>, body: Body) -> Response {
@@ -124,7 +127,19 @@ pub async fn upload(State(s): State<Shared>, Query(q): Query<UploadQ>, body: Bod
     blocking(move || {
         let r = s.add(&tmp, &q.name, &source, true);
         let _ = std::fs::remove_file(&tmp);
-        r
+        match r {
+            Ok(d) if q.origin.starts_with("mail:") => s.set_origin(&d.id, &q.origin),
+            r => r,
+        }
+    })
+    .await
+}
+
+/// 從郵件來的文件: 原本那封信在哪個帳號、信件 id(郵件 App 用來打開)
+pub async fn mail_of(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    // 信件 id(Gmail 的 X-GM-MSGID)超過 JavaScript 數字的精確範圍, 用字串
+    blocking(move || {
+        s.mail_of(&id).map(|(account, id)| serde_json::json!({ "account": account, "id": id.to_string() }))
     })
     .await
 }

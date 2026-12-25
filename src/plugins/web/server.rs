@@ -439,6 +439,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/docs/{id}", get(docs_api::get_doc).patch(docs_api::patch).delete(docs_api::remove))
         .route("/api/docs/{id}/ai", post(docs_api::organize))
         .route("/api/docs/{id}/reprocess", post(docs_api::reprocess))
+        .route("/api/docs/{id}/mail", get(docs_api::mail_of))
         .route("/api/docs/ai-all", post(docs_api::organize_all))
         .route("/api/docs/ai-all/stop", post(docs_api::organize_stop))
         .route("/api/docs/mail-import", post(docs_api::mail_import))
