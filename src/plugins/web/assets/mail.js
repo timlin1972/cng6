@@ -900,7 +900,7 @@ const MailApp = (() => {
           try {
             const r = await fetch(url);
             if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
-            await DocsApp.save(await r.blob(), x.name, `郵件: ${m.subject || ""}`.slice(0, 80));
+            await DocsApp.save(await r.blob(), x.name, `郵件: ${m.subject || ""}`.slice(0, 80), `mail:${acct}:${m.id}:${x.name}`);
             toast("已存到文件歸檔");
           } catch (ex) {
             toast(`存檔失敗: ${ex.message}`, false);

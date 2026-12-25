@@ -384,7 +384,31 @@ const NotesApp = (() => {
       html = html.replace(/\u0001(\d+)\u0001/g, (_, i) => tokens[+i]);
       view.innerHTML = html;
       view.querySelectorAll(".nt-pic").forEach((im) => (im.onerror = () => im.classList.add("broken")));
+      // 任務清單的方塊: 點了直接改筆記(第幾個方塊 = 原文第幾個 - [ ] / - [x], 程式碼區塊裡的不算)
+      view.querySelectorAll("input.md-task").forEach((box, n) => {
+        box.disabled = false;
+        box.onchange = () => toggleTask(n, box.checked);
+      });
       loadBacklinks();
+    }
+
+    function toggleTask(n, on) {
+      const lines = text.value.split("\n");
+      let fence = false;
+      let k = 0;
+      for (let i = 0; i < lines.length; i++) {
+        if (/^\s*```/.test(lines[i])) fence = !fence;
+        if (fence) continue;
+        const m = lines[i].match(/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+)\[([ xX])\](?=\s|$)/);
+        if (!m) continue;
+        if (k++ !== n) continue;
+        lines[i] = m[1] + (on ? "[x]" : "[ ]") + lines[i].slice(m[0].length);
+        text.value = lines.join("\n");
+        status.textContent = "";
+        clearTimeout(saveTimer);
+        if (conflictBar.hidden) saveTimer = setTimeout(save, 400);
+        return;
+      }
     }
 
     /** 依名稱找筆記: 檔名(不分大小寫)或含資料夾的路徑 */

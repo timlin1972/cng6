@@ -186,6 +186,11 @@ fn transient(e: &str) -> bool {
 #[derive(Clone, Default)]
 pub struct Shared(Arc<Inner>);
 
+/// `mail:<key>:<其他>` → (key, 其他); key 是 Message-ID(有 @)或帳號名稱
+fn parse_mail_origin(origin: &str) -> Option<(&str, &str)> {
+    origin.strip_prefix("mail:")?.split_once(':')
+}
+
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -476,6 +481,43 @@ impl Shared {
     }
 
     /// 用自動匯入的來源識別找文件
+    /// 設定文件從哪裡來(網頁從郵件存進來的附件)
+    pub fn set_origin(&self, id: &str, origin: &str) -> Result<Doc, String> {
+        self.edit_doc(id, |d| {
+            d.origin = origin.to_string();
+            d.clone()
+        })
+    }
+
+    /// 從郵件來的文件, 原本那封信: (帳號, 信件 id)。
+    /// `origin` 是 `mail:<Message-ID>:<檔名>`(郵件匯入, 用 Message-ID 在每個帳號找)
+    /// 或 `mail:<帳號>:<信件 id>:<檔名>`(沒有 Message-ID 的信、網頁的「歸檔」)
+    pub fn mail_of(&self, id: &str) -> Result<(String, u64), String> {
+        let d = self.get(id).ok_or("沒有這份文件")?;
+        let (key, rest) = parse_mail_origin(&d.origin).ok_or("這份文件不是從郵件來的")?;
+        let mail = self.0.mail.clone().ok_or("沒有郵件")?;
+        let accounts: Vec<String> = mail.accounts().into_iter().map(|a| a.name).collect();
+        if !key.contains('@') {
+            let uid = rest.split(':').next().and_then(|x| x.parse().ok()).ok_or("找不到原本的信")?;
+            return if accounts.iter().any(|a| a == key) {
+                Ok((key.to_string(), uid))
+            } else {
+                Err(format!("沒有郵件帳號 '{key}'"))
+            };
+        }
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+        let q = format!("rfc822msgid:{key}");
+        for a in accounts {
+            if let Ok(crate::plugins::mail::imap::Out::Ids(ids)) =
+                rt.block_on(mail.request(&a, crate::plugins::mail::imap::Job::Search { q: q.clone() }))
+                && let Some(&uid) = ids.first()
+            {
+                return Ok((a, uid));
+            }
+        }
+        Err("在信箱裡找不到原本的信(可能已經刪掉了)".into())
+    }
+
     pub fn find_origin(&self, origin: &str) -> Option<Doc> {
         if origin.is_empty() {
             return None;
@@ -1286,6 +1328,13 @@ mod tests {
         std::fs::remove_file(lib.join("2025/合約.pdf")).unwrap();
         assert_eq!(s.scan(), (0, 1));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parses_mail_origin() {
+        assert_eq!(parse_mail_origin("mail:abc@x.com:bill.pdf"), Some(("abc@x.com", "bill.pdf")));
+        assert_eq!(parse_mail_origin("mail:gmail:1234:a:b.pdf"), Some(("gmail", "1234:a:b.pdf")));
+        assert_eq!(parse_mail_origin("upload"), None);
     }
 
     #[test]

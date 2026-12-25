@@ -913,3 +913,20 @@
 .ai-root[data-device="mobile"].ai-dragging .ai-main {
   transition: none;
 }
+
+/* 任務清單(- [ ] / - [x]): 筆記預覽、AI 回答共用 */
+li.md-task-item {
+  list-style: none;
+}
+
+li.md-task-item > input.md-task {
+  width: 1em;
+  height: 1em;
+  margin: 0 0.45em 0 -1.35em;
+  vertical-align: -0.1em;
+  accent-color: var(--accent, #0a84ff);
+}
+
+li.md-task-item > input.md-task:not(:disabled) {
+  cursor: pointer;
+}
