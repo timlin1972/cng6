@@ -266,6 +266,9 @@ impl App {
         // 資產: 銀行帳戶(截圖給 AI 讀交易), 只存一台(和 AI 同一台)
         let assets = crate::plugins::assets::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::assets::Assets::new(assets.clone())));
+        // 訂閱與固定支出: 從資產的交易和郵件找(和資產同一台)
+        let subs = crate::plugins::subs::Shared::new(assets.clone(), ai.clone(), mail.clone());
+        app.register(Box::new(crate::plugins::subs::Subs::new(subs.clone())));
         // 文件歸檔: 讀文字(OCR)、全文搜尋, AI 整理標題與標籤
         let docs = crate::plugins::docs::Shared::new(ai.clone(), mail.clone());
         ai.set_docs(docs.clone());
@@ -350,6 +353,32 @@ impl App {
                         });
                     }
                     std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            });
+        }
+        // 訂閱扣款提醒: 扣款前幾天提醒一次(每小時檢查; 先等設定讀進來)
+        {
+            let (subs, push) = (subs.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    subs.refresh();
+                    for (s, days) in subs.take_reminders(crate::plugins::subs::today()) {
+                        let when = if days == 0 { "今天".to_string() } else { format!("{days} 天後({})", s.next) };
+                        push.notify(crate::plugins::web::push::Message {
+                            title: format!("訂閱: {}", s.name),
+                            body: format!(
+                                "{when}扣款 {} {} · {}",
+                                s.cur,
+                                crate::plugins::subs::fmt_money(s.amount),
+                                crate::plugins::subs::cycle_label(&s.cycle)
+                            ),
+                            tag: format!("subs-{}", s.id),
+                            mail: None,
+                            app: Some("subs".into()),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_mins(59));
                 }
             });
         }
@@ -452,6 +481,7 @@ impl App {
                 oldplace,
                 english,
                 assets,
+                subs,
                 claude,
             },
         )));

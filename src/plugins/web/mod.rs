@@ -15,6 +15,7 @@ mod files_api;
 mod invoice_api;
 mod items_api;
 mod mail_api;
+mod subs_api;
 pub use mail_api::org_domain;
 mod calendar_api;
 mod docs_api;

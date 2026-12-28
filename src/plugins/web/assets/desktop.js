@@ -56,6 +56,7 @@ const VIEW_SIZE = {
   transit: [1080, 720],
   docscan: [760, 760],
   assets: [1100, 740],
+  subs: [820, 700],
 };
 
 let APPS = [];
@@ -1117,7 +1118,9 @@ function paintGroupPop(g, item) {
   const clampX = (x) => Math.max(8, Math.min(window.innerWidth - p.width - 8, x));
   const clampY = (y) => Math.max(cssPx("--menubar-h", 28) + 8, Math.min(window.innerHeight - p.height - 8, y));
   if (vertical) {
-    groupPop.style.left = `${r.right + 10}px`;
+    // 直的 Dock: 在左邊(Ubuntu)就放右邊, 在右邊(BeOS、NeXT)就放左邊
+    const onRight = r.left + r.width / 2 > window.innerWidth / 2;
+    groupPop.style.left = `${clampX(onRight ? r.left - p.width - 10 : r.right + 10)}px`;
     groupPop.style.top = `${clampY(r.top + r.height / 2 - p.height / 2)}px`;
   } else if (r.top > window.innerHeight / 2) {
     groupPop.style.left = `${clampX(r.left + r.width / 2 - p.width / 2)}px`;

@@ -1297,6 +1297,12 @@ body.dragging * {
   border-radius: 22%;
 }
 
+/* 百分比的 padding 是照父元素的寬度算: BeOS 一行一個 App 很寬, 會把圖示撐大、裡面的小圖示擠不見; 改照圖示大小算 */
+#dock .dock-group-icon {
+  padding: calc(var(--dock-icon, 52px) * 0.14);
+  gap: calc(var(--dock-icon, 52px) * 0.08);
+}
+
 #dock .dock-group-icon .dg-mini svg,
 #launcher .dock-group-icon .dg-mini svg {
   width: 64%;

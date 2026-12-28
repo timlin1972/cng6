@@ -24,6 +24,7 @@ pub mod oldplace;
 pub mod photos;
 pub mod settings;
 pub mod shared_dir;
+pub mod subs;
 pub mod system;
 pub mod terminal;
 pub mod todo;

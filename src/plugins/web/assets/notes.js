@@ -370,7 +370,7 @@ const NotesApp = (() => {
               const p = /^[a-z]+:/i.test(u) ? null : resolve(cur.path, decodeURI(u));
               return p == null ? all_ : mark(`<img class="nt-pic" src="/notes/image?path=${encodeURIComponent(p)}" alt="${esc(alt)}" loading="lazy">`);
             })
-            .replace(/\[\[([^\]\n]+)\]\]/g, (_, inner) => {
+            .replace(/\[\[([^\]\n]+)\]\](?!\()/g, (_, inner) => {
               const [target, label] = inner.split("|");
               const name = target.split("#")[0].trim();
               const found = findNote(name);
