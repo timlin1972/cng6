@@ -10,6 +10,7 @@
 //! - GET    /api/mail/a/{acct}/msg/{id}/body   內文(HTML, 放在 iframe 裡; 不執行程式, 預設不載入外部圖片)
 //! - GET    /api/mail/a/{acct}/msg/{id}/part/{n}  附件或內嵌圖片
 //! - POST   /api/mail/a/{acct}/op              {ids, op}: read / unread / star / unstar / archive / inbox / trash
+//! - POST   /api/mail/a/{acct}/empty-trash     清空垃圾桶(永久刪除) → {count}
 //! - POST   /api/mail/trust                    {addr, trust}: 這個寄件者的外部圖片一律直接載入
 //! - GET    /api/mail/pdfpw?addr=              這個寄件者記住的 PDF 密碼
 //! - POST   /api/mail/pdfpw                    {addr, password}: 記住(空的表示忘記)
@@ -367,6 +368,14 @@ pub async fn op(State(m): State<Shared>, Path(acct): Path<String>, Json(b): Json
     }
     match m.request(&acct, Job::Op { ids, op }).await {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => bad_gateway(e),
+    }
+}
+
+pub async fn empty_trash(State(m): State<Shared>, Path(acct): Path<String>) -> Response {
+    match m.request(&acct, Job::EmptyTrash).await {
+        Ok(Out::Count(n)) => Json(serde_json::json!({ "ok": true, "count": n })).into_response(),
+        Ok(_) => Json(serde_json::json!({ "ok": true, "count": 0 })).into_response(),
         Err(e) => bad_gateway(e),
     }
 }

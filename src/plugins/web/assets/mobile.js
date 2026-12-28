@@ -292,6 +292,47 @@
     show();
   }
 
+  // ---------------------------------------------------------- 總覽面板左下角: 點一下 / 點兩下 / 長按
+  // 記在這台瀏覽器; 一定要有一種手勢是「回到一般畫面」, 不然面板出不去
+  const DASH_HOME_KEY = "cng6.dash.home";
+  const DASH_GESTURES = [
+    ["tap", "點一下"],
+    ["double", "點兩下"],
+    ["hold", "長按"],
+  ];
+  const DASH_DEF = { tap: "exit", double: "none", hold: "carrier" };
+  const DASH_ACTIONS = [
+    ["none", "不動作"],
+    ["exit", "回到一般畫面"],
+    ["carrier", "手機條碼"],
+    ["play", "音樂播放 / 暫停"],
+    ["next", "下一首"],
+  ];
+  function dashHome() {
+    let v = {};
+    try {
+      v = JSON.parse(localStorage.getItem(DASH_HOME_KEY) || "{}");
+    } catch {}
+    const out = { ...DASH_DEF, ...v };
+    if (!Object.values(out).includes("exit")) return { ...DASH_DEF };
+    return out;
+  }
+  function setDashHome(v) {
+    if (JSON.stringify(v) === JSON.stringify(DASH_DEF)) localStorage.removeItem(DASH_HOME_KEY);
+    else localStorage.setItem(DASH_HOME_KEY, JSON.stringify(v));
+  }
+  function dashActionName(a) {
+    if (a.startsWith("app:")) return `打開${Apps.find(a.slice(4))?.title || a.slice(4)}`;
+    return DASH_ACTIONS.find((x) => x[0] === a)?.[1] || "不動作";
+  }
+  /** 提示: 「點一下: 回到一般畫面 · 長按: 手機條碼」(不動作的不列) */
+  function dashHint() {
+    const v = dashHome();
+    return DASH_GESTURES.filter(([g]) => v[g] !== "none")
+      .map(([g, name]) => `${name}: ${dashActionName(v[g])}`)
+      .join(" · ");
+  }
+
   // ---------------------------------------------------------- 手機條碼: 長按底部分頁列
   // 號碼記在手機裡(cng6.carrier), 沒網路也顯示得出來; 打開時再問一次伺服器有沒有改
   const CARRIER_KEY = "cng6.carrier";
@@ -484,8 +525,21 @@
             setDash(false);
             MobileNav.openApp(name);
           },
-          onExit: () => setDash(false),
-          onHold: () => openCarrier(),
+          onGesture: (kind) => {
+            const a = dashHome()[kind] || "none";
+            const P = typeof MusicPlayer !== "undefined" ? MusicPlayer : null;
+            if (kind === "hold" && a !== "none") navigator.vibrate?.(20);
+            if (a === "exit") setDash(false);
+            else if (a === "carrier") openCarrier();
+            else if (a === "play") P?.toggle();
+            else if (a === "next") P?.next();
+            else if (a.startsWith("app:")) {
+              setDash(false);
+              MobileNav.openApp(a.slice(4));
+            }
+          },
+          hasDouble: () => dashHome().double !== "none",
+          hint: dashHint,
         });
         document.body.append(dash.el);
       }
@@ -875,6 +929,7 @@
       el.appendChild(h("div", "m-section-title", "這個瀏覽器"));
       const local = h("div", "m-list");
       local.appendChild(navRow(Apps.icon("appearance", "indigo", "m-icon sm"), "外觀", themeName(), () => push(tab, appearancePage())));
+      local.appendChild(navRow(Apps.icon("panel", "blue", "m-icon sm"), "總覽面板的左下角", "", () => push(tab, dashHomePage())));
       el.appendChild(local);
       // 系統設定(各 plugin 的分組)
       el.appendChild(h("div", "m-section-title", "系統設定"));
@@ -980,6 +1035,60 @@
     };
     render();
     return { title: "外觀", el };
+  }
+
+  // ---- 總覽面板左下角的手勢 ----
+  function dashHomePage() {
+    const el = h("div", "m-settings");
+    const render = () => {
+      el.replaceChildren();
+      const v = dashHome();
+      const apps = Apps.list.filter(hasPage);
+      for (const [g, name] of DASH_GESTURES) {
+        el.appendChild(h("div", "m-section-title", name));
+        const list = h("div", "m-list");
+        const choices = [...DASH_ACTIONS, ["app", "打開 App"]];
+        for (const [id, label] of choices) {
+          const on = id === "app" ? v[g].startsWith("app:") : v[g] === id;
+          const r = h("button", "m-row check");
+          r.setAttribute("role", "radio");
+          r.setAttribute("aria-checked", String(on));
+          const t = h("div", "m-row-text");
+          t.append(h("div", "m-row-name ui", label));
+          r.append(t);
+          if (id === "app") {
+            // 選哪個 App: 下拉選單
+            const sel = document.createElement("select");
+            sel.className = "m-select";
+            sel.append(new Option("選一個 App…", ""));
+            for (const a of apps) sel.append(new Option(a.title, a.name));
+            sel.value = on ? v[g].slice(4) : "";
+            sel.addEventListener("click", (e) => e.stopPropagation());
+            sel.addEventListener("change", () => sel.value && choose(g, `app:${sel.value}`));
+            r.append(sel);
+            r.addEventListener("click", () => sel.focus());
+          } else {
+            r.append(h("span", "m-check", on ? "✓" : ""));
+            r.addEventListener("click", () => choose(g, id));
+          }
+          list.appendChild(r);
+        }
+        el.appendChild(list);
+      }
+      el.appendChild(h("div", "m-foot", "在總覽再點一下底部的「總覽」進入面板。一定要有一種手勢是「回到一般畫面」。只套用在這個瀏覽器"));
+    };
+    function choose(g, a) {
+      const v = { ...dashHome(), [g]: a };
+      if (!Object.values(v).includes("exit")) {
+        toast("至少要有一種手勢是「回到一般畫面」, 不然出不去", false);
+        render();
+        return;
+      }
+      setDashHome(v);
+      render();
+    }
+    render();
+    return { title: "總覽面板的左下角", el };
   }
 
   // ---- 一個分組的設定 ----

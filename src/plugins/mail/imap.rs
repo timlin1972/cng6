@@ -105,6 +105,8 @@ pub enum Job {
     Peek {
         ids: Vec<u64>,
     },
+    /// 清空垃圾桶(永久刪除, 救不回來), 回傳刪了幾封
+    EmptyTrash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +143,7 @@ pub enum Out {
     Raw(Arc<Vec<u8>>),
     Ids(Vec<u64>),
     Raws(Vec<(u64, i64, Arc<Vec<u8>>)>),
+    Count(usize),
     Done,
 }
 
@@ -807,6 +810,24 @@ impl Command {
                 }
                 // 狀態改了, 快取的內容不影響(內文一樣)
                 Ok(Out::Done)
+            }
+            Job::EmptyTrash => {
+                let trash = self.names.trash.clone();
+                if trash.is_empty() {
+                    return Err("找不到垃圾桶資料夾".into());
+                }
+                self.select(&trash).await?;
+                let s = self.sess()?;
+                let r = s.uid_search("ALL").await.map_err(e2s)?;
+                drain(s);
+                let n = r.len();
+                if n > 0 {
+                    // Gmail: 在垃圾桶裡標成刪除再 EXPUNGE 就是永久刪除
+                    run_store(s, "1:*", "+FLAGS.SILENT (\\Deleted)").await?;
+                    let _: Vec<_> = s.expunge().await.map_err(e2s)?.try_collect().await.map_err(e2s)?;
+                    drain(s);
+                }
+                Ok(Out::Count(n))
             }
         }
     }

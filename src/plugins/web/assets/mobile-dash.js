@@ -6,7 +6,8 @@
 // - cluster 一台設備的 CPU、記憶體與溫度(點一下換下一台, 記住選哪台); 下面是最近的時序圖, 點圖換 CPU / 記憶體 / 溫度、主要城市的天氣(右邊上下是明天、後天)
 // - 音樂與收音機: 左邊是播放佇列(或電台我的最愛), 右邊是動態效果、播放鍵與音量(iPhone 不能調音量, 不顯示)
 //   動態效果一次一種, 點一下換下一種(記住選哪個): 黑膠唱片(預設) / 歌詞卡拉 OK 填色
-// - 左下角的按鈕: 點一下回到一般畫面, 長按叫出手機條碼(底部分頁列藏起來了, 改在這裡長按)
+// - 左下角的按鈕: 點一下、點兩下、長按各做什麼可以在「設定 → 總覽面板的左下角」選(這台瀏覽器);
+//   預設點一下回到一般畫面, 長按叫出手機條碼(底部分頁列藏起來了, 改在這裡長按), 點兩下不動作
 // - 月曆可以點別天、左右滑換月份: 右上角出現「今天」回到今天, 下面的清單換成那天的待辦與行程
 // - 今天: 今天要做(含過期)的待辦, 接著今天接下來的行程
 // - 最下面: 新郵件數量(有的話)與 Claude Code 額度
@@ -65,8 +66,13 @@ const MobileDash = (() => {
     return r.json();
   }
 
-  /** openApp(name): 打開某個 App 的畫面; onExit: 點左下角(回到一般畫面); onHold: 長按左下角(手機條碼) */
-  function create({ openApp, onExit, onHold }) {
+  /**
+   * openApp(name): 打開某個 App 的畫面
+   * onGesture(kind): 左下角被 點一下(tap) / 點兩下(double) / 長按(hold)
+   * hasDouble(): 有沒有設定點兩下(沒有的話點一下不用等)
+   * hint(): 左下角上方的提示文字
+   */
+  function create({ openApp, onGesture, hasDouble = () => false, hint = () => "" }) {
     const el = h("div", "dash");
     el.innerHTML = `
       <section class="dash-card dash-clock">
@@ -94,9 +100,9 @@ const MobileDash = (() => {
       </section>
       <section class="dash-card dash-today"></section>
       <div class="dash-foot">
-        <button class="dash-card dash-home" type="button" aria-label="回到一般畫面(長按: 手機條碼)"></button>
+        <button class="dash-card dash-home" type="button" aria-label="總覽"></button>
         <div class="dash-foot-more"></div>
-        <div class="dash-hint">點這裡回到一般畫面 · 長按顯示手機條碼</div>
+        <div class="dash-hint"></div>
       </div>`;
     const $ = (s) => el.querySelector(s);
     let running = false;
@@ -123,7 +129,7 @@ const MobileDash = (() => {
     }
     let shownDay = "";
 
-    // 左下角: 點一下回到一般畫面; 長按 0.5 秒: 手機條碼
+    // 左下角: 點一下 / 點兩下(0.3 秒內) / 長按 0.5 秒, 各做什麼由外面決定
     {
       const home = $(".dash-home");
       home.innerHTML = `${SVG.grid}<span>總覽</span>`;
@@ -148,10 +154,26 @@ const MobileDash = (() => {
       home.addEventListener("pointerup", cancel);
       home.addEventListener("pointercancel", cancel);
       home.addEventListener("contextmenu", (e) => e.preventDefault());
+      // 有設定點兩下時, 點一下要等 0.3 秒確定沒有第二下
+      let tapTimer = 0;
       home.addEventListener("click", () => {
-        if (held) held = false;
-        else onExit && onExit();
+        if (held) {
+          held = false;
+          return;
+        }
+        if (!hasDouble()) return onGesture("tap");
+        if (tapTimer) {
+          clearTimeout(tapTimer);
+          tapTimer = 0;
+          return onGesture("double");
+        }
+        tapTimer = setTimeout(() => {
+          tapTimer = 0;
+          onGesture("tap");
+        }, 300);
       });
+      // 點兩下不要放大畫面
+      home.style.touchAction = "manipulation";
     }
 
     // ------------------------------------------------------------ 世界時間(一個城市, 點一下換下一個)
@@ -952,7 +974,10 @@ const MobileDash = (() => {
       if (running) return;
       running = true;
       shownDay = "";
-      // 剛進來時提示怎麼回去, 3 秒後收起來
+      // 剛進來時提示左下角怎麼用, 3 秒後收起來
+      const lbl = hint();
+      $(".dash-hint").textContent = lbl;
+      $(".dash-home").setAttribute("aria-label", lbl ? `總覽(${lbl})` : "總覽");
       el.classList.add("hinting");
       timers.push(setTimeout(() => el.classList.remove("hinting"), 3000));
       every(1000, paintClock);
