@@ -252,7 +252,7 @@
         b.dataset.tab = id;
         b.innerHTML = `<svg viewBox="0 0 24 24">${info.svg}</svg><span></span><i class="m-tab-badge" hidden></i>`;
         b.querySelector("span").textContent = info.title;
-        b.addEventListener("click", () => selectTab(id));
+        b.addEventListener("click", () => (id === "overview" ? overviewTap() : selectTab(id)));
         return b;
       }),
     );
@@ -267,6 +267,29 @@
     if (id === "cli") return cliPage();
     if (id === "settings") return settingsPage();
     return detailPage(Apps.find(id));
+  }
+
+  // 底部的「總覽」: 點兩下做「總覽面板的左下角 → 點兩下」設定的動作(清單模式也可以用);
+  // 已經在總覽第一頁時點一下是切到面板, 有設定點兩下時要等 0.3 秒確定沒有第二下
+  let ovTimer = 0;
+  let ovPending = false;
+  function overviewTap() {
+    const a = dashHome().double;
+    if (a === "none" || a === "exit") return selectTab("overview");
+    if (ovTimer) {
+      clearTimeout(ovTimer);
+      ovTimer = 0;
+      ovPending = false;
+      return runHomeAction(a);
+    }
+    const toDash = tab === "overview" && stacks.overview.length === 1;
+    if (toDash) ovPending = true;
+    else selectTab("overview");
+    ovTimer = setTimeout(() => {
+      ovTimer = 0;
+      if (ovPending) selectTab("overview");
+      ovPending = false;
+    }, 300);
   }
 
   function selectTab(id) {
@@ -326,6 +349,19 @@
     if (a.startsWith("app:")) return `打開${Apps.find(a.slice(4))?.title || a.slice(4)}`;
     return DASH_ACTIONS.find((x) => x[0] === a)?.[1] || "不動作";
   }
+  /** 執行一個動作(總覽面板左下角、底部「總覽」點兩下) */
+  function runHomeAction(a) {
+    const P = typeof MusicPlayer !== "undefined" ? MusicPlayer : null;
+    if (a === "exit") stacks.overview[0]?.setDash?.(false);
+    else if (a === "carrier") openCarrier();
+    // 搜尋蓋在面板上面; 取消就留在面板, 打開結果時 MobileNav.openApp 會先離開面板
+    else if (a === "search") GlobalSearch.open();
+    else if (a === "play") P?.toggle();
+    else if (a === "next") P?.next();
+    // MobileNav.openApp 會先離開面板
+    else if (a.startsWith("app:")) MobileNav.openApp(a.slice(4));
+  }
+
   /** 提示: 「點一下: 回到一般畫面 · 長按: 手機條碼」(不動作的不列) */
   function dashHint() {
     const v = dashHome();
@@ -538,18 +574,8 @@
           },
           onGesture: (kind) => {
             const a = dashHome()[kind] || "none";
-            const P = typeof MusicPlayer !== "undefined" ? MusicPlayer : null;
             if (kind === "hold" && a !== "none") navigator.vibrate?.(20);
-            if (a === "exit") setDash(false);
-            else if (a === "carrier") openCarrier();
-            // 搜尋蓋在面板上面; 取消就留在面板, 打開結果時 MobileNav.openApp 會先離開面板
-            else if (a === "search") GlobalSearch.open();
-            else if (a === "play") P?.toggle();
-            else if (a === "next") P?.next();
-            else if (a.startsWith("app:")) {
-              setDash(false);
-              MobileNav.openApp(a.slice(4));
-            }
+            runHomeAction(a);
           },
           hasDouble: () => dashHome().double !== "none",
           hint: dashHint,
@@ -1088,7 +1114,9 @@
         }
         el.appendChild(list);
       }
-      el.appendChild(h("div", "m-foot", "在總覽再點一下底部的「總覽」進入面板。一定要有一種手勢是「回到一般畫面」。只套用在這個瀏覽器"));
+      el.appendChild(
+        h("div", "m-foot", "在總覽再點一下底部的「總覽」進入面板。「點兩下」在一般畫面點兩下底部的「總覽」也可以用。一定要有一種手勢是「回到一般畫面」。只套用在這個瀏覽器"),
+      );
     };
     function choose(g, a) {
       const v = { ...dashHome(), [g]: a };
