@@ -1220,8 +1220,27 @@ body.dragging * {
 }
 
 /* ---- 拖曳排順序 ---- */
+/* 平板: 按住拖曳排順序時不要捲動、選字或跳出系統選單 */
+.dock-item {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .dock-item.dragging {
   opacity: 0.35;
+}
+
+/* 觸控拖曳: 圖示跟著手指 */
+.dock-item.touch-dragging {
+  z-index: 5;
+  transition: none;
+}
+
+.dock-item.touch-dragging .app-icon {
+  transform: scale(1.15);
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.35));
 }
 
 .dock-item.drop-before::before,
