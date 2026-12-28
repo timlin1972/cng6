@@ -318,6 +318,8 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
     let todo = Router::new()
         .route("/api/todo", get(todo_api::list).post(todo_api::add))
         .route("/api/todo/clear", post(todo_api::clear))
+        .route("/api/todo/tags", post(todo_api::add_tag))
+        .route("/api/todo/tags/{id}", put(todo_api::update_tag).delete(todo_api::remove_tag))
         .route("/api/todo/{id}", put(todo_api::update).delete(todo_api::remove))
         .with_state(state.services.todo.clone());
     let drop = Router::new()

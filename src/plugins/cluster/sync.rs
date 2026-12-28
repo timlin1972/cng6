@@ -190,9 +190,12 @@ impl Sync {
             let ts = mtime(&mlib::playlist_path(&mdir, &name));
             out.insert(format!("playlist:{name}"), (Value::from(files), ts));
         }
-        // 待辦: 每一項一筆, 時間用它最後修改的時間
+        // 待辦: 每一項一筆, 時間用它最後修改的時間; 標籤也是每個一筆
         for (id, v, ts) in self.deps.todo.sync_items() {
             out.insert(format!("todo:{id}"), (v, ts));
+        }
+        for (id, v, ts) in self.deps.todo.sync_tags() {
+            out.insert(format!("todotag:{id}"), (v, ts));
         }
         // 行事曆: 每個行程一筆
         for (id, v, ts) in self.deps.calendar.sync_items() {
@@ -238,7 +241,10 @@ impl Sync {
                 Some(k) if k.hash != h => Known {
                     hash: h.clone(),
                     // 閱讀進度、待辦有自己的修改時間, 比較準
-                    ts: if (key.starts_with("book:") || key.starts_with("todo:") || key.starts_with("event:"))
+                    ts: if (key.starts_with("book:")
+                        || key.starts_with("todo:")
+                        || key.starts_with("todotag:")
+                        || key.starts_with("event:"))
                         && *natural > k.ts
                     {
                         *natural
@@ -266,6 +272,7 @@ impl Sync {
             .filter(|(k, v)| {
                 (k.starts_with("playlist:")
                     || k.starts_with("todo:")
+                    || k.starts_with("todotag:")
                     || k.starts_with("event:")
                     || k.starts_with(SHARED_KEY))
                     && v.hash != DELETED
@@ -458,6 +465,7 @@ impl Sync {
                 }
             }
             "todo" => self.deps.todo.apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
+            "todotag" => self.deps.todo.apply_tag_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
             "event" => self.deps.calendar.apply_sync(name, (!m.value.is_null()).then(|| m.value.clone()), &m.origin),
             "setting" => {
                 if !SETTING_KEYS.contains(&name) {
