@@ -310,7 +310,11 @@ impl App {
                             body.push_str(n.trim());
                         }
                         push.notify(crate::plugins::web::push::Message {
-                            title: format!("待辦: {}", it.title),
+                            // 標出標籤(例如「待辦(公司): ...」)
+                            title: match todo.tag_names(&it.tags) {
+                                t if t.is_empty() => format!("待辦: {}", it.title),
+                                t => format!("待辦({}): {}", t.join("、"), it.title),
+                            },
                             body,
                             tag: format!("todo-{}", it.id),
                             mail: None,

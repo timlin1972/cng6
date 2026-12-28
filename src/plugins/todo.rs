@@ -5,6 +5,8 @@
 //! - 到期日可以帶時間(YYYY-MM-DD HH:MM); 到期時推播提醒(只有日期的在當天早上 9 點), 見 `take_due`
 //! - 排序: 未完成在前, 依優先順序 → 到期日 → 建立時間; 完成的依完成時間(新的在前)
 //! - 重複(每天、平日、每週幾、每月幾號、每年, 見 `repeat`): 完成時不變成已完成, 到期日移到下一次
+//! - 標籤: 每一項可以有好幾個標籤(例如「個人」+「攝影」; 預設有「個人」「公司」, 可以新增、改名、換顏色、刪除);
+//!   標籤存在 todo-tags.json, 也是每個標籤一筆同步(`todotag:<id>`); 刪除標籤只是從待辦拿掉, 不會刪待辦
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,6 +22,17 @@ use crate::webui::{Card, Status, WebMeta};
 pub mod repeat;
 
 const FILE: &str = crate::data_path!("todos.json");
+/// 標籤(和 todos.json 放在同一個資料夾)
+const TAGS_FILE: &str = "todo-tags.json";
+/// 預設的標籤: 每台都一樣的 id, 各自建立也不會重複
+pub const PERSONAL: &str = "personal";
+const WORK: &str = "work";
+/// 標籤可以選的顏色(和網頁的色票同名)
+pub const COLORS: &[&str] = &["blue", "orange", "green", "red", "purple", "pink", "teal", "yellow", "gray"];
+const MAX_TAG_NAME: usize = 30;
+const MAX_TAGS: usize = 50;
+/// 一項待辦最多幾個標籤
+const MAX_ITEM_TAGS: usize = 10;
 /// 已經提醒過的(id → 到期日), 只記在這台
 const REMIND_FILE: &str = "todo-reminded.json";
 /// 只有日期的待辦: 當天幾點提醒
@@ -55,6 +68,50 @@ pub struct Item {
     /// 最後是哪一台改的
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub by: String,
+    /// 標籤(標籤的 id, 可以好幾個); 舊資料沒有, 當成「個人」
+    #[serde(default = "personal")]
+    pub tags: Vec<String>,
+}
+
+fn personal() -> Vec<String> {
+    vec![PERSONAL.into()]
+}
+
+/// 一個標籤(例如「公司」「個人」「攝影」)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    /// 顏色名稱(見 COLORS)
+    pub color: String,
+    /// 排列順序(小的在前)
+    #[serde(default)]
+    pub pos: i64,
+    /// 最後修改的時間; 預設標籤是 0, 別台改過的會蓋過來
+    #[serde(default)]
+    pub updated: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+}
+
+fn default_tags() -> Vec<Tag> {
+    let t = |id: &str, name: &str, color: &str, pos| Tag {
+        id: id.into(),
+        name: name.into(),
+        color: color.into(),
+        pos,
+        updated: 0,
+        by: String::new(),
+    };
+    vec![t(PERSONAL, "個人", "blue", 0), t(WORK, "公司", "orange", 1)]
+}
+
+/// 修改標籤(沒給的欄位不變)
+#[derive(Debug, Default, Deserialize)]
+pub struct TagPatch {
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub pos: Option<i64>,
 }
 
 /// 修改的內容(沒給的欄位不變)
@@ -68,6 +125,8 @@ pub struct Patch {
     pub due: Option<String>,
     /// 重複規則(英文或中文, 例如「每週一」); 空字串表示不重複
     pub repeat: Option<String>,
+    /// 換成這些標籤(id 或名稱; 沒有的名稱會新增標籤); 空的表示拿掉全部標籤
+    pub tags: Option<Vec<String>>,
 }
 
 pub fn priority_name(p: u8) -> &'static str {
@@ -151,6 +210,7 @@ fn order(a: &Item, b: &Item) -> std::cmp::Ordering {
 struct Inner {
     path: PathBuf,
     items: Mutex<Vec<Item>>,
+    tags: Mutex<Vec<Tag>>,
     /// 這台的名稱(記錄誰改的)
     me: Mutex<String>,
     /// 已經提醒過的: id → 當時的到期日(改了到期日會再提醒)
@@ -173,7 +233,155 @@ impl Shared {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Self(Arc::new(Inner { path, items: Mutex::new(items), me: Mutex::new(me), reminded: Mutex::new(reminded) }))
+        let tags: Vec<Tag> = std::fs::read(path.with_file_name(TAGS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_else(default_tags);
+        Self(Arc::new(Inner {
+            path,
+            items: Mutex::new(items),
+            tags: Mutex::new(tags),
+            me: Mutex::new(me),
+            reminded: Mutex::new(reminded),
+        }))
+    }
+
+    // ---- 標籤 ----
+
+    /// 依順序排好的標籤
+    pub fn tags(&self) -> Vec<Tag> {
+        let mut v = self.0.tags.lock().unwrap().clone();
+        v.sort_by(|a, b| a.pos.cmp(&b.pos).then_with(|| a.name.cmp(&b.name)));
+        v
+    }
+
+    fn save_tags(&self, tags: &[Tag]) -> Result<(), String> {
+        crate::util::save_json(&self.0.path.with_file_name(TAGS_FILE), tags)
+    }
+
+    /// 找標籤: 可以給 id 或名稱(不分大小寫, 前面可以有 @ 或 #)
+    pub fn find_tag(&self, key: &str) -> Option<Tag> {
+        let key = key.trim().trim_start_matches(['@', '#']);
+        let tags = self.tags();
+        tags.iter()
+            .find(|t| t.id == key)
+            .or_else(|| tags.iter().find(|t| t.name.to_lowercase() == key.to_lowercase()))
+            .cloned()
+    }
+
+    /// 標籤的名稱(依標籤的順序)
+    pub fn tag_names(&self, ids: &[String]) -> Vec<String> {
+        self.tags().into_iter().filter(|t| ids.contains(&t.id)).map(|t| t.name).collect()
+    }
+
+    /// id 或名稱 → 標籤的 id; 沒有這個名稱就新增一個標籤
+    fn resolve_tags(&self, keys: &[String]) -> Result<Vec<String>, String> {
+        let mut out: Vec<String> = Vec::new();
+        for k in keys.iter().map(|k| k.trim().trim_start_matches(['@', '#'])).filter(|k| !k.is_empty()) {
+            let id = match self.find_tag(k) {
+                Some(t) => t.id,
+                None => self.add_tag(k, "")?.id,
+            };
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        if out.len() > MAX_ITEM_TAGS {
+            return Err("標籤太多了".into());
+        }
+        Ok(out)
+    }
+
+    fn check_tag_name(&self, name: &str, except: Option<&str>) -> Result<String, String> {
+        let name = name.trim().trim_start_matches(['@', '#']).trim();
+        if name.is_empty() {
+            return Err("標籤名稱不能是空的".into());
+        }
+        if name.chars().count() > MAX_TAG_NAME || name.contains(',') {
+            return Err("標籤名稱太長了(也不能有逗號)".into());
+        }
+        if self.0.tags.lock().unwrap().iter().any(|t| Some(t.id.as_str()) != except && t.name == name) {
+            return Err(format!("已經有「{name}」這個標籤了"));
+        }
+        Ok(name.to_string())
+    }
+
+    pub fn add_tag(&self, name: &str, color: &str) -> Result<Tag, String> {
+        let name = self.check_tag_name(name, None)?;
+        let mut tags = self.0.tags.lock().unwrap();
+        if tags.len() >= MAX_TAGS {
+            return Err("標籤太多了".into());
+        }
+        // 沒指定顏色: 用還沒被用過的第一個
+        let color = if COLORS.contains(&color) {
+            color.to_string()
+        } else {
+            COLORS.iter().find(|c| !tags.iter().any(|t| t.color == **c)).unwrap_or(&"gray").to_string()
+        };
+        let tag = Tag {
+            id: new_id(),
+            name,
+            color,
+            pos: tags.iter().map(|t| t.pos).max().unwrap_or(0) + 1,
+            updated: now(),
+            by: self.0.me.lock().unwrap().clone(),
+        };
+        tags.push(tag.clone());
+        self.save_tags(&tags)?;
+        Ok(tag)
+    }
+
+    pub fn update_tag(&self, id: &str, p: TagPatch) -> Result<Tag, String> {
+        let name = p.name.as_deref().map(|n| self.check_tag_name(n, Some(id))).transpose()?;
+        if let Some(c) = &p.color
+            && !COLORS.contains(&c.as_str())
+        {
+            return Err("不支援的顏色".into());
+        }
+        let me = self.0.me.lock().unwrap().clone();
+        let mut tags = self.0.tags.lock().unwrap();
+        let t = tags.iter_mut().find(|t| t.id == id).ok_or("找不到這個標籤(可能已經刪除)")?;
+        if let Some(n) = name {
+            t.name = n;
+        }
+        if let Some(c) = p.color {
+            t.color = c;
+        }
+        if let Some(pos) = p.pos {
+            t.pos = pos;
+        }
+        t.updated = now().max(t.updated + 1);
+        t.by = me;
+        let out = t.clone();
+        self.save_tags(&tags)?;
+        Ok(out)
+    }
+
+    /// 刪除標籤: 待辦不會刪掉, 只是拿掉這個標籤。回傳有幾項待辦被拿掉
+    pub fn remove_tag(&self, id: &str) -> Result<usize, String> {
+        let mut tags = self.0.tags.lock().unwrap();
+        let i = tags.iter().position(|t| t.id == id).ok_or("找不到這個標籤(可能已經刪除)")?;
+        tags.remove(i);
+        self.save_tags(&tags)?;
+        drop(tags);
+        let me = self.0.me.lock().unwrap().clone();
+        let t = now();
+        let mut items = self.0.items.lock().unwrap();
+        let mut n = 0;
+        for it in items.iter_mut().filter(|it| it.tags.iter().any(|x| x == id)) {
+            it.tags.retain(|x| x != id);
+            // 改了時間, 同步才會送出去
+            it.updated = t.max(it.updated + 1);
+            it.by.clone_from(&me);
+            n += 1;
+        }
+        self.save(&items)?;
+        Ok(n)
+    }
+
+    /// 預設的標籤(「個人」還在的話)
+    fn default_item_tags(&self) -> Vec<String> {
+        if self.0.tags.lock().unwrap().iter().any(|t| t.id == PERSONAL) { personal() } else { Vec::new() }
     }
 
     /// 到了提醒時間、還沒提醒過的待辦(每一項只回傳一次; 改了到期日會再回傳)。
@@ -219,9 +427,39 @@ impl Shared {
         self.add_repeat(title, priority, due, notes, None)
     }
 
+    /// 新增並加上標籤(id 或名稱; 沒有的名稱會新增標籤)
+    pub fn add_tagged(
+        &self,
+        tags: &[String],
+        title: &str,
+        priority: u8,
+        due: Option<String>,
+        notes: &str,
+        repeat: Option<&str>,
+    ) -> Result<Item, String> {
+        // 先檢查內容, 不要因為內容不對而多出新的標籤
+        if title.trim().is_empty() {
+            return Err("內容不能是空的".into());
+        }
+        let tags = self.resolve_tags(tags)?;
+        self.create(tags, title, priority, due, notes, repeat)
+    }
+
     /// 新增; repeat 是重複規則(英文或中文), 沒有到期日時從今天起的第一次
     pub fn add_repeat(
         &self,
+        title: &str,
+        priority: u8,
+        due: Option<String>,
+        notes: &str,
+        repeat: Option<&str>,
+    ) -> Result<Item, String> {
+        self.create(self.default_item_tags(), title, priority, due, notes, repeat)
+    }
+
+    fn create(
+        &self,
+        tags: Vec<String>,
         title: &str,
         priority: u8,
         due: Option<String>,
@@ -262,6 +500,7 @@ impl Shared {
             done_at: None,
             repeat,
             by: self.0.me.lock().unwrap().clone(),
+            tags,
         };
         let mut items = self.0.items.lock().unwrap();
         items.push(item.clone());
@@ -270,6 +509,7 @@ impl Shared {
     }
 
     pub fn update(&self, id: &str, p: Patch) -> Result<Item, String> {
+        let tags = p.tags.as_deref().map(|t| self.resolve_tags(t)).transpose()?;
         let me = self.0.me.lock().unwrap().clone();
         let mut items = self.0.items.lock().unwrap();
         let it = items.iter_mut().find(|i| i.id == id).ok_or("找不到這一項(可能已經刪除)")?;
@@ -285,6 +525,9 @@ impl Shared {
         }
         if let Some(pr) = p.priority {
             it.priority = pr.clamp(1, 3);
+        }
+        if let Some(t) = tags {
+            it.tags = t;
         }
         if let Some(n) = p.notes {
             if n.chars().count() > MAX_NOTES {
@@ -344,9 +587,14 @@ impl Shared {
 
     /// 清掉全部已完成的
     pub fn clear_done(&self) -> Result<usize, String> {
+        self.clear_done_in(None)
+    }
+
+    /// 清掉已完成的; tag: 只清有這個標籤的
+    pub fn clear_done_in(&self, tag: Option<&str>) -> Result<usize, String> {
         let mut items = self.0.items.lock().unwrap();
         let before = items.len();
-        items.retain(|i| !i.done);
+        items.retain(|i| !i.done || tag.is_some_and(|t| !i.tags.iter().any(|x| x == t)));
         let n = before - items.len();
         self.save(&items)?;
         Ok(n)
@@ -363,6 +611,45 @@ impl Shared {
             .iter()
             .map(|i| (i.id.clone(), serde_json::to_value(i).unwrap_or_default(), i.updated))
             .collect()
+    }
+
+    /// 每個標籤: id → (內容, 最後修改時間)
+    pub fn sync_tags(&self) -> Vec<(String, serde_json::Value, i64)> {
+        self.0
+            .tags
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|t| (t.id.clone(), serde_json::to_value(t).unwrap_or_default(), t.updated))
+            .collect()
+    }
+
+    /// 套用群組來的標籤(None 表示刪除; 待辦上的標籤各自有同步)
+    pub fn apply_tag_sync(&self, id: &str, value: Option<serde_json::Value>, origin: &str) -> Option<String> {
+        let mut tags = self.0.tags.lock().unwrap();
+        let note = match value {
+            None => {
+                let i = tags.iter().position(|t| t.id == id)?;
+                format!("同步刪除待辦標籤: {}(來自 {origin})", tags.remove(i).name)
+            }
+            Some(v) => {
+                let mut t: Tag = serde_json::from_value(v).ok()?;
+                if t.id != id || t.name.trim().is_empty() {
+                    return None;
+                }
+                if !COLORS.contains(&t.color.as_str()) {
+                    t.color = "gray".into();
+                }
+                let note = format!("同步待辦標籤: {}(來自 {origin})", t.name);
+                match tags.iter_mut().find(|x| x.id == id) {
+                    Some(old) => *old = t,
+                    None => tags.push(t),
+                }
+                note
+            }
+        };
+        let _ = self.save_tags(&tags);
+        Some(note)
     }
 
     /// 套用群組來的一項(None 表示刪除); 回傳記錄用的說明(cluster 會記錄)。
@@ -412,8 +699,11 @@ impl Todo {
     }
 }
 
-fn line(n: usize, i: &Item) -> String {
+fn line(n: usize, i: &Item, tags: &[String]) -> String {
     let mut s = format!("  {n:>2}. [{}] {} {}", if i.done { "x" } else { " " }, priority_name(i.priority), i.title);
+    for t in tags {
+        s.push_str(&format!(" #{t}"));
+    }
     if let Some(d) = &i.due {
         s.push_str(&format!("  (到期 {d})"));
     }
@@ -438,8 +728,16 @@ impl Plugin for Todo {
 
     fn help(&self) -> Vec<(&str, &str)> {
         vec![
-            ("list", "列出待辦(未完成在前, 依優先順序)"),
-            ("add <內容>", "新增, 可以在前面加 高/中/低, 例如: todo add 高 繳電費"),
+            ("list [標籤]", "列出待辦(未完成在前, 依優先順序); 給標籤只列有這個標籤的"),
+            (
+                "add [@標籤…] [高|中|低] <內容>",
+                "新增, 例如: todo add @個人 @攝影 高 買記憶卡(沒有的標籤會新增; 沒給是「個人」)",
+            ),
+            ("tag <編號> <標籤…>", "換成這些標籤(例如: todo tag 3 個人 攝影); 給「-」拿掉全部標籤"),
+            ("tags", "列出標籤"),
+            ("newtag <名稱>", "新增標籤"),
+            ("renametag <標籤> <新名稱>", "標籤改名"),
+            ("deltag <標籤>", "刪除標籤(待辦不會刪掉, 只是拿掉這個標籤)"),
             ("done <編號>", "標成完成"),
             ("undo <編號>", "標成未完成"),
             ("pri <編號> <高|中|低>", "改優先順序"),
@@ -451,13 +749,23 @@ impl Plugin for Todo {
 
     fn complete(&self, args: &[&str]) -> Vec<(String, String)> {
         match args {
-            ["done" | "undo" | "pri" | "del" | "repeat"] => {
+            ["list" | "renametag" | "deltag"] | ["tag", _, ..] => {
+                self.shared.tags().into_iter().map(|t| (t.name, String::new())).collect()
+            }
+            ["add", ..] if args.len() <= 3 => self
+                .shared
+                .tags()
+                .into_iter()
+                .map(|t| (format!("@{}", t.name), String::new()))
+                .chain(["高", "中", "低"].iter().map(|p| (p.to_string(), String::new())))
+                .collect(),
+            ["done" | "undo" | "pri" | "del" | "repeat" | "tag"] => {
                 self.shared.list().iter().enumerate().map(|(n, i)| ((n + 1).to_string(), i.title.clone())).collect()
             }
             ["repeat", _] => {
                 ["每天", "平日", "每週一", "每月1號", "不重複"].iter().map(|p| (p.to_string(), String::new())).collect()
             }
-            ["pri", _] | ["add"] => ["高", "中", "低"].iter().map(|p| (p.to_string(), String::new())).collect(),
+            ["pri", _] => ["高", "中", "低"].iter().map(|p| (p.to_string(), String::new())).collect(),
             _ => complete_from_help(&self.help(), args),
         }
     }
@@ -470,18 +778,84 @@ impl Plugin for Todo {
                     ctx.info("  沒有待辦事項");
                 }
                 for (n, i) in list.iter().enumerate() {
-                    ctx.info(line(n + 1, i));
+                    ctx.info(line(n + 1, i, &self.shared.tag_names(&i.tags)));
                 }
                 return;
             }
+            ["list", key] => {
+                let Some(t) = self.shared.find_tag(key) else {
+                    ctx.error(format!("沒有「{key}」這個標籤"));
+                    return;
+                };
+                // 編號和 todo list 一樣(done、del 用的編號)
+                let mut any = false;
+                for (n, i) in self.shared.list().iter().enumerate().filter(|(_, i)| i.tags.contains(&t.id)) {
+                    ctx.info(line(n + 1, i, &self.shared.tag_names(&i.tags)));
+                    any = true;
+                }
+                if !any {
+                    ctx.info(format!("  「{}」沒有待辦事項", t.name));
+                }
+                return;
+            }
+            ["tags"] => {
+                let items = self.shared.list();
+                for t in self.shared.tags() {
+                    let open = items.iter().filter(|i| i.tags.contains(&t.id) && !i.done).count();
+                    ctx.info(format!("  {}  ({open} 項未完成)", t.name));
+                }
+                return;
+            }
+            ["newtag", name @ ..] if !name.is_empty() => {
+                self.shared.add_tag(&name.join(" "), "").map(|t| format!("已新增標籤: {}", t.name))
+            }
+            ["renametag", key, name @ ..] if !name.is_empty() => match self.shared.find_tag(key) {
+                Some(t) => self
+                    .shared
+                    .update_tag(&t.id, TagPatch { name: Some(name.join(" ")), ..Default::default() })
+                    .map(|n| format!("標籤改名: {} → {}", t.name, n.name)),
+                None => Err(format!("沒有「{key}」這個標籤")),
+            },
+            ["deltag", key] => match self.shared.find_tag(key) {
+                Some(t) => {
+                    self.shared.remove_tag(&t.id).map(|n| format!("已刪除標籤「{}」({n} 項待辦拿掉這個標籤)", t.name))
+                }
+                None => Err(format!("沒有「{key}」這個標籤")),
+            },
+            ["tag", key, tags @ ..] if !tags.is_empty() => match self.find(key) {
+                Some(i) => {
+                    let tags: Vec<String> =
+                        if tags == ["-"] { Vec::new() } else { tags.iter().map(ToString::to_string).collect() };
+                    self.shared.update(&i.id, Patch { tags: Some(tags), ..Default::default() }).map(|i| {
+                        let names = self.shared.tag_names(&i.tags);
+                        if names.is_empty() {
+                            format!("{} → 沒有標籤", i.title)
+                        } else {
+                            format!("{} → {}", i.title, names.join("、"))
+                        }
+                    })
+                }
+                None => Err(format!("沒有第 {key} 項")),
+            },
             ["add", rest @ ..] if !rest.is_empty() => {
+                // @標籤 可以放在最前面(好幾個)
+                let n = rest.iter().take_while(|w| w.starts_with('@') && w.len() > 1).count().min(rest.len() - 1);
+                let (tags, rest) = rest.split_at(n);
                 let (pri, words) = match parse_priority(rest[0]) {
                     Some(p) if rest.len() > 1 => (p, &rest[1..]),
                     _ => (2, rest),
                 };
-                self.shared
-                    .add(&words.join(" "), pri, None, "")
-                    .map(|i| format!("已新增({}): {}", priority_name(i.priority), i.title))
+                let res = if tags.is_empty() {
+                    self.shared.add(&words.join(" "), pri, None, "")
+                } else {
+                    let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
+                    self.shared.add_tagged(&tags, &words.join(" "), pri, None, "", None)
+                };
+                res.map(|i| {
+                    let names = self.shared.tag_names(&i.tags);
+                    let tag = if names.is_empty() { String::new() } else { format!(" #{}", names.join(" #")) };
+                    format!("已新增({}): {}{tag}", priority_name(i.priority), i.title)
+                })
             }
             ["done" | "undo", key] => match self.find(key) {
                 Some(i) => {
@@ -547,6 +921,19 @@ impl Plugin for Todo {
             "沒有待辦事項".to_string()
         } else {
             let mut s = format!("{} 項未完成", open.len());
+            // 每個標籤幾項(例如 公司 3 · 個人 5; 一項可以算在好幾個標籤)
+            let per: Vec<String> = self
+                .shared
+                .tags()
+                .iter()
+                .map(|t| (t, open.iter().filter(|i| i.tags.contains(&t.id)).count()))
+                .filter(|(_, n)| *n > 0)
+                .take(4)
+                .map(|(t, n)| format!("{} {n}", t.name))
+                .collect();
+            if per.len() > 1 {
+                s.push_str(&format!("({})", per.join(" · ")));
+            }
             if high > 0 {
                 s.push_str(&format!(" · 高 {high}"));
             }
@@ -653,6 +1040,61 @@ mod tests {
         let b = t.add_repeat("繳卡費", 1, Some("2026-12-15".into()), "", Some("每月15號")).unwrap();
         let t2 = Shared::with_path(dir.join("t.json"));
         assert_eq!(t2.list().iter().find(|i| i.id == b.id).unwrap().repeat.as_deref(), Some("monthly:15"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags() {
+        let dir = std::env::temp_dir().join(format!("cng6-todo-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 舊資料沒有標籤: 當成「個人」
+        std::fs::write(dir.join("t.json"), r#"[{"id":"a1","title":"舊的","priority":2,"created":1,"updated":1}]"#)
+            .unwrap();
+        let t = Shared::with_path(dir.join("t.json"));
+        assert_eq!(t.list()[0].tags, [PERSONAL]);
+        let names: Vec<String> = t.tags().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["個人", "公司"]);
+        // 好幾個標籤; 沒有的名稱會新增標籤(顏色自動挑沒用過的)
+        let a = t.add_tagged(&["個人".into(), "@攝影".into()], "買記憶卡", 1, None, "", None).unwrap();
+        assert_eq!(t.tag_names(&a.tags), ["個人", "攝影"]);
+        assert_eq!(t.find_tag("攝影").unwrap().color, "green");
+        // 內容不對時不會多出標籤
+        assert!(t.add_tagged(&["亂七八糟".into()], " ", 2, None, "", None).is_err());
+        assert!(t.find_tag("亂七八糟").is_none());
+        assert_eq!(t.add("沒給標籤", 2, None, "").unwrap().tags, [PERSONAL]);
+        assert!(t.add_tag("攝影", "").is_err());
+        // 換標籤; 空的表示拿掉全部
+        let w =
+            t.update(&a.id, Patch { tags: Some(vec!["公司".into(), "攝影".into()]), ..Default::default() }).unwrap();
+        assert_eq!(w.tags, [WORK.to_string(), t.find_tag("攝影").unwrap().id]);
+        assert!(t.update(&a.id, Patch { tags: Some(vec![]), ..Default::default() }).unwrap().tags.is_empty());
+        t.update(&a.id, Patch { tags: Some(vec!["攝影".into()]), ..Default::default() }).unwrap();
+        let photo = t.find_tag("攝影").unwrap();
+        assert!(t.update_tag(&photo.id, TagPatch { name: Some("公司".into()), ..Default::default() }).is_err());
+        assert!(t.update_tag(&photo.id, TagPatch { color: Some("rainbow".into()), ..Default::default() }).is_err());
+        assert!(
+            t.update_tag(&photo.id, TagPatch { name: Some("拍照".into()), ..Default::default() }).unwrap().updated > 0
+        );
+        // 只清某個標籤的已完成
+        t.update(&a.id, Patch { done: Some(true), ..Default::default() }).unwrap();
+        assert_eq!(t.clear_done_in(Some(PERSONAL)).unwrap(), 0);
+        assert_eq!(t.clear_done_in(Some(&photo.id)).unwrap(), 1);
+        // 刪除標籤: 待辦還在, 只是拿掉標籤
+        let b = t.add_tagged(&["拍照".into(), "個人".into()], "洗底片", 2, None, "", None).unwrap();
+        let before = t.list().len();
+        assert_eq!(t.remove_tag(&photo.id).unwrap(), 1);
+        assert_eq!(t.list().len(), before);
+        assert_eq!(t.list().iter().find(|i| i.id == b.id).unwrap().tags, [PERSONAL]);
+        // 存檔讀回
+        let t2 = Shared::with_path(dir.join("t.json"));
+        assert_eq!(t2.tags().len(), 2);
+        // 同步: 別台改名、刪除標籤
+        let mut v = serde_json::to_value(&default_tags()[1]).unwrap();
+        v["name"] = "工作".into();
+        t2.apply_tag_sync(WORK, Some(v), "pi4").unwrap();
+        assert_eq!(t2.find_tag("工作").unwrap().id, WORK);
+        t2.apply_tag_sync(WORK, None, "pi4").unwrap();
+        assert!(t2.find_tag("工作").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

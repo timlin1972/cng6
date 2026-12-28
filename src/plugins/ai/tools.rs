@@ -60,9 +60,10 @@ pub fn declarations() -> Value {
         },
         {
             "name": "list_todos",
-            "description": "列出待辦清單(整個 cluster 共用)。",
+            "description": "列出待辦(整個 cluster 共用)。每一項可以有好幾個標籤(例如「個人」「公司」「攝影」), 回傳也包含有哪些標籤。",
             "parameters": { "type": "object", "properties": {
-                "include_done": { "type": "boolean", "description": "是否包含已完成的, 預設 false" }
+                "include_done": { "type": "boolean", "description": "是否包含已完成的, 預設 false" },
+                "tag": { "type": "string", "description": "只列有這個標籤的(標籤名稱, 例如 公司; 選填)" }
             } }
         },
         {
@@ -73,12 +74,13 @@ pub fn declarations() -> Value {
                 "priority": { "type": "integer", "description": "1 高, 2 中(預設), 3 低" },
                 "due": { "type": "string", "description": "到期日 YYYY-MM-DD, 有時間用 YYYY-MM-DD HH:MM(選填; 到時推播提醒, 只有日期是當天早上 9 點)" },
                 "notes": { "type": "string", "description": "備註(選填)" },
-                "repeat": { "type": "string", "description": "重複(選填): 每天、平日、每週一(可以好幾天, 例如 每週一三五)、每月5號、每月底、每年3/5。重複的待辦完成時會移到下一次" }
+                "repeat": { "type": "string", "description": "重複(選填): 每天、平日、每週一(可以好幾天, 例如 每週一三五)、每月5號、每月底、每年3/5。重複的待辦完成時會移到下一次" },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "標籤名稱(可以好幾個, 例如 [\"個人\", \"攝影\"]; 選填, 沒給是「個人」)。工作相關的用「公司」; 盡量用已經有的標籤, 沒有的名稱會新增標籤" }
             }, "required": ["title"] }
         },
         {
             "name": "update_todo",
-            "description": "修改待辦: 標成完成/未完成、改內容、優先順序、到期日(空字串清掉)、備註、重複(空字串取消)。重複的待辦標成完成時是移到下一次的到期日。id 從 list_todos 取得。",
+            "description": "修改待辦: 標成完成/未完成、改內容、優先順序、到期日(空字串清掉)、備註、重複(空字串取消)、換標籤(tags, 給完整的新標籤; 空陣列拿掉全部)。重複的待辦標成完成時是移到下一次的到期日。id 從 list_todos 取得。",
             "parameters": { "type": "object", "properties": {
                 "id": { "type": "string" },
                 "done": { "type": "boolean" },
@@ -86,7 +88,8 @@ pub fn declarations() -> Value {
                 "priority": { "type": "integer" },
                 "due": { "type": "string" },
                 "notes": { "type": "string" },
-                "repeat": { "type": "string" }
+                "repeat": { "type": "string" },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "換成這些標籤(標籤名稱)" }
             }, "required": ["id"] }
         },
         {
@@ -696,26 +699,55 @@ pub fn mail_summary(raw: &[u8]) -> Value {
     })
 }
 
-fn todo_json(i: &todo::Item) -> Value {
+fn todo_json(deps: &Deps, i: &todo::Item) -> Value {
     json!({
-        "id": i.id, "title": i.title, "priority": todo::priority_name(i.priority), "done": i.done,
+        "id": i.id, "title": i.title, "tags": deps.todo.tag_names(&i.tags), "priority": todo::priority_name(i.priority), "done": i.done,
         "due": i.due, "notes": i.notes, "by": i.by,
         "repeat": i.repeat.as_deref().map(todo::repeat::label),
     })
 }
 
+/// tags: 陣列(也接受用逗號分開的字串)
+fn tag_args(args: &Value) -> Option<Vec<String>> {
+    match &args["tags"] {
+        Value::Array(a) => Some(a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        Value::String(s) => {
+            Some(s.split([',', '，', '、']).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+        }
+        _ => None,
+    }
+}
+
 fn list_todos(deps: &Deps, args: &Value) -> Value {
     let all = args["include_done"].as_bool().unwrap_or(false);
-    let items: Vec<Value> = deps.todo.list().iter().filter(|i| all || !i.done).map(todo_json).collect();
-    json!({ "items": items })
+    let only = Some(s(args, "tag")).filter(|l| !l.is_empty()).map(|l| deps.todo.find_tag(l).map(|l| l.id));
+    if let Some(None) = only {
+        let names: Vec<String> = deps.todo.tags().into_iter().map(|l| l.name).collect();
+        return json!({ "error": format!("沒有「{}」這個標籤", s(args, "tag")), "tags": names });
+    }
+    let only = only.flatten();
+    let items: Vec<Value> = deps
+        .todo
+        .list()
+        .iter()
+        .filter(|i| (all || !i.done) && only.as_ref().is_none_or(|l| i.tags.contains(l)))
+        .map(|i| todo_json(deps, i))
+        .collect();
+    let tags: Vec<String> = deps.todo.tags().into_iter().map(|l| l.name).collect();
+    json!({ "tags": tags, "items": items })
 }
 
 fn add_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
     let pri = args["priority"].as_u64().unwrap_or(2).clamp(1, 3) as u8;
     let due = Some(s(args, "due").to_string()).filter(|d| !d.is_empty());
     let repeat = Some(s(args, "repeat")).filter(|r| !r.is_empty());
-    let it = deps.todo.add_repeat(s(args, "title"), pri, due, s(args, "notes"), repeat)?;
-    Ok(json!({ "added": todo_json(&it) }))
+    let it = match tag_args(args) {
+        Some(tags) if !tags.is_empty() => {
+            deps.todo.add_tagged(&tags, s(args, "title"), pri, due, s(args, "notes"), repeat)?
+        }
+        _ => deps.todo.add_repeat(s(args, "title"), pri, due, s(args, "notes"), repeat)?,
+    };
+    Ok(json!({ "added": todo_json(deps, &it) }))
 }
 
 fn update_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
@@ -727,9 +759,10 @@ fn update_todo(deps: &Deps, args: &Value) -> Result<Value, String> {
         notes: get("notes"),
         due: get("due"),
         repeat: get("repeat"),
+        tags: tag_args(args),
     };
     let it = deps.todo.update(s(args, "id"), patch)?;
-    Ok(json!({ "updated": todo_json(&it) }))
+    Ok(json!({ "updated": todo_json(deps, &it) }))
 }
 
 fn list_events(deps: &Deps, args: &Value) -> Result<Value, String> {
@@ -764,7 +797,7 @@ fn list_events(deps: &Deps, args: &Value) -> Result<Value, String> {
         .filter(|i| {
             !i.done && i.due.as_deref().is_some_and(|d| d.get(..10).is_some_and(|d| d >= f.as_str() && d <= t.as_str()))
         })
-        .map(todo_json)
+        .map(|i| todo_json(deps, i))
         .collect();
     Ok(json!({ "from": f, "to": t, "events": events, "todos_due": todos }))
 }
