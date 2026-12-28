@@ -735,6 +735,8 @@ function buildDock() {
       item.classList.add("dock-group");
       item.addEventListener("contextmenu", (e) => {
         e.preventDefault();
+        // 觸控按住是拖曳排順序, 不要打開編輯(會跳出鍵盤); 平板改從「所有 App」的群組編輯
+        if (touchHeld) return;
         editGroup(g);
       });
     }
@@ -772,8 +774,110 @@ function clearDropMarks() {
   dock.querySelectorAll(".drop-before, .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
 }
 
+/** 把 key 移到 target 的前面或後面, 記住順序 */
+function moveDockItem(key, target, side) {
+  // 現在 Dock 上的順序, 把拖的那個移到放下的位置
+  const keys = [...dock.querySelectorAll(".dock-item:not(.dock-all)")].map((x) => x.dataset.app).filter((k) => k !== key);
+  keys.splice(keys.indexOf(target) + (side === "after" ? 1 : 0), 0, key);
+  // 不在 Dock 上的(隱藏的、放不下的)保留原本排的順序, 接在後面
+  dockOrder = [...keys, ...dockOrder.filter((k) => !keys.includes(k))];
+  try {
+    localStorage.setItem(ORDER_KEY, JSON.stringify(dockOrder));
+  } catch {}
+  buildDock();
+}
+
+// 觸控(平板): HTML5 拖放用不了, 按住 0.4 秒後跟著手指拖; 按住時不要跳出選單或鍵盤
+let touchHeld = false;
+const HOLD_MS = 400;
+
+function dockTouchDrag(item) {
+  let timer = 0;
+  let start = null;
+  let dragging = false;
+  let target = null;
+  let side = "before";
+  const reset = () => {
+    clearTimeout(timer);
+    timer = 0;
+    start = null;
+    item.style.transform = "";
+    item.classList.remove("touch-dragging");
+    clearDropMarks();
+    if (dragging) setTimeout(() => (touchHeld = false), 400);
+    else touchHeld = false;
+    dragging = false;
+    target = null;
+  };
+  item.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    reset();
+    start = [e.clientX, e.clientY];
+    touchHeld = true;
+    const id = e.pointerId;
+    timer = setTimeout(() => {
+      timer = 0;
+      dragging = true;
+      // 鍵盤收起來(例如視窗裡的輸入框剛好有焦點)
+      document.activeElement?.blur?.();
+      navigator.vibrate?.(15);
+      try {
+        item.setPointerCapture(id);
+      } catch {}
+      item.classList.add("touch-dragging");
+      if (groupPop) groupPop.hidden = true;
+    }, HOLD_MS);
+  });
+  item.addEventListener("pointermove", (e) => {
+    if (!start) return;
+    const dx = e.clientX - start[0];
+    const dy = e.clientY - start[1];
+    if (!dragging) {
+      // 還沒按滿就移動: 不是要拖
+      if (Math.hypot(dx, dy) > 10) reset();
+      return;
+    }
+    e.preventDefault();
+    item.style.transform = `translate(${dx}px, ${dy}px)`;
+    // 手指下面是哪一個(拖的那個不算)
+    const under = document
+      .elementsFromPoint(e.clientX, e.clientY)
+      .map((x) => x.closest?.(".dock-item"))
+      .find((x) => x && x !== item && !x.classList.contains("dock-all") && dock.contains(x));
+    clearDropMarks();
+    target = under || null;
+    if (target) {
+      side = dockDropSide(target, e);
+      target.classList.add(`drop-${side}`);
+    }
+  });
+  item.addEventListener("pointerup", () => {
+    if (dragging && target) {
+      const [key, to, s] = [item.dataset.app, target.dataset.app, side];
+      reset();
+      moveDockItem(key, to, s);
+      return;
+    }
+    reset();
+  });
+  item.addEventListener("pointercancel", reset);
+  // 拖完放開後的 click 不算(不要打開 App)
+  item.addEventListener(
+    "click",
+    (e) => {
+      if (!touchHeld) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    },
+    true,
+  );
+  item.addEventListener("contextmenu", (e) => touchHeld && e.preventDefault());
+}
+
 function dockDraggable(item) {
-  item.draggable = true;
+  dockTouchDrag(item);
+  // 滑鼠: HTML5 拖放(平板上按住會變成系統的拖放, 不要)
+  item.draggable = matchMedia("(pointer: fine)").matches;
   item.addEventListener("dragstart", (e) => {
     dragKey = item.dataset.app;
     e.dataTransfer.effectAllowed = "move";
@@ -796,17 +900,9 @@ function dockDraggable(item) {
   item.addEventListener("drop", (e) => {
     if (!dragKey || dragKey === item.dataset.app) return;
     e.preventDefault();
-    const side = dockDropSide(item, e);
-    // 現在 Dock 上的順序, 把拖的那個移到放下的位置
-    const keys = [...dock.querySelectorAll(".dock-item:not(.dock-all)")].map((x) => x.dataset.app).filter((k) => k !== dragKey);
-    keys.splice(keys.indexOf(item.dataset.app) + (side === "after" ? 1 : 0), 0, dragKey);
-    // 不在 Dock 上的(隱藏的、放不下的)保留原本排的順序, 接在後面
-    dockOrder = [...keys, ...dockOrder.filter((k) => !keys.includes(k))];
-    try {
-      localStorage.setItem(ORDER_KEY, JSON.stringify(dockOrder));
-    } catch {}
+    const key = dragKey;
     dragKey = null;
-    buildDock();
+    moveDockItem(key, item.dataset.app, dockDropSide(item, e));
   });
 }
 
