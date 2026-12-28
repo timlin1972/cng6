@@ -551,6 +551,42 @@
   font-size: 12px;
 }
 
+.ml-trashbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ml-line);
+  color: var(--ml-text-2);
+  font-size: 12px;
+}
+
+.ml-trashbar span {
+  flex: 1;
+  min-width: 0;
+}
+
+.ml-trash-empty {
+  flex: none;
+  border: 1px solid var(--ml-danger);
+  background: none;
+  color: var(--ml-danger);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ml-trash-empty:hover:not(:disabled) {
+  background: var(--ml-danger);
+  color: #fff;
+}
+
+.ml-trash-empty:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .ml-empty {
   padding: 28px 16px;
   text-align: center;

@@ -546,6 +546,17 @@ button.m-row:active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
+.m-select {
+  flex: none;
+  max-width: 50%;
+  font: inherit;
+  font-size: 15px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  text-align: right;
+}
+
 .m-check {
   flex: none;
   width: 20px;

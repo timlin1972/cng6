@@ -302,6 +302,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/mail/a/{acct}/labels", get(mail_api::labels))
         .route("/api/mail/a/{acct}/list", get(mail_api::list))
         .route("/api/mail/a/{acct}/op", post(mail_api::op))
+        .route("/api/mail/a/{acct}/empty-trash", post(mail_api::empty_trash))
         .route("/api/mail/a/{acct}/msg/{id}", get(mail_api::message))
         .route("/api/mail/a/{acct}/msg/{id}/body", get(mail_api::body))
         .route("/api/mail/a/{acct}/msg/{id}/part/{n}", get(mail_api::part))

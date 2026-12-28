@@ -431,11 +431,40 @@ const MailApp = (() => {
 
     function renderList() {
       itemsEl.replaceChildren();
+      if (folder.special === "trash" && !label && !search && items.length) itemsEl.append(trashBar());
       if (!items.length) {
         itemsEl.append(h("div", "ml-empty", search ? "找不到符合的郵件" : "沒有郵件"));
       }
       for (const m of items) itemsEl.append(row(m));
       renderFooter();
+    }
+
+    /** 垃圾桶上方: 清空(永久刪除) */
+    function trashBar() {
+      const bar = h("div", "ml-trashbar");
+      bar.append(h("span", "", "垃圾桶裡的郵件超過 30 天會自動刪除"));
+      const btn = h("button", "ml-trash-empty", "清空垃圾桶");
+      btn.onclick = async () => {
+        if (!confirm(`永久刪除垃圾桶裡的 ${total} 封郵件? 刪除後無法復原。`)) return;
+        if (pending) await commitPending();
+        btn.disabled = true;
+        btn.textContent = "清空中…";
+        busy(true);
+        try {
+          const r = await req(acctApi("/empty-trash"), { method: "POST" });
+          toast(`已永久刪除 ${r.count} 封郵件`);
+          closeReader();
+          loadList();
+        } catch (e) {
+          toast(`清空失敗: ${e.message}`, false);
+          btn.disabled = false;
+          btn.textContent = "清空垃圾桶";
+        } finally {
+          busy(false);
+        }
+      };
+      bar.append(btn);
+      return bar;
     }
 
     function row(m) {
