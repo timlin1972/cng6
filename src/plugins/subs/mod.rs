@@ -99,6 +99,21 @@ pub fn key_of(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphabetic()).collect()
 }
 
+/// 來源: 資產的一筆交易(account = 帳戶 id, id = 交易 id), 或一封信(account = 郵件帳號, id = Gmail 信件 id)
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Link {
+    /// "txn" 或 "mail"
+    pub kind: String,
+    pub account: String,
+    pub id: String,
+}
+
+impl Link {
+    fn txn(s: &Spend) -> Self {
+        Self { kind: "txn".into(), account: s.account_id.clone(), id: s.id.clone() }
+    }
+}
+
 /// 一筆扣款紀錄
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Payment {
@@ -136,6 +151,9 @@ pub struct Sub {
     /// 看到的扣款(新的在後)
     #[serde(default)]
     pub history: Vec<Payment>,
+    /// 最近一次的來源(打開來看)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
     /// 價格變動的說明(例如「390 → 420」), 使用者看過後清掉
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub changed: String,
@@ -167,6 +185,9 @@ pub struct Candidate {
     /// 依據: 每次的日期、金額; 或是哪封信
     #[serde(default)]
     pub evidence: String,
+    /// 最近一次的來源(打開來看)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
 }
 
 /// 新增或修改(沒給的欄位不變)
@@ -186,6 +207,8 @@ pub struct Edit {
     pub matcher: Option<String>,
     /// 清掉價格變動的提示
     pub seen_change: Option<bool>,
+    /// 新增時: 建議的來源(打開來看)
+    pub link: Option<Link>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -287,6 +310,7 @@ pub fn detect(spends: &[Spend], today: NaiveDate) -> Vec<Candidate> {
             category: latest.category.clone(),
             count: v.len(),
             evidence,
+            link: Some(Link::txn(latest)),
         });
     }
     out
@@ -443,6 +467,13 @@ impl Shared {
                     let mut mine: Vec<&Spend> =
                         spends.iter().filter(|x| x.cur == s.cur && key_of(&x.desc) == s.matcher).collect();
                     mine.sort_by(|a, b| a.date.cmp(&b.date));
+                    // 舊版加入的沒有來源: 補上最近一筆
+                    if s.link.is_none()
+                        && let Some(p) = mine.last()
+                    {
+                        s.link = Some(Link::txn(p));
+                        any = true;
+                    }
                     for p in mine {
                         if s.history.iter().any(|h| h.date == p.date) {
                             continue;
@@ -453,6 +484,7 @@ impl Shared {
                         s.history.sort_by(|a, b| a.date.cmp(&b.date));
                         any = true;
                         if newest {
+                            s.link = Some(Link::txn(p));
                             if (p.amount - s.amount).abs() > s.amount.max(1.0) * 0.01 {
                                 s.changed = format!("{} → {}", fmt_money(s.amount), fmt_money(p.amount));
                                 changes.push(format!("subs: {} 金額變了: {}", s.name, s.changed));
@@ -601,6 +633,7 @@ impl Shared {
             matcher: e.matcher.clone().map(|m| key_of(&m)).unwrap_or_default(),
             cancelled: false,
             history: Vec::new(),
+            link: e.link.clone().filter(|l| l.kind == "txn" || l.kind == "mail"),
             changed: String::new(),
             created: t,
             updated: t,
@@ -879,6 +912,7 @@ mod tests {
     fn sp(date: &str, amount: f64, desc: &str) -> Spend {
         Spend {
             id: date.into(),
+            account_id: "c1".into(),
             account: "玉山卡".into(),
             cur: "TWD".into(),
             date: date.into(),
@@ -945,6 +979,7 @@ mod tests {
         assert_eq!(a.history.len(), 2);
         assert_eq!((a.amount, a.next.as_str()), (420.0, "2027-01-05"));
         assert_eq!(a.changed, "390 → 420");
+        assert_eq!(a.link.as_ref().map(|l| l.id.as_str()), Some("2026-12-05"));
         // 手動的: 過了扣款日往後推
         let m = s
             .create(Edit {

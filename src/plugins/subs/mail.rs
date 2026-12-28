@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Candidate, Shared, add_cycle, key_of, parse_cycle, parse_date};
+use super::{Candidate, Link, Shared, add_cycle, key_of, parse_cycle, parse_date};
 use crate::plugins::mail::imap::{Job, Out};
 
 /// 預設的搜尋條件: 近兩年可能是訂閱、續約、帳單的信(不含促銷)
@@ -34,13 +34,16 @@ pub struct MailScan {
 }
 
 struct Mail {
+    /// 郵件帳號、Gmail 信件 id(打開那封信用)
+    account: String,
+    id: String,
     subject: String,
     from: String,
     date: String,
     text: String,
 }
 
-fn parse(ts: i64, raw: &[u8]) -> Option<Mail> {
+fn parse(account: &str, id: u64, ts: i64, raw: &[u8]) -> Option<Mail> {
     let m = mail_parser::MessageParser::default().parse(raw)?;
     let subject = m.subject().unwrap_or("").trim().to_string();
     let from = m
@@ -58,7 +61,7 @@ fn parse(ts: i64, raw: &[u8]) -> Option<Mail> {
     let date = chrono::DateTime::from_timestamp(ts, 0)
         .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
         .unwrap_or_default();
-    Some(Mail { subject, from, date, text })
+    Some(Mail { account: account.to_string(), id: id.to_string(), subject, from, date, text })
 }
 
 fn prompt(mails: &[&Mail]) -> String {
@@ -114,6 +117,7 @@ fn candidate(m: &Mail, v: &Value) -> Option<Candidate> {
         category: v["category"].as_str().unwrap_or("").chars().take(30).collect(),
         count: 1,
         evidence: format!("{}({}, {})", m.subject, m.from, m.date).chars().take(200).collect(),
+        link: (!m.id.is_empty()).then(|| Link { kind: "mail".into(), account: m.account.clone(), id: m.id.clone() }),
     })
 }
 
@@ -214,7 +218,7 @@ impl Shared {
                 let Out::Raws(raws) = rt.block_on(mail.request(&account, Job::Peek { ids: chunk.to_vec() }))? else {
                     return Err("回應格式不對".into());
                 };
-                let mails: Vec<Mail> = raws.iter().filter_map(|(_, ts, raw)| parse(*ts, raw)).collect();
+                let mails: Vec<Mail> = raws.iter().filter_map(|(id, ts, raw)| parse(&account, *id, *ts, raw)).collect();
                 match self.scan_chunk(ai, &mails) {
                     Ok(n) => {
                         fails = 0;
@@ -314,14 +318,21 @@ mod tests {
 
     #[test]
     fn reads_ai_answer_and_keeps_latest() {
-        let m =
-            Mail { subject: "您的收據".into(), from: "Apple".into(), date: "2026-12-01".into(), text: "x".into() };
+        let m = Mail {
+            account: "me".into(),
+            id: "42".into(),
+            subject: "您的收據".into(),
+            from: "Apple".into(),
+            date: "2026-12-01".into(),
+            text: "x".into(),
+        };
         let c = candidate(&m, &json!({"name": "iCloud+ 200GB", "amount": "90", "currency": "twd", "cycle": "每月"}))
             .unwrap();
         assert_eq!(
             (c.key.as_str(), c.amount, c.cur.as_str(), c.next.as_str()),
             ("icloudgb", 90.0, "TWD", "2027-01-01")
         );
+        assert_eq!(c.link.as_ref().map(|l| (l.kind.as_str(), l.id.as_str())), Some(("mail", "42")));
         assert!(candidate(&m, &json!({"name": "x", "amount": 0})).is_none());
         let s = Shared::build(std::path::PathBuf::new(), None, None, None);
         let mut older = c.clone();

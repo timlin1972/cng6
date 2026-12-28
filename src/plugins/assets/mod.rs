@@ -115,6 +115,8 @@ pub struct Txn {
 #[derive(Debug, Clone, Serialize)]
 pub struct Spend {
     pub id: String,
+    /// 帳戶 id(打開資產 App 用)
+    pub account_id: String,
     /// 帳戶名稱
     pub account: String,
     pub cur: String,
@@ -683,6 +685,7 @@ impl Shared {
                 let a = st.accounts.iter().find(|a| a.id == t.account && (a.kind == "bank" || a.kind == "card"))?;
                 Some(Spend {
                     id: t.id.clone(),
+                    account_id: a.id.clone(),
                     account: a.name.clone(),
                     cur: t.cur.clone(),
                     date: t.date.clone(),

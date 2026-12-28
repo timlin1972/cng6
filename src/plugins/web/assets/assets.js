@@ -1431,9 +1431,32 @@ const AssetsApp = (() => {
       paintList();
     };
 
-    load().catch((e) => toast(e.message, false));
+    // 別的 App(例如訂閱)要打開某一筆交易: 切到那個帳戶, 清掉篩選, 捲到那筆並閃一下
+    async function openRequested(req) {
+      if (!req || closed) return;
+      window.AssetsOpenRequest = null;
+      if (!data) return;
+      if (!data.accounts.some((a) => a.id === req.account)) return toast("找不到這個帳戶(可能已經刪除)", false);
+      for (const s of [".at-search", ".at-fcat", ".at-fcur"]) {
+        const el = $(s);
+        if (el) el.value = "";
+      }
+      await select(req.account);
+      const row = req.txn && root.querySelector(`.at-t[data-id="${CSS.escape(req.txn)}"]`);
+      if (!row) return req.txn && toast("找不到這筆交易(可能已經刪除)", false);
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      row.classList.add("flash");
+      setTimeout(() => row.classList.remove("flash"), 1500);
+    }
+    const onOpen = (e) => openRequested(e.detail);
+    window.addEventListener("cng6-assets-open", onOpen);
+
+    load()
+      .then(() => openRequested(window.AssetsOpenRequest))
+      .catch((e) => toast(e.message, false));
     return () => {
       closed = true;
+      window.removeEventListener("cng6-assets-open", onOpen);
       if (layer) layer.remove();
     };
   }

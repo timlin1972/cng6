@@ -19,6 +19,25 @@ const SubsApp = (() => {
   const amt = (cur, n) => (cur === "TWD" ? `NT$${money(n)}` : `${cur} ${money(n)}`);
   const when = (days) => (days == null ? "" : days === 0 ? "今天" : days === 1 ? "明天" : days < 0 ? `${-days} 天前` : `${days} 天後`);
 
+  /** 打開來源: 資產的那筆交易, 或那封信 */
+  function openLink(l) {
+    if (!l) return;
+    if (l.kind === "mail") return openMail(l.account, l.id);
+    window.AssetsOpenRequest = { account: l.account, txn: l.id };
+    window.dispatchEvent(new CustomEvent("cng6-assets-open", { detail: window.AssetsOpenRequest }));
+    openAppByName("assets");
+  }
+  function linkButton(l, cls = "sb-btn small") {
+    const b = h("button", `${cls} sb-open`, l.kind === "mail" ? "✉ 看信" : "看交易");
+    b.type = "button";
+    b.title = l.kind === "mail" ? "打開最近的那封信" : "在資產打開最近的那筆交易";
+    b.onclick = (e) => {
+      e.stopPropagation();
+      openLink(l);
+    };
+    return b;
+  }
+
   function mount(el, { device = "pc" } = {}) {
     let data = null;
     let closed = false;
@@ -65,8 +84,9 @@ const SubsApp = (() => {
     }
 
     function subRow(v) {
-      const row = h("button", "sb-row");
-      row.type = "button";
+      const row = h("div", "sb-row click");
+      row.tabIndex = 0;
+      row.onkeydown = (e) => e.key === "Enter" && e.target === row && openEditor(v);
       if (v.cancelled) row.classList.add("cancelled");
       const main = h("div", "sb-main");
       const name = h("div", "sb-name", v.name);
@@ -81,6 +101,7 @@ const SubsApp = (() => {
       else if (v.cycle !== "monthly" && v.monthly_twd != null) sub.push(`每月 ≈ NT$${money(Math.round(v.monthly_twd))}`);
       if (v.next && !v.cancelled) sub.push(`${v.next.slice(5).replace("-", "/")} ${when(v.days)}`);
       right.append(h("div", "sb-meta", sub.join(" · ")));
+      if (v.link) right.append(linkButton(v.link, "sb-link"));
       row.append(main, right);
       row.onclick = () => openEditor(v);
       return row;
@@ -109,6 +130,7 @@ const SubsApp = (() => {
             account: c.account,
             source: c.source,
             matcher: c.source === "assets" ? c.key : undefined,
+            link: c.link || undefined,
           });
           toast(`加入了 ${c.name}`);
           load();
@@ -125,6 +147,7 @@ const SubsApp = (() => {
           toast(e.message, false);
         }
       };
+      if (c.link) btns.append(linkButton(c.link));
       btns.append(add, no);
       right.append(btns);
       row.append(main, right);
@@ -235,6 +258,11 @@ const SubsApp = (() => {
         hist.append(h("div", "sb-meta", `資產裡的扣款 ${v.history.length} 筆`));
         for (const p of [...v.history].reverse().slice(0, 12)) hist.append(h("div", "sb-hist-row", `${p.date}  ${amt(v.cur, p.amount)}`));
         box.append(hist);
+      }
+      if (v.link) {
+        const r = h("div", "sb-dialog-src");
+        r.append(h("span", "sb-meta", v.link.kind === "mail" ? "來源: 郵件" : "來源: 資產的交易"), linkButton(v.link));
+        box.append(r);
       }
       const btns = h("div", "sb-dialog-btns");
       if (!isNew) {

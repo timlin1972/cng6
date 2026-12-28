@@ -204,11 +204,11 @@
   text-align: left;
 }
 
-button.sb-row {
+.sb-row.click {
   cursor: pointer;
 }
 
-button.sb-row:hover {
+.sb-row.click:hover {
   background: var(--sb-card);
 }
 
@@ -436,4 +436,24 @@ button.sb-row:hover {
 
 .sb-root[data-device="mobile"] .sb-actions .sb-btn {
   flex: 1;
+}
+
+.sb-root .sb-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sb-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sb-root .sb-link:hover {
+  text-decoration: underline;
+}
+
+.sb-dialog-src {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
 }
