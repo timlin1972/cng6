@@ -44,7 +44,7 @@ const AiApp = (() => {
     s = esc(s)
       // 相簿的照片(找照片的工具給的 ![說明](/photos/thumb?…)): 顯示縮圖, 點了打開照片
       .replace(/!\[([^\]\n]*)\]\((\/photos\/thumb\?[^\s)]+)\)/g, (_, alt, u) => `<img class="ai-photo" src="${u}" alt="${alt}" title="${alt}" loading="lazy">`)
-      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`)
+      .replace(/\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`)
       .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)
       .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
       .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>")

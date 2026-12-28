@@ -111,6 +111,19 @@ pub struct Txn {
 }
 
 /// 對帳點: 某天結束時的餘額(截圖頁首的目前餘額, 或手動輸入)
+/// 一筆支出(給訂閱用; 金額是正的)
+#[derive(Debug, Clone, Serialize)]
+pub struct Spend {
+    pub id: String,
+    /// 帳戶名稱
+    pub account: String,
+    pub cur: String,
+    pub date: String,
+    pub amount: f64,
+    pub desc: String,
+    pub category: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Checkpoint {
     pub id: String,
@@ -655,6 +668,38 @@ impl Shared {
             quote_error,
             market_open: quotes::market_open(),
         }
+    }
+
+    /// 銀行帳戶和信用卡的支出(給訂閱找固定扣款用): 不含轉帳、換匯、信用卡繳款這類搬錢的
+    pub fn spends(&self) -> Vec<Spend> {
+        let st = self.0.store.lock().unwrap();
+        let moving: Vec<&str> = st.categories.iter().filter(|c| c.kind != "out").map(|c| c.name.as_str()).collect();
+        st.txns
+            .iter()
+            .filter(|t| {
+                t.amount < 0.0 && t.link.is_empty() && t.xfer.is_empty() && !moving.contains(&t.category.as_str())
+            })
+            .filter_map(|t| {
+                let a = st.accounts.iter().find(|a| a.id == t.account && (a.kind == "bank" || a.kind == "card"))?;
+                Some(Spend {
+                    id: t.id.clone(),
+                    account: a.name.clone(),
+                    cur: t.cur.clone(),
+                    date: t.date.clone(),
+                    amount: -t.amount,
+                    desc: if t.desc.trim().is_empty() { t.note.clone() } else { t.desc.clone() },
+                    category: t.category.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// 1 單位外幣是多少台幣(台幣是 1; 沒有匯率時 None)
+    pub fn twd_rate(&self, cur: &str) -> Option<f64> {
+        if cur.eq_ignore_ascii_case("TWD") || cur.is_empty() {
+            return Some(1.0);
+        }
+        self.0.fx.get().rates.get(&cur.to_uppercase()).copied()
     }
 
     /// 一個帳戶的交易(依時間先後, 每個幣別分開算)與對帳點

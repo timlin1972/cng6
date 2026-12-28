@@ -154,6 +154,7 @@ pub struct Services {
     pub oldplace: crate::plugins::oldplace::Shared,
     pub english: crate::plugins::english::Shared,
     pub assets: crate::plugins::assets::Shared,
+    pub subs: crate::plugins::subs::Shared,
     pub claude: crate::plugins::claude::Shared,
 }
 
@@ -498,6 +499,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(super::oldplace_api::router(state.services.oldplace.clone(), state.services.ai.clone()))
         .merge(super::english_api::router(state.services.english.clone(), state.services.ai.clone()))
         .merge(super::assets_api::router(state.services.assets.clone(), state.services.ai.clone()))
+        .merge(super::subs_api::router(state.services.subs.clone(), state.services.ai.clone()))
         .merge(books)
         .merge(files)
 }
