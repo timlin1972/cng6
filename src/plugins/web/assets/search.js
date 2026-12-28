@@ -22,6 +22,7 @@ const GlobalSearch = (() => {
 
   const mobile = () => !!window.MobileNav;
 
+  const CORE_APPS = ["settings", "cli"];
   function openApp(name) {
     if (window.DeskNav) window.DeskNav.openApp(name);
     else if (window.MobileNav) window.MobileNav.openApp(name);
@@ -157,7 +158,8 @@ const GlobalSearch = (() => {
       const match = ZhFold.matcher(q);
       if (!match) return [];
       const items = Apps.list
-        .filter((a) => a.title && (a.view || a.card) && match(a.title, a.name))
+        // 設定、CLI 是內建的頁面(沒有 view / card), 也要找得到
+        .filter((a) => a.title && (a.view || a.card || CORE_APPS.includes(a.name)) && match(a.title, a.name))
         .map((a) => ({ title: a.title, sub: "App", key: a.name, icon: a.icon, color: a.color }));
       return items.length ? [{ kind: "app", label: "App", total: items.length, items }] : [];
     }

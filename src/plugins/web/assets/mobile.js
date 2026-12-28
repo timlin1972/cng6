@@ -305,6 +305,7 @@
     ["none", "不動作"],
     ["exit", "回到一般畫面"],
     ["carrier", "手機條碼"],
+    ["search", "搜尋"],
     ["play", "音樂播放 / 暫停"],
     ["next", "下一首"],
   ];
@@ -474,12 +475,22 @@
   // 有自己的分頁就切過去, 沒有就從總覽打開
   window.MobileNav = {
     openApp(name) {
+      // 從總覽面板上(例如搜尋)打開: 先離開面板, 不然被蓋住
+      stacks.overview[0]?.setDash?.(false);
       if (tabIds.includes(name)) {
         if (stacks[name]) {
           tab = name;
           while (stacks[tab].length > 1) pop();
           show();
         } else selectTab(name);
+        return;
+      }
+      // 設定、指令不在底部分頁時: 從總覽打開
+      if (CORE[name]) {
+        tab = "overview";
+        while (stacks.overview.length > 1) pop();
+        show();
+        push("overview", rootPage(name));
         return;
       }
       const app = Apps.find(name);
@@ -531,6 +542,8 @@
             if (kind === "hold" && a !== "none") navigator.vibrate?.(20);
             if (a === "exit") setDash(false);
             else if (a === "carrier") openCarrier();
+            // 搜尋蓋在面板上面; 取消就留在面板, 打開結果時 MobileNav.openApp 會先離開面板
+            else if (a === "search") GlobalSearch.open();
             else if (a === "play") P?.toggle();
             else if (a === "next") P?.next();
             else if (a.startsWith("app:")) {
