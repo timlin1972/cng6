@@ -64,8 +64,10 @@ const DESKTOP_CSS: &str = concat!(
     "\n",
     include_str!("assets/desktop-beauty.css")
 );
-// 桌面: 視窗、Dock、選單列(desktop.js)、桌面圖示(desktop-icons.js)和「關於 cng6」(about.js)
+// 桌面: 群組圖示庫(desktop-group-icons.js)、視窗、Dock、選單列(desktop.js)、桌面圖示(desktop-icons.js)和「關於 cng6」(about.js)
 const DESKTOP_JS: &str = concat!(
+    include_str!("assets/desktop-group-icons.js"),
+    "\n",
     include_str!("assets/desktop.js"),
     "\n",
     include_str!("assets/desktop-icons.js"),

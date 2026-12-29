@@ -726,12 +726,107 @@ function ordered(apps, gs) {
   return items.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x.key) - rank(b.x.key) || a.i - b.i).map((e) => e.x);
 }
 
-/** 群組的圖示: 前四個 App 的小圖示排成 2×2 */
+/** 群組的圖示: 依名稱挑的圖示(g.icon); 沒有(使用者選「App 小圖」)就是前四個 App 的小圖示排成 2×2 */
 function groupIcon(g) {
+  if (g.icon && GROUP_ICONS[g.icon.name]) return glyphIcon(g.icon.name, g.icon.color, "app-icon dock-group-glyph");
   const el = document.createElement("span");
   el.className = "app-icon dock-group-icon";
   for (const a of groupApps(g).slice(0, 4)) el.appendChild(Apps.icon(a.icon, a.color, "dg-mini"));
   return el;
+}
+
+// ---- 群組圖示: 從內建的圖示庫(desktop-group-icons.js, Lucide)依群組名稱挑 ----
+// g.icon = { name, color, auto }: auto = 自動挑的(改名稱會重挑); 自己挑過就不動; null = 用 App 小圖
+// 先用中文關鍵字比對(馬上有), 再問 AI(有設定的話)挑更合適的; AI 回 5 個候選, 「換一個」輪流換
+const GI_COLORS = Object.keys(Apps.COLORS);
+
+function glyphIcon(name, color, cls) {
+  const el = document.createElement("span");
+  el.className = cls;
+  const [a, b] = Apps.COLORS[color] || Apps.COLORS.gray;
+  el.style.background = `linear-gradient(180deg, ${a}, ${b})`;
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${GROUP_ICONS[name]?.[0] || ""}</svg>`;
+  return el;
+}
+
+/** 名稱(中文或英文)跟圖示關鍵字比對, 分數高的在前 */
+function guessIcons(text) {
+  const q = text.trim().toLowerCase();
+  if (!q) return [];
+  const words = q.split(/[\s,，、/]+/).filter((w) => w.length >= 2);
+  const scored = [];
+  for (const [name, [, zh, tags]] of Object.entries(GROUP_ICONS)) {
+    let score = 0;
+    for (const k of zh.split(" ")) {
+      if (q.includes(k.toLowerCase())) score += k.length * 3;
+      else if (q.length >= 2 && k.includes(q)) score += q.length;
+    }
+    for (const w of words) {
+      if (name === w || name.split("-").includes(w)) score += 6;
+      else if (/^[a-z]/.test(w) && ` ${tags} `.includes(` ${w} `)) score += 3;
+    }
+    if (score) scored.push([score, name]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+}
+
+/** 沒有 AI 時的底色: 同一個名稱固定同一個顏色 */
+function nameColor(text) {
+  let h = 0;
+  for (const c of text) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  const pick = GI_COLORS.filter((c) => c !== "gray" && c !== "dark");
+  return pick[h % pick.length];
+}
+
+/** 請 AI 從圖示庫挑: { icons: [最合適的在前], color } */
+async function aiIcons(name, apps) {
+  const prompt = [
+    "為桌面 Dock 上的一個 App 群組挑圖示。",
+    `群組名稱:「${name}」`,
+    apps.length ? `群組裡的 App: ${apps.join("、")}` : "",
+    "依名稱的意思(App 只是參考), 從下面的圖示名稱挑 5 個最能代表這個群組的, 最合適的放第一個; 再從底色挑一個適合的。只能用清單裡的名稱。",
+    `圖示: ${Object.keys(GROUP_ICONS).join(", ")}`,
+    `底色: ${GI_COLORS.join(", ")}`,
+    '回傳 JSON: {"icons": ["..."], "color": "..."}',
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const r = await fetch("/api/ai/json", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ parts: [{ text: prompt }] }),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  const v = await r.json();
+  const icons = (Array.isArray(v.icons) ? v.icons : []).filter((n) => typeof n === "string" && GROUP_ICONS[n]);
+  if (!icons.length) throw new Error("AI 沒有挑到圖示");
+  return { icons: [...new Set(icons)], color: GI_COLORS.includes(v.color) ? v.color : null };
+}
+
+/** 依名稱自動挑(先關鍵字, 再 AI); onChange(icon, cands, busy) 每次有結果就呼叫 */
+async function autoIcon(name, apps, onChange) {
+  const cands = guessIcons(name);
+  const color = nameColor(name);
+  onChange({ name: cands[0] || "folder", color, auto: true }, cands, true);
+  try {
+    const ai = await aiIcons(name, apps);
+    const all = [...ai.icons, ...cands.filter((c) => !ai.icons.includes(c))];
+    onChange({ name: all[0], color: ai.color || color, auto: true }, all, false);
+  } catch {
+    onChange(null, cands, false);
+  }
+}
+
+/** 以前建的群組還沒有圖示: 依名稱挑一次(App 清單讀到之後) */
+function iconOldGroups() {
+  for (const g of groups.filter((g) => g.icon === undefined)) {
+    autoIcon(g.name, groupApps(g).map((a) => a.title), (icon) => {
+      if (!icon || (g.icon && !g.icon.auto)) return;
+      g.icon = icon;
+      saveGroups();
+      buildDock();
+    });
+  }
 }
 
 function buildDock() {
@@ -1156,7 +1251,24 @@ function editGroup(g) {
   box.innerHTML = `
     <div class="dge-card" role="dialog" aria-label="${isNew ? "新增群組" : "編輯群組"}">
       <h3>${isNew ? "新增群組" : "編輯群組"}</h3>
-      <input class="lp-search dge-name" placeholder="群組名稱, 例如「家裡」「工作」" maxlength="30">
+      <div class="dge-head">
+        <button type="button" class="dge-icon" title="換一個圖示"></button>
+        <div class="dge-head-main">
+          <input class="lp-search dge-name" placeholder="群組名稱, 例如「家裡」「工作」" maxlength="30">
+          <div class="dge-icon-bar">
+            <span class="dge-icon-note"></span>
+            <button type="button" class="dge-ib dge-next">換一個</button>
+            <button type="button" class="dge-ib dge-pick">挑圖示…</button>
+            <button type="button" class="dge-ib dge-mini">App 小圖</button>
+            <button type="button" class="dge-ib dge-auto">依名稱自動</button>
+          </div>
+        </div>
+      </div>
+      <div class="dge-picker" hidden>
+        <input class="lp-search dge-psearch" placeholder="搜尋圖示(中文或英文)">
+        <div class="dge-colors"></div>
+        <div class="dge-pgrid"></div>
+      </div>
       <label class="dge-check"><input type="checkbox" class="dge-dock"> 放在 Dock 上</label>
       <label class="dge-check"><input type="checkbox" class="dge-solo"> 群組裡的 App 不另外放在 Dock(執行中的還是會出現)</label>
       <div class="dge-sub">點選要放進群組的 App(<span class="dge-n"></span>)</div>
@@ -1180,6 +1292,122 @@ function editGroup(g) {
   };
   $(".dge-dock").onchange = syncSolo;
   syncSolo();
+
+  // ---- 圖示 ----
+  let cands = []; // 自動挑的候選(「換一個」輪流)
+  let busy = false;
+  let reqId = 0;
+  let saved = false; // 按了建立 / 儲存: 之後 AI 才回來的結果直接存
+  let autoFor = draft.icon?.auto ? draft.name : null; // 自動圖示是依哪個名稱挑的
+  let nameTimer = 0;
+  const appTitles = () => draft.apps.map((id) => APPS.find((a) => a.id === id)?.title).filter(Boolean);
+  const paintIcon = () => {
+    const ic = draft.icon;
+    $(".dge-icon").replaceChildren(groupIcon({ ...draft, icon: ic && GROUP_ICONS[ic.name] ? ic : null }));
+    $(".dge-icon-note").textContent =
+      ic === null ? "用 App 小圖" : busy ? "AI 挑選中…" : !ic ? "輸入名稱後自動挑選圖示" : ic.auto ? "依名稱自動挑選" : "自己挑的";
+    $(".dge-auto").hidden = !!(ic && ic.auto) || (ic === undefined);
+    $(".dge-mini").hidden = ic === null;
+    $(".dge-next").hidden = ic === null;
+    if (!$(".dge-picker").hidden) paintPicker();
+  };
+  const runAuto = () => {
+    const text = name.value.trim();
+    const id = ++reqId;
+    if (!text) {
+      cands = [];
+      busy = false;
+      draft.icon = undefined;
+      paintIcon();
+      return;
+    }
+    autoFor = text;
+    autoIcon(text, appTitles(), (icon, list, b) => {
+      if (id !== reqId || (draft.icon && !draft.icon.auto) || draft.icon === null) return;
+      cands = list;
+      busy = b;
+      if (icon) draft.icon = icon;
+      paintIcon();
+      if (saved && icon) {
+        saveGroups();
+        buildDock();
+      }
+    });
+  };
+  name.addEventListener("input", () => {
+    name.classList.remove("bad");
+    if (draft.icon === undefined || draft.icon?.auto) {
+      clearTimeout(nameTimer);
+      nameTimer = setTimeout(runAuto, 600);
+    }
+  });
+  const next = () => {
+    const cur = draft.icon?.name;
+    let list = cands.length ? cands : guessIcons(name.value);
+    if (list.length < 2) list = [...list, ...Object.keys(GROUP_ICONS).filter((n) => !list.includes(n))];
+    const i = list.indexOf(cur);
+    draft.icon = { name: list[(i + 1) % list.length], color: draft.icon?.color || nameColor(name.value), auto: false };
+    paintIcon();
+  };
+  $(".dge-icon").onclick = next;
+  $(".dge-next").onclick = next;
+  $(".dge-mini").onclick = () => {
+    reqId++;
+    busy = false;
+    draft.icon = null;
+    paintIcon();
+  };
+  $(".dge-auto").onclick = () => {
+    draft.icon = undefined;
+    runAuto();
+  };
+  $(".dge-pick").onclick = () => {
+    const p = $(".dge-picker");
+    p.hidden = !p.hidden;
+    if (!p.hidden) {
+      paintPicker();
+      $(".dge-psearch").focus();
+    }
+  };
+  const paintPicker = () => {
+    const color = draft.icon?.color || nameColor(name.value);
+    const colors = $(".dge-colors");
+    colors.replaceChildren();
+    for (const c of GI_COLORS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "dge-color" + (c === color ? " on" : "");
+      b.title = c;
+      const [x, y] = Apps.COLORS[c];
+      b.style.background = `linear-gradient(180deg, ${x}, ${y})`;
+      b.onclick = () => {
+        draft.icon = { name: draft.icon?.name || cands[0] || "folder", color: c, auto: false };
+        paintIcon();
+      };
+      colors.appendChild(b);
+    }
+    const q = $(".dge-psearch").value.trim();
+    const names = q ? guessIcons(q) : [...new Set([...cands, ...Object.keys(GROUP_ICONS)])];
+    const grid = $(".dge-pgrid");
+    grid.replaceChildren();
+    for (const n of names) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "dge-pi" + (draft.icon?.name === n ? " on" : "");
+      b.title = `${n}: ${GROUP_ICONS[n][1]}`;
+      b.appendChild(glyphIcon(n, color, "dge-pglyph"));
+      b.onclick = () => {
+        reqId++;
+        busy = false;
+        draft.icon = { name: n, color, auto: false };
+        paintIcon();
+      };
+      grid.appendChild(b);
+    }
+    if (!names.length) grid.innerHTML = `<div class="lp-empty">找不到, 換個說法試試(例如「錢」「旅行」「music」)</div>`;
+  };
+  $(".dge-psearch").addEventListener("input", paintPicker);
+  paintIcon();
   const paint = () => {
     const grid = $(".dge-grid");
     grid.replaceChildren();
@@ -1205,7 +1433,11 @@ function editGroup(g) {
     $(".dge-n").textContent = draft.apps.length ? `已選 ${draft.apps.length} 個` : "還沒選";
   };
   paint();
-  const close = () => box.remove();
+  const close = () => {
+    clearTimeout(nameTimer);
+    if (!saved) reqId++; // 取消了: 還在問的 AI 結果不要了
+    box.remove();
+  };
   $(".dge-cancel").onclick = close;
   box.addEventListener("pointerdown", (e) => {
     if (e.target === box) close();
@@ -1225,6 +1457,9 @@ function editGroup(g) {
     }
     draft.dock = $(".dge-dock").checked;
     draft.solo = $(".dge-solo").checked;
+    saved = true;
+    // 名稱剛打完就按建立(還沒挑): 先用關鍵字的, AI 的結果回來再換(runAuto 會存)
+    if (draft.icon === undefined || (draft.icon.auto && autoFor !== draft.name)) runAuto();
     const i = groups.findIndex((x) => x.id === draft.id);
     if (i >= 0) groups[i] = draft;
     else groups.push(draft);
@@ -1271,6 +1506,7 @@ Apps.load()
   .then((list) => {
     APPS = buildApps(list);
     buildDock();
+    iconOldGroups();
   })
   .catch(() => {
     /* 讀不到 plugin 清單時只有 CLI 與設定 */

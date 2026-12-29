@@ -1388,6 +1388,149 @@ body.dragging * {
 
 .dge-name {
   flex: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* 群組圖示: 名稱左邊的大圖示(點一下換一個), 下面一排按鈕 */
+.dge-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.dge-head-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dge-icon {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.dge-icon .app-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 15px;
+}
+
+.dge-icon .dock-group-glyph svg {
+  width: 58%;
+  height: 58%;
+}
+
+.dge-icon .dock-group-icon {
+  padding: 9px;
+  gap: 5px;
+}
+
+.dge-icon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.dge-icon-note {
+  margin-right: auto;
+  color: var(--text-dim);
+}
+
+.dge-ib {
+  padding: 3px 9px;
+  border: 1px solid var(--dock-border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dge-ib:hover {
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.dge-ib[hidden] {
+  display: none;
+}
+
+.dge-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--dock-border);
+  border-radius: 12px;
+}
+
+.dge-picker[hidden] {
+  display: none;
+}
+
+.dge-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dge-color {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.dge-color.on {
+  border-color: var(--text);
+}
+
+.dge-pgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.dge-pi {
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+}
+
+.dge-pi.on {
+  border-color: var(--accent);
+}
+
+.dge-pglyph {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
+.dge-pglyph svg {
+  width: 20px;
+  height: 20px;
 }
 
 .dge-name.bad {
