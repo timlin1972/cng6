@@ -25,12 +25,14 @@ use crate::webui::{Card, WebMeta};
 
 pub mod card;
 pub mod fx;
+pub mod names;
 pub mod quotes;
 pub mod report;
 pub mod scan;
 pub mod stock;
 pub mod stock_scan;
 pub mod transfer;
+pub mod watch;
 
 const FILE: &str = crate::data_path!("assets.json");
 /// 金額差多少以內算相同
@@ -162,6 +164,12 @@ struct Store {
     /// 證券帳戶的買賣
     #[serde(default)]
     trades: Vec<stock::Trade>,
+    /// 自選股與到價提醒
+    #[serde(default)]
+    watch: Vec<watch::Watch>,
+    /// 自選股的群組(分頁)
+    #[serde(default)]
+    watch_groups: Vec<watch::Group>,
 }
 
 pub fn default_categories() -> Vec<Category> {
@@ -558,6 +566,8 @@ struct Inner {
     version: AtomicU64,
     fx: fx::Fx,
     quotes: quotes::Quotes,
+    /// 股票代號與名稱(自選股用名稱找)
+    names: names::Names,
     ai: crate::plugins::ai::Shared,
 }
 
@@ -576,6 +586,7 @@ impl Shared {
             version: AtomicU64::new(1),
             fx: fx::Fx::new(),
             quotes: quotes::Quotes::new(),
+            names: names::Names::new(),
             ai,
         }));
         // 背景抓到新報價: 版本加一, 網頁就會重新讀
@@ -621,6 +632,7 @@ impl Shared {
         let fx_path = path.with_file_name("assets-fx.json");
         self.0.fx.set_file(fx_path);
         self.0.quotes.set_file(path.with_file_name("assets-stock.json"));
+        self.0.names.set_file(path.with_file_name("assets-stock-names.json"));
         self.bump();
     }
 
@@ -653,7 +665,8 @@ impl Shared {
     pub fn overview(&self) -> Overview {
         let fx = self.0.fx.get();
         let st = self.0.store.lock().unwrap();
-        let (q, quote_error, quotes_pending) = self.0.quotes.get(&stock::held_codes(&st));
+        // 持有的和自選的一起抓(快取的新舊是一起算的)
+        let (q, quote_error, quotes_pending) = self.0.quotes.get(&watch::quote_codes(&st));
         let accounts: Vec<AccountView> = st.accounts.iter().map(|a| account_view(&st, a, &fx.rates, &q)).collect();
         let total = accounts.iter().map(|a| a.twd).sum::<f64>();
         let missing = accounts.iter().any(|a| a.missing_rate);

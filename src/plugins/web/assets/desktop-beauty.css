@@ -557,3 +557,180 @@ body.bt-zen {
   border-style: dashed;
   color: var(--set-text-2, #666);
 }
+
+/* 自選股小工具: 漲紅跌綠 */
+.bw-stocks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bw-stocks {
+  max-width: 330px;
+}
+
+.bw-stock {
+  gap: 8px;
+}
+
+.bw-stock .bw-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 成交、漲跌、幅度: 字一樣大, 固定欄寬, 靠右 */
+.bw-stock .bw-sn {
+  flex: none;
+  width: 58px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bw-stock .bw-sn:nth-of-type(2) {
+  width: 72px;
+}
+
+.bw-stock .up {
+  color: #e5263b;
+}
+
+.bw-stock .down {
+  color: #12a150;
+}
+
+/* ---- 小工具的外框: 收合、關閉、改大小(游標移上去才出現) ---- */
+.bw {
+  display: flex;
+  flex-direction: column;
+}
+
+.bw.sized {
+  max-width: none;
+  min-width: 0;
+}
+
+.bw-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.bw.sized .bw-body {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  container-type: inline-size;
+}
+
+/* 拉大的時鐘: 字跟著變大 */
+.bw-clock.sized .bw-time {
+  font-size: clamp(28px, 26cqw, 200px);
+  line-height: 1.05;
+}
+
+.bw-clock.sized .bw-date {
+  font-size: clamp(12px, 6cqw, 40px);
+}
+
+.bw-cap {
+  display: none;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bw.mini {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.bw.mini .bw-cap {
+  display: block;
+}
+
+.bw.mini .bw-body {
+  display: none;
+}
+
+.bw-btn {
+  position: absolute;
+  top: -8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 50%;
+  background: rgba(250, 250, 252, 0.95);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  color: #333;
+  font: 600 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.bw-tog {
+  left: -8px;
+}
+
+.bw-close {
+  right: -8px;
+  font-size: 15px;
+}
+
+.bw-btn:hover {
+  background: #fff;
+}
+
+.bw-close:hover {
+  background: #e5484d;
+  color: #fff;
+}
+
+.bw-resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 0 0 14px 0;
+  background: linear-gradient(135deg, transparent 50%, rgba(0, 0, 0, 0.28) 50%, rgba(0, 0, 0, 0.28) 58%, transparent 58%, transparent 70%, rgba(0, 0, 0, 0.28) 70%, rgba(0, 0, 0, 0.28) 78%, transparent 78%);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.bw:hover .bw-btn,
+.bw:hover .bw-resize,
+.bw:focus-within .bw-btn,
+.bw.resizing .bw-resize {
+  opacity: 1;
+}
+
+.bw.mini .bw-resize {
+  cursor: ew-resize;
+}
+
+.bw.resizing {
+  transition: none;
+}
+
+:root[data-theme="dark"] .bw-btn {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: rgba(50, 50, 56, 0.95);
+  color: #eee;
+}
+
+:root[data-theme="dark"] .bw-resize {
+  filter: invert(1);
+}

@@ -28,6 +28,15 @@
 //! - PUT    /api/assets/trades/{id}             修改一筆; DELETE 刪除
 //! - GET    /api/assets/stock/{id}/lookup?code=&shares=&price=  查代號: 名稱、現價、手續費和稅的估算
 //! - PUT    /api/assets/stock/{id}/scan         上傳券商截圖, AI 讀出成交、股利、庫存(不存)
+//! - GET    /api/assets/stock-search?q=         用代號或名稱找股票(含加權、櫃買指數)
+//! - GET    /api/assets/watch                   自選股(含持有的)的現價、漲跌、到價提醒
+//! - POST   /api/assets/watch                   {code, group?} 加入自選股(在群組分頁加的也放進群組)
+//! - PUT    /api/assets/watch/{code}            {note?, index?, groups?} 改備註、排序、群組; DELETE 移除
+//! - POST   /api/assets/watch-groups            {name} 新增群組
+//! - PUT    /api/assets/watch-groups/{id}       {name?, index?, order?} 改名、群組的位置、群組裡股票的順序; DELETE 刪除(股票留著)
+//! - PUT    /api/assets/watch-order             [code, ...] 自選股的順序(「全部」分頁拖拉)
+//! - POST   /api/assets/watch/{code}/alerts     {kind, value, repeat} 新增到價提醒
+//! - PUT    /api/assets/watch/{code}/alerts/{id}  {active}; DELETE 刪除提醒
 
 use axum::Json;
 use axum::Router;
@@ -74,6 +83,14 @@ pub fn router(s: Shared, ai: crate::plugins::ai::Shared) -> Router {
         .route("/api/assets/trades/{id}", put(update_trade).delete(delete_trade))
         .route("/api/assets/stock/{id}/lookup", get(lookup))
         .route("/api/assets/stock/{id}/scan", put(stock_scan))
+        .route("/api/assets/stock-search", get(stock_search))
+        .route("/api/assets/watch", get(watchlist).post(add_watch))
+        .route("/api/assets/watch/{code}", put(update_watch).delete(remove_watch))
+        .route("/api/assets/watch/{code}/alerts", post(add_alert))
+        .route("/api/assets/watch-groups", post(add_group))
+        .route("/api/assets/watch-order", put(watch_order))
+        .route("/api/assets/watch-groups/{id}", put(update_group).delete(remove_group))
+        .route("/api/assets/watch/{code}/alerts/{id}", put(update_alert).delete(remove_alert))
         .route_layer(axum::middleware::from_fn_with_state(ai, super::ai_api::dispatch))
         .layer(DefaultBodyLimit::max(MAX_IMAGE))
         .with_state(s)
@@ -97,6 +114,102 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 async fn overview(State(s): State<Shared>) -> Response {
     Json(s.overview()).into_response()
+}
+
+// ---- 自選股與到價提醒 ----
+#[derive(Deserialize)]
+struct SearchQ {
+    #[serde(default)]
+    q: String,
+}
+
+async fn stock_search(State(s): State<Shared>, Query(q): Query<SearchQ>) -> Response {
+    reply(blocking(move || Ok(s.search_stocks(&q.q))).await)
+}
+
+async fn watchlist(State(s): State<Shared>) -> Response {
+    reply(blocking(move || Ok(s.watchlist())).await)
+}
+
+#[derive(Deserialize)]
+struct WatchAdd {
+    code: String,
+    #[serde(default)]
+    group: Option<String>,
+}
+
+async fn add_watch(State(s): State<Shared>, Json(r): Json<WatchAdd>) -> Response {
+    reply(blocking(move || s.add_watch(&r.code, r.group.as_deref())).await)
+}
+
+#[derive(Deserialize)]
+struct WatchEdit {
+    note: Option<String>,
+    index: Option<usize>,
+    groups: Option<Vec<String>>,
+}
+
+async fn update_watch(State(s): State<Shared>, Path(code): Path<String>, Json(r): Json<WatchEdit>) -> Response {
+    reply(blocking(move || s.update_watch(&code, r.note, r.index, r.groups).map(|()| json!({ "ok": true }))).await)
+}
+
+async fn remove_watch(State(s): State<Shared>, Path(code): Path<String>) -> Response {
+    reply(blocking(move || s.remove_watch(&code).map(|()| json!({ "ok": true }))).await)
+}
+
+#[derive(Deserialize)]
+struct GroupReq {
+    name: Option<String>,
+    index: Option<usize>,
+    order: Option<Vec<String>>,
+}
+
+async fn watch_order(State(s): State<Shared>, Json(codes): Json<Vec<String>>) -> Response {
+    reply(blocking(move || s.set_watch_order(&codes).map(|()| json!({ "ok": true }))).await)
+}
+
+async fn add_group(State(s): State<Shared>, Json(r): Json<GroupReq>) -> Response {
+    reply(blocking(move || s.add_group(r.name.as_deref().unwrap_or(""))).await)
+}
+
+async fn update_group(State(s): State<Shared>, Path(id): Path<String>, Json(r): Json<GroupReq>) -> Response {
+    reply(
+        blocking(move || s.update_group(&id, r.name.as_deref(), r.index, r.order).map(|()| json!({ "ok": true })))
+            .await,
+    )
+}
+
+async fn remove_group(State(s): State<Shared>, Path(id): Path<String>) -> Response {
+    reply(blocking(move || s.remove_group(&id).map(|()| json!({ "ok": true }))).await)
+}
+
+#[derive(Deserialize)]
+struct AlertAdd {
+    kind: String,
+    value: f64,
+    #[serde(default)]
+    repeat: bool,
+}
+
+async fn add_alert(State(s): State<Shared>, Path(code): Path<String>, Json(r): Json<AlertAdd>) -> Response {
+    reply(blocking(move || s.add_alert(&code, &r.kind, r.value, r.repeat)).await)
+}
+
+#[derive(Deserialize)]
+struct AlertEdit {
+    active: Option<bool>,
+}
+
+async fn update_alert(
+    State(s): State<Shared>,
+    Path((code, id)): Path<(String, String)>,
+    Json(r): Json<AlertEdit>,
+) -> Response {
+    reply(blocking(move || s.update_alert(&code, &id, r.active, false).map(|()| json!({ "ok": true }))).await)
+}
+
+async fn remove_alert(State(s): State<Shared>, Path((code, id)): Path<(String, String)>) -> Response {
+    reply(blocking(move || s.update_alert(&code, &id, None, true).map(|()| json!({ "ok": true }))).await)
 }
 
 async fn add_account(State(s): State<Shared>, Json(a): Json<AccountInput>) -> Response {

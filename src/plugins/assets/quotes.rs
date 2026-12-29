@@ -106,8 +106,83 @@ pub fn parse_mis(v: &serde_json::Value) -> Vec<Quote> {
     out
 }
 
+/// 期貨(近月): 代號 → 名稱。報價來自期交所, 跟股票分開抓
+pub const FUTURES: &[(&str, &str)] = &[("TXF", "台指近"), ("MXF", "小台近"), ("TMF", "微台近")];
+
+pub fn is_future(code: &str) -> bool {
+    FUTURES.iter().any(|(c, _)| *c == code)
+}
+
+/// 期貨現在有沒有在交易: 一般 8:45~13:45, 夜盤 15:00~隔天 5:00(週一到週五晚上開始)
+pub fn futures_open() -> bool {
+    let n = tw_now();
+    let mins = n.hour() * 60 + n.minute();
+    let wd = n.weekday().num_days_from_monday(); // 0 = 週一
+    let day = wd < 5 && (8 * 60 + 45..=13 * 60 + 45).contains(&mins);
+    let night_eve = wd < 5 && mins >= 15 * 60;
+    // 凌晨是前一天晚上開始的夜盤(週二~週六凌晨)
+    let night_morning = (1..=5).contains(&wd) && mins < 5 * 60;
+    day || night_eve || night_morning
+}
+
+/// 要看哪一盤: 8:45~15:00 看一般交易時段, 其他時間看夜盤(收盤後也是最近那一盤)
+fn futures_session() -> &'static str {
+    let n = tw_now();
+    let mins = n.hour() * 60 + n.minute();
+    if (8 * 60 + 45..15 * 60).contains(&mins) { "0" } else { "1" }
+}
+
+/// 期交所的回應 → 近月合約的報價(只看月合約, 週選、現貨不算)
+pub fn parse_taifex(cid: &str, name: &str, v: &serde_json::Value) -> Option<Quote> {
+    let list = v["RtData"]["QuoteList"].as_array()?;
+    let q = list.iter().find(|q| {
+        let id = q["SymbolID"].as_str().unwrap_or("");
+        // 月合約像 TXFA7-F(一般)、TXFA7-M(夜盤): 代號 + 月份字母 + 年
+        let (sym, _) = id.split_once('-').unwrap_or((id, ""));
+        sym.len() == cid.len() + 2 && sym.starts_with(cid)
+    })?;
+    let s = |k: &str| q[k].as_str().unwrap_or("").to_string();
+    let prev = num(&s("CRefPrice")).unwrap_or(0.0);
+    let price = num(&s("CLastPrice")).unwrap_or(prev);
+    if price <= 0.0 {
+        return None;
+    }
+    // 夜盤的日期是開盤那天; 過了半夜的成交算到隔天
+    let (d, t) = (s("CDate"), s("CTime"));
+    let mut date = chrono::NaiveDate::parse_from_str(&d, "%Y%m%d").ok();
+    if t.len() >= 4 && t[..2] < *"08" && q["SymbolID"].as_str().unwrap_or("").ends_with("-M") {
+        date = date.and_then(|x| x.succ_opt());
+    }
+    let time = match (date, t.get(..4)) {
+        (Some(d), Some(hm)) => format!("{} {}:{}", d.format("%Y-%m-%d"), &hm[..2], &hm[2..]),
+        _ => String::new(),
+    };
+    Some(Quote { code: cid.to_string(), name: name.to_string(), price, prev, time, market: "fut".into() })
+}
+
+fn fetch_future(cid: &str, name: &str) -> Result<Quote, String> {
+    let body = serde_json::json!({
+        "MarketType": futures_session(), "SymbolType": "F", "KindID": "1", "CID": cid,
+        "ExpireMonth": "", "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A",
+    });
+    let mut res = agent()
+        .post("https://mis.taifex.com.tw/futures/api/getQuoteList")
+        .send_json(&body)
+        .map_err(|e| format!("連不到期交所: {e}"))?;
+    let text = res.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("期交所回應看不懂: {e}"))?;
+    parse_taifex(cid, name, &v).ok_or_else(|| format!("期交所沒有 {name} 的報價"))
+}
+
 fn fetch_quotes(codes: &[String]) -> Result<Vec<Quote>, String> {
     let mut out = Vec::new();
+    for (cid, name) in FUTURES.iter().filter(|(c, _)| codes.iter().any(|x| x == c)) {
+        out.push(fetch_future(cid, name)?);
+    }
+    let codes: Vec<String> = codes.iter().filter(|c| !is_future(c)).cloned().collect();
+    if codes.is_empty() {
+        return Ok(out);
+    }
     for chunk in codes.chunks(40) {
         // 不知道上市還上櫃: 兩個都問, 只有存在的會回來
         let ex: Vec<String> = chunk.iter().flat_map(|c| [format!("tse_{c}.tw"), format!("otc_{c}.tw")]).collect();
@@ -240,7 +315,8 @@ impl Quotes {
         let c = self.0.cache.lock().unwrap().clone();
         let now = chrono::Utc::now().timestamp();
         let missing = codes.iter().any(|x| !c.quotes.contains_key(x));
-        let stale = if market_open() { now - c.fetched > OPEN_STALE } else { c.fetched < last_close_ts() };
+        let live = market_open() || futures_open() && codes.iter().any(|x| is_future(x));
+        let stale = if live { now - c.fetched > OPEN_STALE } else { c.fetched < last_close_ts() };
         let tried = *self.0.last_try.lock().unwrap();
         let mut pending = false;
         if !codes.is_empty()
@@ -262,8 +338,8 @@ impl Quotes {
                             c.error.clear();
                             let mut h = me.0.hist.lock().unwrap();
                             for q in list {
-                                // 收盤後的價格也記進歷史
-                                if !market_open() && q.price > 0.0 && q.time.len() >= 10 {
+                                // 收盤後的價格也記進歷史(期貨不用)
+                                if !market_open() && !is_future(&q.code) && q.price > 0.0 && q.time.len() >= 10 {
                                     h.close
                                         .entry(q.code.clone())
                                         .or_default()
@@ -380,6 +456,27 @@ impl Quotes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_futures() {
+        let v = serde_json::json!({"RtData": {"QuoteList": [
+            {"SymbolID": "MXF-S", "CLastPrice": "38774.44", "CRefPrice": "37870.34", "CDate": "20261229", "CTime": "133315"},
+            {"SymbolID": "MX5L6-F", "CLastPrice": "38831.00", "CRefPrice": "37858.00", "CDate": "20261229", "CTime": "132256"},
+            {"SymbolID": "MXFA7-F", "CLastPrice": "39101.00", "CRefPrice": "37983.00", "CDate": "20261229", "CTime": "134135"},
+        ]}});
+        let q = parse_taifex("MXF", "小台近", &v).unwrap();
+        assert_eq!(
+            (q.price, q.prev, q.time.as_str(), q.market.as_str()),
+            (39101.0, 37983.0, "2026-12-29 13:41", "fut")
+        );
+        // 夜盤過了半夜: 算到隔天
+        let v = serde_json::json!({"RtData": {"QuoteList": [
+            {"SymbolID": "TXF-P", "CLastPrice": "", "CRefPrice": "37870.34", "CDate": "20261228", "CTime": ""},
+            {"SymbolID": "TXFA7-M", "CLastPrice": "38627.00", "CRefPrice": "37983.00", "CDate": "20261228", "CTime": "045958"},
+        ]}});
+        assert_eq!(parse_taifex("TXF", "台指近", &v).unwrap().time, "2026-12-29 04:59");
+        assert!(parse_taifex("TXF", "台指近", &serde_json::json!({"RtData": null})).is_none());
+    }
 
     #[test]
     fn parse_quotes_and_months() {

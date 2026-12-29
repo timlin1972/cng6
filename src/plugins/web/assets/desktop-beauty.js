@@ -3,7 +3,8 @@
 // - 動態桌布: 早上、白天、黃昏、夜晚各挑一張桌布(桌布資料夾裡的), 時間到了自動換;
 //   「隨時間變色調」在桌布上蓋一層淡淡的顏色(清晨暖粉、黃昏橘紫、夜晚深藍)
 // - 天氣效果: 天氣 App 第一個城市正在下雨 / 下雪 / 打雷時, 桌布上有雨滴、雪花、閃電
-// - 桌面小工具: 時鐘、天氣、接下來的行程、待辦, 半透明, 可以拖到喜歡的位置(點一下打開那個 App)
+// - 桌面小工具: 時鐘、天氣、接下來的行程、待辦、自選股, 半透明, 可以拖到喜歡的位置(點一下打開那個 App);
+//   游標移上去: 右下角拉改大小、左上角收成只剩標題 / 展開、右上角關閉
 // - 主題色取自桌布: 從桌布抽出主色當強調色(選取、按鈕、選單), 換桌布就跟著變; 只用在現代風格
 // - 毛玻璃與光影: 視窗標題列、Dock、選單列更細的模糊、邊緣反光、柔和的多層陰影, 開關視窗有彈性的縮放
 // - 風格細節: BeOS 點兩下標題標籤把視窗收成只剩黃色標籤; NeXTSTEP 打開時有開機畫面、立體的捲軸
@@ -16,8 +17,10 @@ window.DesktopBeauty = (() => {
     walls: { morning: "", day: "", dusk: "", night: "" },
     tint: false,
     weather: false,
-    widgets: { clock: false, weather: false, events: false, todo: false },
+    widgets: { clock: false, weather: false, events: false, todo: false, stocks: false },
     pos: {},
+    size: {}, // 小工具自己拉的大小 {w, h}(px)
+    mini: {}, // 收成只剩標題的小工具
     accent: false,
     glass: false,
     skinfx: true,
@@ -34,7 +37,7 @@ window.DesktopBeauty = (() => {
   function load() {
     try {
       const v = JSON.parse(localStorage.getItem(KEY) || "{}");
-      return { ...DEF, ...v, walls: { ...DEF.walls, ...v.walls }, widgets: { ...DEF.widgets, ...v.widgets }, pos: { ...v.pos } };
+      return { ...DEF, ...v, walls: { ...DEF.walls, ...v.walls }, widgets: { ...DEF.widgets, ...v.widgets }, pos: { ...v.pos }, size: { ...v.size }, mini: { ...v.mini } };
     } catch {
       return structuredClone(DEF);
     }
@@ -269,6 +272,7 @@ window.DesktopBeauty = (() => {
     ["weather", "天氣", "weather"],
     ["events", "接下來的行程", "calendar"],
     ["todo", "待辦", "todo"],
+    ["stocks", "自選股", "stocks"],
   ];
   const layer = document.createElement("div");
   layer.className = "bw-layer";
@@ -276,25 +280,122 @@ window.DesktopBeauty = (() => {
   const els = {};
   let events = [];
   let todos = [];
+  let stocks = null;
   const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
   const pad = (n) => String(n).padStart(2, "0");
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-  function widget(id) {
+  const bodies = {};
+  const nameOf = (id) => WIDGETS.find((w) => w[0] === id)[1];
+  /** 小工具的外框: 收合 / 關閉按鈕、標題(收合時)、內容、改大小的把手 */
+  function frame(id) {
     if (els[id]) return els[id];
     const el = document.createElement("div");
     el.className = `bw bw-${id}`;
     el.dataset.id = id;
+    const tog = document.createElement("button");
+    tog.type = "button";
+    tog.className = "bw-btn bw-tog";
+    tog.onclick = (e) => {
+      e.stopPropagation();
+      cfg.mini[id] = !cfg.mini[id];
+      if (!cfg.mini[id]) delete cfg.mini[id];
+      save();
+      sizeOf(id);
+      place();
+    };
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "bw-btn bw-close";
+    close.textContent = "×";
+    close.title = "關閉這個小工具(可以在 設定 → 外觀 → 美化 再打開)";
+    close.setAttribute("aria-label", `關閉「${nameOf(id)}」小工具`);
+    close.onclick = (e) => {
+      e.stopPropagation();
+      cfg.widgets = { ...cfg.widgets, [id]: false };
+      save();
+      paintWidgets();
+      window.dispatchEvent(new CustomEvent("cng6-beauty-changed"));
+    };
+    const cap = h("div", "bw-cap", nameOf(id));
+    const body = h("div", "bw-body");
+    const grip = h("div", "bw-resize");
+    grip.title = "拉動改變大小(點兩下回到原本大小)";
+    el.append(tog, close, cap, body, grip);
     layer.appendChild(el);
     els[id] = el;
+    bodies[id] = body;
     drag(el, id);
+    resize(el, grip, id);
+    sizeOf(id);
     return el;
+  }
+  /** 內容(各個 paint 畫在這裡) */
+  function widget(id) {
+    frame(id);
+    return bodies[id];
+  }
+  /** 套用存起來的大小和收合 */
+  function sizeOf(id) {
+    const el = els[id];
+    if (!el) return;
+    const mini = !!cfg.mini[id];
+    const sz = cfg.size[id];
+    el.classList.toggle("mini", mini);
+    el.classList.toggle("sized", !!sz);
+    const tog = el.querySelector(".bw-tog");
+    tog.textContent = mini ? "▸" : "▾";
+    tog.title = mini ? "展開" : "收成只剩標題";
+    el.style.width = sz ? `${sz.w}px` : "";
+    el.style.height = sz && !mini ? `${sz.h}px` : "";
+  }
+
+  /** 右下角拉動改大小; 點兩下回到自動大小 */
+  function resize(el, grip, id) {
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = el.getBoundingClientRect();
+      const d = desktop.getBoundingClientRect();
+      const sx = e.clientX;
+      const sy = e.clientY;
+      const mini = !!cfg.mini[id];
+      grip.setPointerCapture(e.pointerId);
+      el.classList.add("resizing");
+      const move = (ev) => {
+        const w = Math.round(Math.max(150, Math.min(d.right - r.left, r.width + ev.clientX - sx)));
+        const hh = Math.round(Math.max(60, Math.min(d.bottom - r.top, r.height + ev.clientY - sy)));
+        cfg.size[id] = { w, h: mini ? cfg.size[id]?.h || r.height : hh };
+        el.classList.add("sized");
+        el.style.width = `${w}px`;
+        if (!mini) el.style.height = `${hh}px`;
+      };
+      const up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointercancel", up);
+        el.classList.remove("resizing");
+        save();
+        paintWidgets();
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up);
+      grip.addEventListener("pointercancel", up);
+    });
+    grip.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      delete cfg.size[id];
+      save();
+      sizeOf(id);
+      paintWidgets();
+    });
   }
 
   /** 拖動(位置存成桌面寬高的比例, 換螢幕大小也大致在同一個地方); 沒有拖動就是點一下 */
   function drag(el, id) {
     el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest(".bw-btn, .bw-resize")) return;
       const r = el.getBoundingClientRect();
       const d = desktop.getBoundingClientRect();
       const ox = e.clientX - r.left;
@@ -403,7 +504,7 @@ window.DesktopBeauty = (() => {
     const list = events
       .filter((e) => (e.all_day ? new Date(`${e.start.slice(0, 10)}T23:59`).getTime() : new Date(e.start).getTime()) >= now)
       .sort((a, b) => a.start.localeCompare(b.start))
-      .slice(0, 4);
+      .slice(0, cfg.size.events ? 30 : 4);
     if (!list.length) el.append(h("div", "bw-dim", "兩週內沒有行程"));
     const today = ymd(new Date());
     const tomorrow = ymd(new Date(Date.now() + 86400000));
@@ -422,13 +523,46 @@ window.DesktopBeauty = (() => {
     const open = todos.filter((t) => !t.done);
     el.replaceChildren(h("div", "bw-title", `待辦 ${open.length}`));
     // 優先: 1 高、2 中、3 低
-    const list = open.sort((a, b) => (a.priority || 2) - (b.priority || 2) || b.created - a.created).slice(0, 5);
+    const list = open.sort((a, b) => (a.priority || 2) - (b.priority || 2) || b.created - a.created).slice(0, cfg.size.todo ? 50 : 5);
     if (!list.length) el.append(h("div", "bw-dim", "都做完了 🎉"));
     for (const t of list) {
       const r = h("div", `bw-item pri-${{ 1: "high", 3: "low" }[t.priority] || "medium"}`);
       r.append(h("span", "bw-dot"), h("span", "bw-what", t.title));
       el.append(r);
     }
+  }
+
+  /** 自選股: 跟著自選股 App 選的分頁(全部、持有或某個群組), 漲紅跌綠 */
+  function paintStocks() {
+    const el = widget("stocks");
+    let tab = "all";
+    try {
+      tab = localStorage.getItem("cng6.stocks.tab") || "all";
+    } catch {}
+    const group = stocks && (stocks.groups || []).find((g) => g.id === tab);
+    let rows = !stocks ? [] : stocks.rows.filter((r) => (tab === "held" ? r.held : group ? r.groups.includes(group.id) : true));
+    // 群組有自己的順序(在自選股 App 拖拉排的)
+    if (group?.order?.length) {
+      const pos = (r) => (group.order.includes(r.code) ? group.order.indexOf(r.code) : 1e6 + rows.indexOf(r));
+      rows = [...rows].sort((a, b) => pos(a) - pos(b));
+    }
+    const head = h("div", "bw-title bw-stocks-head");
+    head.append(h("span", "", group ? `自選股 · ${group.name}` : tab === "held" ? "自選股 · 持有" : "自選股"));
+    if (stocks) head.append(h("small", "bw-dim", stocks.market_open ? "盤中" : "已收盤"));
+    el.replaceChildren(head);
+    if (!stocks) return el.append(h("div", "bw-dim", "讀取中…"));
+    if (!rows.length) return el.append(h("div", "bw-dim", "還沒有股票"));
+    const fmt = (v) => (v == null ? "–" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+    const max = cfg.size.stocks ? 100 : 8;
+    for (const r of rows.slice(0, max)) {
+      const dir = r.change > 0 ? "up" : r.change < 0 ? "down" : "";
+      const it = h("div", "bw-item bw-stock");
+      // 成交 / 漲跌 / 幅度: 一樣大, 靠右
+      const sg = (v, suf = "") => (v == null ? "" : `${v > 0 ? "+" : ""}${Number(v).toFixed(2)}${suf}`);
+      it.append(h("span", "bw-what", r.name || r.code), h("span", `bw-sn ${dir}`, fmt(r.price)), h("span", `bw-sn ${dir}`, sg(r.change)), h("span", `bw-sn ${dir}`, sg(r.pct, "%")));
+      el.append(it);
+    }
+    if (rows.length > max) el.append(h("div", "bw-dim", `還有 ${rows.length - max} 檔`));
   }
 
   function paintWidgets() {
@@ -438,11 +572,12 @@ window.DesktopBeauty = (() => {
         if (els[id]) els[id].hidden = true;
         continue;
       }
-      widget(id).hidden = false;
+      frame(id).hidden = false;
       if (id === "clock") paintClock();
       if (id === "weather") paintWeather();
       if (id === "events") paintEvents();
       if (id === "todo") paintTodo();
+      if (id === "stocks") paintStocks();
     }
     place();
   }
@@ -463,6 +598,13 @@ window.DesktopBeauty = (() => {
         fetch("/api/todo")
           .then((r) => r.json())
           .then((d) => (todos = d.items || []))
+          .catch(() => {}),
+      );
+    if (cfg.widgets.stocks)
+      jobs.push(
+        fetch("/api/assets/watch")
+          .then((r) => r.json())
+          .then((d) => d.rows && (stocks = d))
           .catch(() => {}),
       );
     await Promise.all(jobs);
@@ -597,7 +739,7 @@ window.DesktopBeauty = (() => {
     const p = realFetch(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
     const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
-    if (method !== "GET" && /\/api\/(calendar|todo)/.test(url) && (cfg.widgets.events || cfg.widgets.todo)) {
+    if (method !== "GET" && /\/api\/(calendar|todo|assets\/watch)/.test(url) && (cfg.widgets.events || cfg.widgets.todo || cfg.widgets.stocks)) {
       p.finally(() => {
         clearTimeout(dataTimer);
         dataTimer = setTimeout(loadData, 400);
@@ -605,6 +747,8 @@ window.DesktopBeauty = (() => {
     }
     return p;
   };
+  // 自選股 App 換分頁: 小工具跟著換
+  addEventListener("cng6-stocks-tab", () => cfg.widgets.stocks && paintWidgets());
   // 回到這個分頁時也更新
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) loadData();
@@ -689,12 +833,26 @@ window.DesktopBeauty = (() => {
         set({ widgets: { ...cfg.widgets, [id]: on } });
         if (on && id === "weather") loadWeather();
       };
+      b.dataset.id = id;
       ws.append(b);
     }
+    // 在桌面上按 × 關掉的: 這裡也跟著變
+    const sync = () => {
+      if (!ws.isConnected) return removeEventListener("cng6-beauty-changed", sync);
+      for (const b of ws.querySelectorAll(".bt-wchip")) {
+        b.classList.toggle("on", !!cfg.widgets[b.dataset.id]);
+        b.setAttribute("aria-pressed", String(!!cfg.widgets[b.dataset.id]));
+      }
+    };
+    addEventListener("cng6-beauty-changed", sync);
     const reset = h("button", "set-btn bt-reset", "放回原位");
     reset.type = "button";
-    reset.title = "把拖過的小工具放回右上角";
-    reset.onclick = () => set({ pos: {} });
+    reset.title = "把拖過的小工具放回右上角, 大小、收合也回到原本的樣子";
+    reset.onclick = () => {
+      set({ pos: {}, size: {}, mini: {} });
+      for (const id of Object.keys(els)) sizeOf(id);
+      paintWidgets();
+    };
     ws.append(reset);
     row("桌面小工具", "半透明的小卡片放在桌布上, 可以拖到喜歡的位置, 點一下打開那個 App", ws).classList.add("bt-wall-row");
     row("主題色取自桌布", "從桌布抽出主色當強調色(選取、按鈕、選單), 換桌布就跟著變; 只用在現代風格", toggle(cfg.accent, (v) => set({ accent: v })));
