@@ -271,6 +271,16 @@ impl App {
         // 訂閱與固定支出: 從資產的交易和郵件找(和資產同一台)
         let subs = crate::plugins::subs::Shared::new(assets.clone(), ai.clone(), mail.clone());
         app.register(Box::new(crate::plugins::subs::Subs::new(subs.clone())));
+        // 每日早報: 台指近(夜盤)、美股、自選股、天氣、行程、待辦(和資產同一台)
+        let brief = crate::plugins::brief::Shared::new(crate::plugins::brief::Deps {
+            weather: weather.clone(),
+            calendar: calendar.clone(),
+            todo: todo.clone(),
+            subs: subs.clone(),
+            assets: assets.clone(),
+            ai: ai.clone(),
+        });
+        app.register(Box::new(crate::plugins::brief::BriefPlugin::new(brief.clone())));
         // 文件歸檔: 讀文字(OCR)、全文搜尋, AI 整理標題與標籤
         let docs = crate::plugins::docs::Shared::new(ai.clone(), mail.clone());
         ai.set_docs(docs.clone());
@@ -402,6 +412,24 @@ impl App {
                 }
             });
         }
+        // 早報: 每天到了設定的時間整理一份並推播(先等設定讀進來)
+        {
+            let (brief, push) = (brief.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    if let Some(b) = brief.take_due(crate::plugins::brief::now_local()) {
+                        push.notify(crate::plugins::web::push::Message {
+                            title: b.title(),
+                            body: b.body(),
+                            tag: format!("brief-{}", b.date),
+                            mail: None,
+                            app: Some("brief".into()),
+                        });
+                    }
+                }
+            });
+        }
         // 行事曆提醒: 每 30 秒檢查一次(同一次行程的 tag 一樣, 不會重複顯示)
         {
             let (calendar, push) = (calendar.clone(), push.clone());
@@ -502,6 +530,7 @@ impl App {
                 english,
                 assets,
                 subs,
+                brief,
                 claude,
             },
         )));

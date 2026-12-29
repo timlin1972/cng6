@@ -191,6 +191,8 @@ const SUBS_CSS: &str = include_str!("assets/subs.css");
 const SUBS_JS: &str = include_str!("assets/subs.js");
 const STOCKS_CSS: &str = include_str!("assets/stocks.css");
 const STOCKS_JS: &str = include_str!("assets/stocks.js");
+const BRIEF_CSS: &str = include_str!("assets/brief.css");
+const BRIEF_JS: &str = include_str!("assets/brief.js");
 const ITEMS_CSS: &str = include_str!("assets/items.css");
 const ITEMS_JS: &str = include_str!("assets/items.js");
 /// 全域搜尋(PC 與手機共用)
@@ -275,6 +277,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*SUBSJS*/", SUBS_JS, 1)
             .replacen("/*STOCKSCSS*/", STOCKS_CSS, 1)
             .replacen("/*STOCKSJS*/", STOCKS_JS, 1)
+            .replacen("/*BRIEFCSS*/", BRIEF_CSS, 1)
+            .replacen("/*BRIEFJS*/", BRIEF_JS, 1)
             .replacen("/*ITEMSCSS*/", ITEMS_CSS, 1)
             .replacen("/*ITEMSJS*/", ITEMS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)
@@ -338,6 +342,8 @@ pub fn render_page(device: Device, name: &str) -> String {
             .replacen("/*SUBSJS*/", SUBS_JS, 1)
             .replacen("/*STOCKSCSS*/", STOCKS_CSS, 1)
             .replacen("/*STOCKSJS*/", STOCKS_JS, 1)
+            .replacen("/*BRIEFCSS*/", BRIEF_CSS, 1)
+            .replacen("/*BRIEFJS*/", BRIEF_JS, 1)
             .replacen("/*ITEMSCSS*/", ITEMS_CSS, 1)
             .replacen("/*ITEMSJS*/", ITEMS_JS, 1)
             .replacen("/*SEARCHCSS*/", SEARCH_CSS, 1)

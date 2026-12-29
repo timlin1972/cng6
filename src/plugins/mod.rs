@@ -2,6 +2,7 @@ pub mod ai;
 pub mod assets;
 pub mod backup;
 pub mod books;
+pub mod brief;
 pub mod calc;
 pub mod calendar;
 pub mod claude;

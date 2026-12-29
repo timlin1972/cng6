@@ -58,6 +58,7 @@ const VIEW_SIZE = {
   assets: [1100, 740],
   subs: [820, 700],
   stocks: [640, 720],
+  brief: [620, 800],
 };
 
 let APPS = [];
