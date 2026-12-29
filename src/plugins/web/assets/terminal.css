@@ -52,6 +52,37 @@
   color: #ff8a80;
 }
 
+.tm-root {
+  position: relative;
+}
+
+.tm-toast {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 5;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: rgba(60, 60, 64, 0.95);
+  color: #fff;
+  font-size: 12px;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+  pointer-events: none;
+}
+
+.tm-toast.show {
+  opacity: 1;
+  transform: none;
+}
+
+.tm-toast.bad {
+  background: #b23b3b;
+}
+
 .tm-screen {
   flex: 1;
   min-height: 0;
