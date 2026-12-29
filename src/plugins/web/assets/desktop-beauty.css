@@ -585,7 +585,8 @@ body.bt-zen {
 /* 成交、漲跌、幅度: 字一樣大, 固定欄寬, 靠右 */
 .bw-stock .bw-sn {
   flex: none;
-  width: 58px;
+  /* 最少這麼寬, 字比較寬的風格(BeOS…)或數字長的(+1079.00)就自動變寬, 不會超出去 */
+  min-width: 58px;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -594,7 +595,7 @@ body.bt-zen {
 }
 
 .bw-stock .bw-sn:nth-of-type(2) {
-  width: 72px;
+  min-width: 72px;
 }
 
 .bw-stock .up {
@@ -622,6 +623,7 @@ body.bt-zen {
 }
 
 .bw.sized .bw-body {
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
   container-type: inline-size;
@@ -733,4 +735,46 @@ body.bt-zen {
 
 :root[data-theme="dark"] .bw-resize {
   filter: invert(1);
+}
+
+/* ---- 小工具的字一定看得清楚(現代風格; 顏色由 desktop-beauty.js 依背後的桌布算) ---- */
+:root .bw.bw[data-tone="light"],
+:root .bw.bw[data-tone="dark"] {
+  background: var(--bw-bg);
+  border-color: var(--bw-border);
+  color: var(--bw-fg);
+}
+
+.bw[data-tone="light"] {
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.3);
+}
+
+.bw[data-tone="dark"] {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* 次要的字不要太淡 */
+.bw[data-tone="light"] .bw-dim,
+.bw[data-tone="light"] .bw-date,
+.bw[data-tone="dark"] .bw-dim,
+.bw[data-tone="dark"] .bw-date {
+  opacity: 0.82;
+}
+
+.bw[data-tone] .bw-when {
+  color: var(--bw-accent);
+}
+
+.bw[data-tone] .bw-item.holiday .bw-when,
+.bw[data-tone] .bw-stock .up {
+  color: var(--bw-up);
+}
+
+.bw[data-tone] .bw-stock .down {
+  color: var(--bw-down);
+}
+
+.bw[data-tone="light"] .bw-item + .bw-item,
+.bw[data-tone="dark"] .bw-item + .bw-item {
+  border-top-color: color-mix(in srgb, var(--bw-fg) 16%, transparent);
 }

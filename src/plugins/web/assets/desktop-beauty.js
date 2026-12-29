@@ -216,6 +216,7 @@ window.DesktopBeauty = (() => {
       if (!c) return;
       root.style.setProperty("--accent", c);
       root.style.setProperty("--bt-accent", c);
+      contrast();
     };
     img.src = url;
   }
@@ -421,6 +422,7 @@ window.DesktopBeauty = (() => {
         if (moved) {
           cfg.pos[id] = { x: parseFloat(el.style.left) / d.width, y: parseFloat(el.style.top) / d.height };
           save();
+          contrast();
         } else {
           const app = WIDGETS.find((w) => w[0] === id)[2];
           if (app && window.DeskNav) DeskNav.openApp(app);
@@ -454,6 +456,189 @@ window.DesktopBeauty = (() => {
         el.style.top = `${y}px`;
         y += el.offsetHeight + 14;
       }
+    }
+    contrast();
+  }
+
+  // ---------------------------------------------------------------- 小工具的字一定看得清楚
+  // 每個小工具看自己背後那塊桌布(含隨時間變色調那層)的顏色: 背後亮就用淺底深字, 暗就用深底淺字;
+  // 底色帶一點主題色。字和底的對比至少 7:1(WCAG AAA), 不夠就把底調得更不透明;
+  // 主題色、漲紅跌綠這些有顏色的字也調整亮度到對比 4.5:1 以上。只用在現代風格(復古風格是不透明的方框)
+  let wpPixels = null; // {w, h, data}: 桌布照畫面的樣子(cover、置中)縮小 8 倍
+  let wpImg = null;
+  const SCALE = 8;
+  function sampleWallpaper() {
+    if (!wpImg) return (wpPixels = null);
+    const cw = Math.max(1, Math.ceil(innerWidth / SCALE));
+    const ch = Math.max(1, Math.ceil(innerHeight / SCALE));
+    const cv = document.createElement("canvas");
+    cv.width = cw;
+    cv.height = ch;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    const k = Math.max(cw / wpImg.naturalWidth, ch / wpImg.naturalHeight);
+    const dw = wpImg.naturalWidth * k;
+    const dh = wpImg.naturalHeight * k;
+    try {
+      ctx.drawImage(wpImg, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+      wpPixels = { w: cw, h: ch, data: ctx.getImageData(0, 0, cw, ch).data };
+    } catch {
+      wpPixels = null;
+    }
+  }
+  addEventListener("cng6-wallpaper", (e) => {
+    const url = e.detail;
+    if (!url) {
+      wpImg = null;
+      wpPixels = null;
+      return contrast();
+    }
+    const img = new Image();
+    img.onload = () => {
+      wpImg = img;
+      sampleWallpaper();
+      contrast();
+    };
+    img.src = url;
+  });
+  addEventListener("resize", () => {
+    sampleWallpaper();
+    contrast();
+  });
+
+  // 隨時間變色調那層(和 CSS 的 .bt-tint 一樣): 上到下的顏色 [位置, r, g, b, a]
+  const TINT = {
+    morning: [
+      [0, 255, 170, 150, 0.22],
+      [0.55, 255, 220, 170, 0.12],
+      [1, 255, 220, 170, 0],
+    ],
+    dusk: [
+      [0, 120, 70, 160, 0.28],
+      [0.7, 255, 120, 60, 0.22],
+      [1, 255, 90, 40, 0.18],
+    ],
+    night: [
+      [0, 5, 15, 50, 0.5],
+      [1, 10, 20, 60, 0.35],
+    ],
+  };
+  function tintAt(y) {
+    const stops = cfg.tint && TINT[period()];
+    if (!stops) return null;
+    const f = Math.max(0, Math.min(1, y / innerHeight));
+    for (let i = 1; i < stops.length; i++) {
+      const [p0, ...a] = stops[i - 1];
+      const [p1, ...b] = stops[i];
+      if (f <= p1) {
+        const t = (f - p0) / (p1 - p0 || 1);
+        return a.map((v, j) => v + (b[j] - v) * t);
+      }
+    }
+    return stops.at(-1).slice(1);
+  }
+
+  const mixc = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  function lum([r, g, b]) {
+    const f = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  }
+  function ratio(a, b) {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  }
+  function parseColor(c) {
+    c = String(c).trim();
+    const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+      const x = hex[1].length === 3 ? [...hex[1]].map((d) => d + d).join("") : hex[1];
+      return [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16));
+    }
+    const m = c.match(/[\d.]+/g);
+    if (!m) return null;
+    if (/^hsl/.test(c)) {
+      const [hh, ss, ll] = m.map(Number);
+      const s1 = ss / 100;
+      const l1 = ll / 100;
+      const k = (n) => (n + hh / 30) % 12;
+      const a = s1 * Math.min(l1, 1 - l1);
+      return [0, 8, 4].map((n) => 255 * (l1 - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+    }
+    return m.slice(0, 3).map(Number);
+  }
+  /** 有顏色的字: 往黑或往白調, 直到和底的對比 >= min */
+  function readable(color, bg, min = 4.5) {
+    if (ratio(color, bg) >= min) return color;
+    const target = lum(bg) > 0.4 ? [0, 0, 0] : [255, 255, 255];
+    for (let t = 0.1; t <= 1; t += 0.1) {
+      const c = mixc(color, target, t);
+      if (ratio(c, bg) >= min) return c;
+    }
+    return target;
+  }
+  const css = (c, a) => (a == null ? `rgb(${c.map(Math.round).join(" ")})` : `rgb(${c.map(Math.round).join(" ")} / ${a})`);
+
+  /** 背後那塊的平均顏色(桌布 + 色調) */
+  function behind(r) {
+    if (!wpPixels) return null;
+    const { w, h, data } = wpPixels;
+    const x0 = Math.max(0, Math.floor(r.left / SCALE));
+    const y0 = Math.max(0, Math.floor(r.top / SCALE));
+    const x1 = Math.min(w, Math.ceil(r.right / SCALE));
+    const y1 = Math.min(h, Math.ceil(r.bottom / SCALE));
+    let n = 0;
+    const sum = [0, 0, 0];
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) {
+        const i = (y * w + x) * 4;
+        sum[0] += data[i];
+        sum[1] += data[i + 1];
+        sum[2] += data[i + 2];
+        n++;
+      }
+    if (!n) return null;
+    let c = sum.map((v) => v / n);
+    const t = tintAt((r.top + r.bottom) / 2);
+    if (t) c = mixc(c, t.slice(0, 3), t[3]);
+    return c;
+  }
+
+  const TONE_VARS = ["--bw-bg", "--bw-fg", "--bw-accent", "--bw-up", "--bw-down", "--bw-border"];
+  function contrast() {
+    const on = modern();
+    const accent = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()) || [10, 132, 255];
+    for (const el of Object.values(els)) {
+      if (!el || el.hidden) continue;
+      const wall = on ? behind(el.getBoundingClientRect()) : null;
+      if (!wall) {
+        for (const v of TONE_VARS) el.style.removeProperty(v);
+        delete el.dataset.tone;
+        // 復古風格、沒有桌布圖: 方框照風格本身的樣子, 只把有顏色的字(時間、假日、漲跌)調到看得清楚
+        const box = parseColor(getComputedStyle(el).backgroundColor);
+        if (!box) continue;
+        const col = parseColor(getComputedStyle(document.documentElement).getPropertyValue("--bt-accent").trim()) || accent;
+        el.dataset.tone = "flat";
+        el.style.setProperty("--bw-accent", css(readable(col, box)));
+        el.style.setProperty("--bw-up", css(readable([229, 38, 59], box)));
+        el.style.setProperty("--bw-down", css(readable([18, 161, 80], box)));
+        continue;
+      }
+      // 背後亮: 淺底深字; 暗: 深底淺字(底色帶一點主題色)
+      const light = lum(wall) > 0.3;
+      const panel = light ? mixc([255, 255, 255], accent, 0.06) : mixc([22, 22, 26], accent, 0.12);
+      const fg = light ? [20, 20, 24] : [250, 250, 252];
+      let a = light ? 0.5 : 0.45;
+      let bg = mixc(wall, panel, a);
+      while (ratio(fg, bg) < 7 && a < 0.92) {
+        a = Math.min(0.92, a + 0.06);
+        bg = mixc(wall, panel, a);
+      }
+      el.dataset.tone = light ? "light" : "dark";
+      el.style.setProperty("--bw-bg", css(panel, a.toFixed(2)));
+      el.style.setProperty("--bw-fg", css(fg));
+      el.style.setProperty("--bw-border", light ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.14)");
+      el.style.setProperty("--bw-accent", css(readable(accent, bg)));
+      el.style.setProperty("--bw-up", css(readable([229, 38, 59], bg)));
+      el.style.setProperty("--bw-down", css(readable([18, 161, 80], bg)));
     }
   }
 
