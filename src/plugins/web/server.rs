@@ -407,6 +407,10 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .route("/api/push/unsubscribe", post(super::push::unsubscribe))
         .route("/api/push/test", post(super::push::test))
         .with_state(state.services.push.clone());
+    // 桌面的共用設定(Dock 的群組、順序、不放的 App): 每個瀏覽器看到的一樣
+    let desktop = Router::new()
+        .route("/api/desktop/dock", get(super::desktop_api::get_dock).put(super::desktop_api::put_dock))
+        .layer(DefaultBodyLimit::max(super::desktop_api::MAX_BODY));
     let update = Router::new().route("/api/update", get(update_info)).with_state(state.services.update.clone());
     let worldclock =
         Router::new().route("/api/worldclock", get(worldclock_api::info)).with_state(state.services.worldclock.clone());
@@ -483,6 +487,7 @@ pub fn local_api(log: Sender<String>, remote: remote::Sender, services: Services
         .merge(items)
         .merge(weather)
         .merge(worldclock)
+        .merge(desktop)
         .merge(claude)
         .merge(update)
         .merge(mail)

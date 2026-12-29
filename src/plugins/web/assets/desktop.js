@@ -615,44 +615,56 @@ window.Desktop = {
 
 // ---- Dock(從 plugin 清單產生) ----
 // App 太多時: 圖示自動縮小; 縮到最小還放不下, 其餘收進「所有 App」面板。
-// 使用者可以在面板裡選哪些 App 放在 Dock(存在這台瀏覽器)。
+// 使用者可以在面板裡選哪些 App 放在 Dock(存在伺服器)。
 // 群組: 自己取名、挑幾個 App 放進去, 可以選要不要放在 Dock(像資料夾, 點了在上方列出 App);
 // 「群組裡的 App 不另外放在 Dock」打開時, 那些 App 只在群組裡(執行中的還是會出現)
-const DOCK_KEY = "cng6.dock.hidden";
-const GROUPS_KEY = "cng6.dock.groups";
+// Dock 的設定(群組、順序、不放在 Dock 的 App)存在伺服器上(/api/desktop/dock), 不同的瀏覽器看到的一樣;
+// 切回這個分頁時重新讀, 別的瀏覽器改了就更新
 // 順序: 在 Dock 上拖曳圖示排的(App id 或 group:<id>); 沒排過的照原本的順序放在後面
-const ORDER_KEY = "cng6.dock.order";
 let dockOrder = [];
-try {
-  dockOrder = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]").filter((x) => typeof x === "string");
-} catch {}
 // 圖示大小上下限: 風格可以用 CSS 變數 --dock-max / --dock-min 改(例如 Windows 的工作列比較小)
 const cssPx = (name, def) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || def;
 let dockHidden = new Set();
-try {
-  dockHidden = new Set(JSON.parse(localStorage.getItem(DOCK_KEY) || "[]"));
-} catch {}
-
-/** 群組: [{ id, name, apps: [App id], dock: 放在 Dock, solo: 群組裡的 App 不另外放在 Dock }] */
+/** 群組: [{ id, name, apps: [App id], dock: 放在 Dock, solo: 群組裡的 App 不另外放在 Dock, icon }] */
 let groups = [];
+let dockVersion = 0;
 try {
-  groups = JSON.parse(localStorage.getItem(GROUPS_KEY) || "[]").filter((g) => g && g.id && Array.isArray(g.apps));
+  // 以前存在各個瀏覽器裡的, 不要了
+  for (const k of ["cng6.dock.groups", "cng6.dock.order", "cng6.dock.hidden"]) localStorage.removeItem(k);
 } catch {}
 
-function saveGroups() {
+let dockSaving = Promise.resolve();
+function saveDock() {
+  const body = JSON.stringify({ groups, order: dockOrder, hidden: [...dockHidden] });
+  dockSaving = dockSaving
+    .then(() => fetch("/api/desktop/dock", { method: "PUT", headers: { "content-type": "application/json" }, body }))
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+    .then((v) => (dockVersion = v.version))
+    .catch(() => {});
+}
+
+async function loadDock() {
   try {
-    localStorage.setItem(GROUPS_KEY, JSON.stringify(groups));
+    await dockSaving;
+    const r = await fetch("/api/desktop/dock");
+    if (!r.ok) return;
+    const v = await r.json();
+    if (v.version === dockVersion) return;
+    dockVersion = v.version;
+    groups = (v.groups || []).filter((g) => g && g.id && Array.isArray(g.apps));
+    dockOrder = (v.order || []).filter((x) => typeof x === "string");
+    dockHidden = new Set((v.hidden || []).filter((x) => typeof x === "string"));
+    if (launcherGroup && !groups.some((g) => g.id === launcherGroup)) launcherGroup = null;
+    buildDock();
+    if (launcher && !launcher.hidden) paintLauncher();
+    iconOldGroups();
   } catch {}
 }
+document.addEventListener("visibilitychange", () => !document.hidden && loadDock());
+window.addEventListener("focus", () => loadDock());
 
 /** 群組裡現在有的 App(plugin 拿掉了就不列) */
 const groupApps = (g) => g.apps.map((id) => APPS.find((a) => a.id === id)).filter(Boolean);
-
-function saveDockHidden() {
-  try {
-    localStorage.setItem(DOCK_KEY, JSON.stringify([...dockHidden]));
-  } catch {}
-}
 
 function dockItemOf(id) {
   return dock.querySelector(`.dock-item[data-app="${CSS.escape(id)}"]`);
@@ -823,7 +835,7 @@ function iconOldGroups() {
     autoIcon(g.name, groupApps(g).map((a) => a.title), (icon) => {
       if (!icon || (g.icon && !g.icon.auto)) return;
       g.icon = icon;
-      saveGroups();
+      saveDock();
       buildDock();
     });
   }
@@ -892,9 +904,7 @@ function moveDockItem(key, target, side) {
   keys.splice(keys.indexOf(target) + (side === "after" ? 1 : 0), 0, key);
   // 不在 Dock 上的(隱藏的、放不下的)保留原本排的順序, 接在後面
   dockOrder = [...keys, ...dockOrder.filter((k) => !keys.includes(k))];
-  try {
-    localStorage.setItem(ORDER_KEY, JSON.stringify(dockOrder));
-  } catch {}
+  saveDock();
   buildDock();
 }
 
@@ -1143,7 +1153,7 @@ function paintLauncher() {
       if (launcherEdit) {
         if (dockHidden.has(app.id)) dockHidden.delete(app.id);
         else dockHidden.add(app.id);
-        saveDockHidden();
+        saveDock();
         buildDock();
         return;
       }
@@ -1329,7 +1339,7 @@ function editGroup(g) {
       if (icon) draft.icon = icon;
       paintIcon();
       if (saved && icon) {
-        saveGroups();
+        saveDock();
         buildDock();
       }
     });
@@ -1463,7 +1473,7 @@ function editGroup(g) {
     const i = groups.findIndex((x) => x.id === draft.id);
     if (i >= 0) groups[i] = draft;
     else groups.push(draft);
-    saveGroups();
+    saveDock();
     close();
     buildDock();
   };
@@ -1471,7 +1481,7 @@ function editGroup(g) {
     if (!confirm(`刪除群組「${draft.name}」? (App 本身不會刪掉)`)) return;
     groups = groups.filter((x) => x.id !== draft.id);
     if (launcherGroup === draft.id) launcherGroup = null;
-    saveGroups();
+    saveDock();
     close();
     if (groupPop) groupPop.hidden = true;
     buildDock();
@@ -1506,10 +1516,11 @@ Apps.load()
   .then((list) => {
     APPS = buildApps(list);
     buildDock();
-    iconOldGroups();
+    loadDock();
   })
   .catch(() => {
     /* 讀不到 plugin 清單時只有 CLI 與設定 */
+    loadDock();
   });
 
 // 點桌面空白處: 沒有作用中的視窗

@@ -12,6 +12,7 @@ mod brief_api;
 mod claude_api;
 mod cli_api;
 mod cluster_api;
+mod desktop_api;
 mod files_api;
 mod invoice_api;
 mod items_api;
