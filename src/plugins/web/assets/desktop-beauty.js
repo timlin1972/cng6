@@ -698,7 +698,7 @@ window.DesktopBeauty = (() => {
       const day = d === today ? "今天" : d === tomorrow ? "明天" : `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
       const when = e.all_day ? day : `${day} ${e.start.slice(11, 16)}`;
       const r = h("div", `bw-item ${e.holiday ? "holiday" : ""}`);
-      r.append(h("span", "bw-when", when), h("span", "bw-what", e.title));
+      r.append(h("span", "bw-when", when), h("span", "bw-what", e.todo ? `☐ ${e.title}` : e.title));
       el.append(r);
     }
   }
@@ -775,7 +775,8 @@ window.DesktopBeauty = (() => {
       jobs.push(
         fetch(`/api/calendar?from=${ymd(from)}&to=${ymd(to)}`)
           .then((r) => r.json())
-          .then((d) => (events = d.items || []))
+          // 有到期日的待辦也算(行事曆 App 也會顯示)
+          .then((d) => (events = [...(d.items || []), ...(d.todos || []).filter((t) => t.due).map((t) => ({ title: t.title, start: t.due, all_day: t.due.length <= 10, todo: true }))]))
           .catch(() => {}),
       );
     if (cfg.widgets.todo)
