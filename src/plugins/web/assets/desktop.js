@@ -57,6 +57,7 @@ const VIEW_SIZE = {
   docscan: [760, 760],
   assets: [1100, 740],
   subs: [820, 700],
+  stocks: [640, 720],
 };
 
 let APPS = [];

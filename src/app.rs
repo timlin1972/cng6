@@ -266,6 +266,8 @@ impl App {
         // 資產: 銀行帳戶(截圖給 AI 讀交易), 只存一台(和 AI 同一台)
         let assets = crate::plugins::assets::Shared::new(ai.clone());
         app.register(Box::new(crate::plugins::assets::Assets::new(assets.clone())));
+        // 自選股與到價提醒(資料和報價都在資產)
+        app.register(Box::new(crate::plugins::assets::watch::Stocks::new(assets.clone())));
         // 訂閱與固定支出: 從資產的交易和郵件找(和資產同一台)
         let subs = crate::plugins::subs::Shared::new(assets.clone(), ai.clone(), mail.clone());
         app.register(Box::new(crate::plugins::subs::Subs::new(subs.clone())));
@@ -353,6 +355,24 @@ impl App {
                         });
                     }
                     std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            });
+        }
+        // 到價提醒: 盤中每分鐘檢查(資料只在資產那一台, 別台沒有自選股就什麼都不做)
+        {
+            let (assets, push) = (assets.clone(), push.clone());
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    for f in assets.check_price_alerts() {
+                        push.notify(crate::plugins::web::push::Message {
+                            title: f.title(),
+                            body: f.body(),
+                            tag: format!("stocks-{}-{}", f.code, f.alert.id),
+                            mail: None,
+                            app: Some("stocks".into()),
+                        });
+                    }
                 }
             });
         }
