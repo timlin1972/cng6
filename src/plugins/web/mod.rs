@@ -8,6 +8,7 @@ mod ai_api;
 mod assets_api;
 mod auth;
 mod books_api;
+mod brief_api;
 mod claude_api;
 mod cli_api;
 mod cluster_api;

@@ -1,0 +1,389 @@
+/* cng6 每日早報(PC 視窗與手機共用); 台股習慣: 漲紅、跌綠 */
+
+.br-root {
+  --br-bg: #ffffff;
+  --br-card: #f5f5f8;
+  --br-line: rgba(0, 0, 0, 0.08);
+  --br-text: #1d1d1f;
+  --br-text-2: #6e6e73;
+  --br-accent: #0a84ff;
+  --br-up: #e5263b;
+  --br-down: #12a150;
+  --br-warn: #c77700;
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--br-bg);
+  color: var(--br-text);
+  font-size: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .br-root {
+    --br-bg: #1e1e20;
+    --br-card: #2a2a2d;
+    --br-line: rgba(255, 255, 255, 0.08);
+    --br-text: #f5f5f7;
+    --br-text-2: #a1a1a6;
+    --br-up: #ff5a6a;
+    --br-down: #3ccf7a;
+    --br-warn: #ffb340;
+  }
+}
+
+:root[data-theme="dark"] .br-root {
+  --br-bg: #1e1e20;
+  --br-card: #2a2a2d;
+  --br-line: rgba(255, 255, 255, 0.08);
+  --br-text: #f5f5f7;
+  --br-text-2: #a1a1a6;
+  --br-up: #ff5a6a;
+  --br-down: #3ccf7a;
+  --br-warn: #ffb340;
+}
+
+.br-root button,
+.br-root input {
+  font: inherit;
+  color: inherit;
+}
+
+.br-root .up {
+  color: var(--br-up);
+}
+
+.br-root .down {
+  color: var(--br-down);
+}
+
+.br-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--br-line);
+}
+
+.br-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.br-title {
+  font-size: 17px;
+}
+
+.br-sub {
+  color: var(--br-text-2);
+  font-size: 12px;
+}
+
+.br-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--br-line);
+  border-radius: 8px;
+  background: var(--br-card);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.br-btn.primary {
+  border-color: var(--br-accent);
+  background: var(--br-accent);
+  color: #fff;
+}
+
+.br-btn.small {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+.br-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.br-settings {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--br-line);
+  background: var(--br-card);
+}
+
+.br-settings[hidden] {
+  display: none;
+}
+
+.br-settings input[type="time"] {
+  padding: 3px 6px;
+  border: 1px solid var(--br-line);
+  border-radius: 6px;
+  background: var(--br-bg);
+}
+
+.br-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.br-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 14px 20px;
+}
+
+.br-sec {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--br-line);
+}
+
+.br-sec:last-child {
+  border-bottom: 0;
+}
+
+.br-sec-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.br-sec-title small {
+  color: var(--br-text-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.br-sub-title {
+  margin: 10px 0 2px;
+  color: var(--br-text-2);
+  font-size: 12px;
+}
+
+/* 台指近: 最新一盤大字 */
+.br-hero {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--br-card);
+}
+
+.br-hero.up {
+  background: color-mix(in srgb, var(--br-up) 9%, var(--br-card));
+}
+
+.br-hero.down {
+  background: color-mix(in srgb, var(--br-down) 9%, var(--br-card));
+}
+
+.br-hero-label,
+.br-hero-note {
+  color: var(--br-text-2);
+  font-size: 12px;
+}
+
+.br-hero-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-hero-price {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+.br-hero-chg {
+  font-size: 17px;
+  font-weight: 600;
+  white-space: pre;
+}
+
+/* 夜盤、日盤對照 */
+.br-grid {
+  display: grid;
+  grid-template-columns: 1fr repeat(var(--cols, 2), minmax(90px, max-content));
+  gap: 4px 18px;
+  margin: 12px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-g-head {
+  color: var(--br-text-2);
+  font-size: 12px;
+  text-align: right;
+}
+
+.br-g-label {
+  color: var(--br-text-2);
+}
+
+.br-g-num {
+  font-weight: 600;
+  text-align: right;
+}
+
+/* 名稱 | 數值 | 漲跌 | 幅度 */
+.br-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--br-line);
+}
+
+.br-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.br-name small {
+  display: block;
+  color: var(--br-text-2);
+  font-size: 11px;
+}
+
+.br-num {
+  flex: none;
+  width: 76px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.br-num:nth-of-type(2) {
+  width: 92px;
+}
+
+.br-note {
+  margin-top: 6px;
+  color: var(--br-text-2);
+  font-size: 13px;
+}
+
+.br-note b {
+  font-variant-numeric: tabular-nums;
+}
+
+.br-warn {
+  margin-top: 6px;
+  color: var(--br-warn);
+  font-size: 12px;
+}
+
+.br-empty {
+  padding: 30px 0;
+  color: var(--br-text-2);
+  text-align: center;
+}
+
+.br-line {
+  padding: 4px 0;
+}
+
+.br-when {
+  display: inline-block;
+  min-width: 52px;
+  color: var(--br-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-ico {
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  vertical-align: -4px;
+}
+
+.br-dim {
+  color: var(--br-text-2);
+}
+
+.br-overdue {
+  color: var(--br-up);
+}
+
+.br-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #f0a500;
+}
+
+.br-dot.p1 {
+  background: #e5484d;
+}
+
+.br-dot.p3 {
+  background: #8e8e93;
+}
+
+.br-links {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.br-link {
+  padding: 3px 10px;
+  border: 1px solid var(--br-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--br-accent) !important;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.br-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 20;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(30, 30, 32, 0.92);
+  color: #fff;
+  font-size: 13px;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.br-toast.show {
+  opacity: 1;
+}
+
+.br-root[data-device="mobile"] .br-num {
+  width: 64px;
+  font-size: 13px;
+}
+
+.br-root[data-device="mobile"] .br-num:nth-of-type(2) {
+  width: 78px;
+}
+
+.br-root[data-device="mobile"] .br-grid {
+  gap: 4px 12px;
+}
