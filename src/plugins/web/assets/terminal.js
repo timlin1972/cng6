@@ -228,6 +228,71 @@ const TermApp = (() => {
       sending = false;
     }
 
+    // ---- 剪貼簿(電腦): 像 Linux 終端機、PuTTY ----
+    // - 用滑鼠選取文字就複製
+    // - Ctrl+Insert、Ctrl+Shift+C 複製選取的文字(Ctrl+C 還是送給 shell 中斷程式)
+    // - Shift+Insert、Ctrl+Shift+V 貼上(交給瀏覽器的貼上, 不用剪貼簿權限); Ctrl+V 還是送給 shell(vim 的區塊選取)
+    // 程式開了滑鼠功能(tmux、vim)時, 按著 Shift 拖曳才是選取文字
+    function copyText(text) {
+      if (!text) return;
+      const done = () => toast(`已複製 ${text.length} 個字`);
+      const fallback = () => {
+        // 不是安全連線(例如自簽憑證)時沒有 navigator.clipboard: 用舊方法
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try {
+          ok = document.execCommand("copy");
+        } catch {}
+        ta.remove();
+        term?.focus();
+        if (ok) done();
+        else toast("瀏覽器不讓複製, 請用右鍵選單", false);
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+      else fallback();
+    }
+    let toastTimer = 0;
+    function toast(text, ok = true) {
+      let t = root.querySelector(".tm-toast");
+      if (!t) {
+        t = h("div", "tm-toast");
+        root.appendChild(t);
+      }
+      t.textContent = text;
+      t.classList.toggle("bad", !ok);
+      t.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove("show"), 1400);
+    }
+    function clipboard() {
+      if (mobile) return;
+      // 放開滑鼠時才複製(拖曳中選取一直在變)
+      screen.addEventListener("mouseup", () => {
+        setTimeout(() => {
+          if (term && term.hasSelection()) copyText(term.getSelection());
+        }, 0);
+      });
+      term.attachCustomKeyEventHandler((e) => {
+        if (e.type !== "keydown") return true;
+        const k = e.key.toLowerCase();
+        // 複製
+        if ((e.ctrlKey && !e.shiftKey && k === "insert") || (e.ctrlKey && e.shiftKey && k === "c")) {
+          e.preventDefault();
+          if (term.hasSelection()) copyText(term.getSelection());
+          return false;
+        }
+        // 貼上: 不讓 xterm 送出按鍵, 瀏覽器會觸發貼上, xterm 再把文字送給 shell
+        if ((e.shiftKey && !e.ctrlKey && k === "insert") || (e.ctrlKey && e.shiftKey && k === "v")) {
+          return false;
+        }
+        return true;
+      });
+    }
+
     // ---- 大小 ----
     let sizeTimer = null;
     let lastSize = "";
@@ -396,6 +461,7 @@ const TermApp = (() => {
       } catch {}
       term.onData(send);
       term.onBinary(send);
+      clipboard();
       ro.observe(screen);
       if (!mobile) term.focus();
       await loadNodes();
