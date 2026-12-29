@@ -588,6 +588,7 @@ button.dash-card:active {
 .dash-wx-sub {
   color: #2a5a8c;
   font-size: 13px;
+  line-height: 1.25;
 }
 
 .dash-wx-range {
