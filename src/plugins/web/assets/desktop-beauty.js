@@ -582,12 +582,33 @@ window.DesktopBeauty = (() => {
       if (window.Desktop) Desktop.refreshWallpaper();
     }
   }, 1000);
-  // 每 10 分鐘: 天氣、行程、待辦
+  // 天氣每 10 分鐘; 行程、待辦每分鐘(別的設備、Google 行事曆同步改的)
   setInterval(() => {
     if (document.hidden) return;
     if (cfg.weather || cfg.widgets.weather || cfg.zen) loadWeather();
-    loadData();
   }, 600000);
+  setInterval(() => {
+    if (!document.hidden) loadData();
+  }, 60000);
+  // 在這個瀏覽器改了行程或待辦(行事曆、待辦 App 送出修改): 馬上更新
+  let dataTimer = 0;
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const p = realFetch(input, init);
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || "";
+    const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method !== "GET" && /\/api\/(calendar|todo)/.test(url) && (cfg.widgets.events || cfg.widgets.todo)) {
+      p.finally(() => {
+        clearTimeout(dataTimer);
+        dataTimer = setTimeout(loadData, 400);
+      }).catch(() => {});
+    }
+    return p;
+  };
+  // 回到這個分頁時也更新
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) loadData();
+  });
   addEventListener("resize", place);
 
   if (skin() === "nextstep" && cfg.skinfx && !reduced) bootScreen();
