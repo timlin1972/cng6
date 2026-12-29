@@ -1297,6 +1297,53 @@ body.dragging * {
   border-radius: 22%;
 }
 
+/* 群組圖示和 App 圖示的區別: 上緣露出兩張疊在後面的卡片(像一疊 App), 圖示裡面一圈白色內框。
+   卡片畫在圖示外面(不重疊), 所以不受各風格的陰影、hover 放大影響; 顏色跟圖示同色、越後面越淡越窄 */
+.dock-group-glyph,
+.dock-group-icon {
+  position: relative;
+  overflow: visible !important;
+}
+
+.dock-group-glyph::before,
+.dock-group-glyph::after,
+.dock-group-icon::before,
+.dock-group-icon::after {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  border-radius: 6px 6px 0 0;
+  background: var(--gi-color, rgba(160, 160, 168, 0.9));
+  pointer-events: none;
+}
+
+/* 後面那張(先畫): 窄、淡、露出比較多 */
+.dock-group-glyph::before,
+.dock-group-icon::before {
+  left: 20%;
+  right: 20%;
+  height: 15%;
+  opacity: 0.4;
+}
+
+/* 前面那張: 寬一點、深一點 */
+.dock-group-glyph::after,
+.dock-group-icon::after {
+  left: 10%;
+  right: 10%;
+  height: 8%;
+  opacity: 0.75;
+}
+
+/* 內框: 小圖示(Windows 工作列、BeOS)也認得出是群組 */
+.gi-ring {
+  position: absolute;
+  inset: 8%;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 18%;
+  pointer-events: none;
+}
+
 /* 百分比的 padding 是照父元素的寬度算: BeOS 一行一個 App 很寬, 會把圖示撐大、裡面的小圖示擠不見; 改照圖示大小算 */
 #dock .dock-group-icon {
   padding: calc(var(--dock-icon, 52px) * 0.14);

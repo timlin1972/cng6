@@ -757,7 +757,9 @@ function glyphIcon(name, color, cls) {
   el.className = cls;
   const [a, b] = Apps.COLORS[color] || Apps.COLORS.gray;
   el.style.background = `linear-gradient(180deg, ${a}, ${b})`;
+  el.style.setProperty("--gi-color", a); // 群組圖示上緣疊起來的卡片用
   el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${GROUP_ICONS[name]?.[0] || ""}</svg>`;
+  if (cls.includes("dock-group-glyph")) el.insertAdjacentHTML("beforeend", `<span class="gi-ring"></span>`);
   return el;
 }
 
