@@ -1,0 +1,559 @@
+/* cng6 桌面美化(desktop-beauty.js) */
+
+/* ---- 隨時間變色調: 蓋在桌布上 ---- */
+.bt-tint {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 4s ease,
+    background 4s ease;
+}
+
+.bt-tint[data-p="morning"] {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(255, 170, 150, 0.22), rgba(255, 220, 170, 0.12) 55%, transparent);
+}
+
+.bt-tint[data-p="day"] {
+  opacity: 0;
+}
+
+.bt-tint[data-p="dusk"] {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(120, 70, 160, 0.28), rgba(255, 120, 60, 0.22) 70%, rgba(255, 90, 40, 0.18));
+}
+
+.bt-tint[data-p="night"] {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(5, 15, 50, 0.5), rgba(10, 20, 60, 0.35));
+}
+
+/* ---- 天氣效果 ---- */
+.bt-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.bt-fx[hidden] {
+  display: none;
+}
+
+.bt-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bt-flash.on {
+  animation: bt-flash 0.9s ease-out;
+}
+
+@keyframes bt-flash {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.45;
+  }
+  16% {
+    opacity: 0.05;
+  }
+  24% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- 桌面小工具 ---- */
+.bw-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.bw {
+  position: absolute;
+  min-width: 200px;
+  max-width: 260px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  color: #1d1d1f;
+  font-size: 13px;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: default;
+  transition:
+    box-shadow 0.2s,
+    transform 0.2s;
+}
+
+.bw[hidden] {
+  display: none;
+}
+
+.bw.dragging {
+  transform: scale(1.03);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  cursor: grabbing;
+}
+
+:root[data-theme="dark"] .bw {
+  background: rgba(30, 30, 34, 0.5);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  color: #f5f5f7;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bw {
+    background: rgba(30, 30, 34, 0.5);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #f5f5f7;
+  }
+}
+
+.bw-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.bw-dim {
+  opacity: 0.7;
+  font-size: 12px;
+}
+
+.bw-clock {
+  text-align: center;
+}
+
+.bw-time {
+  font-size: 46px;
+  font-weight: 250;
+  line-height: 1.05;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bw-date {
+  opacity: 0.75;
+}
+
+.bw-wx {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bw-wx-icon svg {
+  width: 44px;
+  height: 44px;
+}
+
+.bw-temp {
+  font-size: 34px;
+  font-weight: 300;
+}
+
+.bw-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  min-width: 0;
+}
+
+.bw-item + .bw-item {
+  border-top: 1px solid rgba(127, 127, 127, 0.18);
+}
+
+.bw-when {
+  flex: none;
+  min-width: 64px;
+  color: var(--bt-accent, var(--accent));
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bw-item.holiday .bw-when {
+  color: #e5484d;
+}
+
+.bw-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bw-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8e8e93;
+  align-self: center;
+}
+
+.pri-high .bw-dot {
+  background: #e5484d;
+}
+
+.pri-medium .bw-dot {
+  background: #f5a524;
+}
+
+.pri-low .bw-dot {
+  background: #30a46c;
+}
+
+/* 復古和電子紙風格: 小工具跟著變成平的方框 */
+:root[data-skin="win95"] .bw,
+:root[data-skin="winxp"] .bw,
+:root[data-skin="macos9"] .bw,
+:root[data-skin="nextstep"] .bw,
+:root[data-skin="beos"] .bw,
+:root[data-skin="amiga"] .bw,
+:root[data-skin="eink"] .bw {
+  border-radius: 0;
+  background: var(--win-bg, #ddd);
+  border: 1px solid #000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: #000;
+}
+
+:root[data-skin="synthwave"] .bw {
+  background: rgba(30, 10, 50, 0.6);
+  border-color: #ff4fd8;
+  box-shadow: 0 0 18px rgba(255, 79, 216, 0.45);
+  color: #fff;
+}
+
+/* ---- 極簡模式 ---- */
+/* 淡出慢慢來(只在進入時; 一動就馬上回來), 不影響視窗平常的動畫 */
+body.bt-zen #menubar,
+body.bt-zen #dock,
+body.bt-zen #desktop .window,
+body.bt-zen .bw-layer,
+body.bt-zen .dk-icons,
+body.bt-zen .wp-delete {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 1.2s ease !important;
+}
+
+body.bt-zen {
+  cursor: none;
+}
+
+.bt-zen-clock {
+  position: fixed;
+  left: 50%;
+  top: 46%;
+  z-index: 99999;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  text-align: center;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  animation: bt-zen-in 1.6s ease;
+}
+
+.bt-zen-clock[hidden] {
+  display: none;
+}
+
+.bz-time {
+  font-size: min(22vw, 200px);
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bz-date {
+  margin-top: 10px;
+  font-size: 26px;
+  opacity: 0.9;
+}
+
+.bz-wx {
+  margin-top: 6px;
+  font-size: 18px;
+  opacity: 0.8;
+}
+
+@keyframes bt-zen-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%);
+  }
+}
+
+/* ---- 毛玻璃與光影(現代風格) ---- */
+:root[data-glass] .window {
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.06),
+    0 6px 14px rgba(0, 0, 0, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(0, 0, 0, 0.22);
+  transition:
+    opacity 0.28s ease,
+    transform 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+:root[data-glass] .window.inactive {
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.08),
+    0 14px 36px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-glass] .window.opening {
+  transform: scale(0.88) translateY(14px);
+}
+
+:root[data-glass] .titlebar {
+  background: color-mix(in srgb, var(--win-title-bg) 62%, transparent);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+:root[data-glass] .window.inactive .titlebar {
+  background: color-mix(in srgb, var(--win-title-bg-inactive) 55%, transparent);
+}
+
+:root[data-glass] .window.maximized .titlebar {
+  border-radius: 0;
+}
+
+:root[data-glass] #dock {
+  backdrop-filter: blur(30px) saturate(1.9);
+  -webkit-backdrop-filter: blur(30px) saturate(1.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.35),
+    0 10px 30px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-glass] #menubar {
+  backdrop-filter: blur(30px) saturate(1.9);
+  -webkit-backdrop-filter: blur(30px) saturate(1.9);
+  box-shadow:
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.35),
+    0 1px 8px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-glass] .dock-item .app-icon {
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+/* ---- 風格細節: BeOS 收成標籤 ---- */
+:root[data-skin="beos"] .window.bt-shaded {
+  min-height: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-skin="beos"] .window.bt-shaded > .content,
+:root[data-skin="beos"] .window.bt-shaded > .resize {
+  display: none;
+}
+
+/* ---- 風格細節: NeXTSTEP 開機畫面、立體捲軸 ---- */
+.bt-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: grid;
+  place-items: center;
+  background: #000;
+  transition: opacity 0.5s ease;
+}
+
+.bt-boot.out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bt-boot-box {
+  width: 340px;
+  padding: 26px 24px 20px;
+  background: #aaa;
+  box-shadow:
+    inset 2px 2px 0 #fff,
+    inset -2px -2px 0 #555,
+    0 0 0 1px #000;
+  text-align: center;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: #000;
+}
+
+.bt-boot-cube {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 12px;
+  transform: rotate(-12deg);
+}
+
+.bt-boot-cube i {
+  position: absolute;
+  inset: 0;
+  background: #222;
+  box-shadow:
+    inset 2px 2px 0 #555,
+    inset -2px -2px 0 #000;
+}
+
+.bt-boot-cube i:nth-child(2) {
+  inset: 8px;
+  background: #444;
+}
+
+.bt-boot-cube i:nth-child(3) {
+  inset: 22px;
+  background: #777;
+}
+
+.bt-boot-name {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.bt-boot-msg {
+  height: 18px;
+  margin: 10px 0 8px;
+  font-size: 13px;
+}
+
+.bt-boot-bar {
+  height: 12px;
+  background: #fff;
+  box-shadow:
+    inset 1px 1px 0 #555,
+    inset -1px -1px 0 #fff;
+}
+
+.bt-boot-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #555;
+  transition: width 0.4s ease;
+}
+
+:root[data-skin="nextstep"][data-skinfx] ::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+  background: #999;
+}
+
+:root[data-skin="nextstep"][data-skinfx] ::-webkit-scrollbar-thumb {
+  background: #aaa;
+  border: 1px solid #000;
+  box-shadow:
+    inset 1px 1px 0 #fff,
+    inset -1px -1px 0 #555;
+}
+
+:root[data-skin="nextstep"][data-skinfx] ::-webkit-scrollbar-corner {
+  background: #999;
+}
+
+/* ---- 設定畫面 ---- */
+.bt-wall-row {
+  flex-wrap: wrap;
+}
+
+.bt-wall-row .set-ctl {
+  flex: 1 1 100%;
+}
+
+.bt-walls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.bt-wall {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bt-wall small {
+  color: var(--set-text-3, #999);
+  font-size: 11px;
+}
+
+.bt-select {
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--set-field-border, rgba(0, 0, 0, 0.14));
+  border-radius: 6px;
+  background: var(--set-field, #fff);
+  color: var(--set-text, inherit);
+  font: inherit;
+}
+
+.bt-wchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-wchip,
+.bt-reset {
+  padding: 4px 12px;
+  border: 1px solid var(--set-field-border, rgba(0, 0, 0, 0.14));
+  border-radius: 999px;
+  background: var(--set-field, #fff);
+  color: var(--set-text, inherit);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bt-wchip.on {
+  background: var(--set-accent, #0a84ff);
+  border-color: var(--set-accent, #0a84ff);
+  color: #fff;
+}
+
+.bt-reset {
+  border-style: dashed;
+  color: var(--set-text-2, #666);
+}

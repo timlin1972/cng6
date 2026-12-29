@@ -134,7 +134,9 @@ function area() {
 }
 
 function rectOf(el) {
-  return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+  // BeOS 收成標籤的視窗(美化): 記原本的高度
+  const h = el.classList.contains("bt-shaded") && el.dataset.btH ? parseFloat(el.dataset.btH) : el.offsetHeight;
+  return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h };
 }
 
 function place(el, r) {
@@ -246,7 +248,10 @@ function openApp(app) {
   tb.querySelector(".max").addEventListener("click", () => setMaximized(w, !w.maximized));
   tb.querySelector(".close").addEventListener("click", () => closeApp(w));
   tb.addEventListener("dblclick", (e) => {
-    if (!e.target.closest("button")) setMaximized(w, !w.maximized);
+    if (e.target.closest("button")) return;
+    // 美化的風格細節(BeOS 收成標籤)
+    if (window.DesktopBeauty?.titleDblclick(w)) return;
+    setMaximized(w, !w.maximized);
   });
   tb.addEventListener("pointerdown", (e) => {
     if (!e.target.closest("button")) startDrag(w, e);
@@ -290,6 +295,8 @@ function setMaximized(w, on, withAnim = true) {
   if (withAnim) animate(w.el);
   if (on) {
     if (!w.maximized) w.restore = rectOf(w.el);
+    // 收成標籤的(BeOS): 最大化時先展開
+    w.el.classList.remove("bt-shaded");
     const a = area();
     place(w.el, { x: 0, y: 0, w: a.w, h: a.h });
   } else {
@@ -476,25 +483,31 @@ async function refreshWallpaper() {
     return;
   }
   wpInfo = info;
-  if (info.url === wpUrl) return;
-  wpUrl = info.url;
+  // 美化的動態桌布: 這個時段有指定的就用它
+  const override = window.DesktopBeauty?.wallpaperOverride(info) || null;
+  wpInfo.overridden = !!override;
+  const url = override || info.url;
+  if (url === wpUrl) return;
+  wpUrl = url;
   const layers = document.querySelectorAll("#wallpaper .wp-layer");
-  if (!info.url) {
+  if (!url) {
     // 預設漸層: 圖片層全部淡出
     layers.forEach((l) => l.classList.remove("on"));
+    window.dispatchEvent(new CustomEvent("cng6-wallpaper", { detail: null }));
     return;
   }
   // 圖片載入完成後再淡入, 不會看到一半的圖
   const img = new Image();
   img.onload = () => {
-    if (wpUrl !== info.url) return;
+    if (wpUrl !== url) return;
     const next = layers[1 - wpFront];
-    next.style.backgroundImage = `url("${info.url}")`;
+    next.style.backgroundImage = `url("${url}")`;
     next.classList.add("on");
     layers[wpFront].classList.remove("on");
     wpFront = 1 - wpFront;
+    window.dispatchEvent(new CustomEvent("cng6-wallpaper", { detail: url }));
   };
-  img.src = info.url;
+  img.src = url;
 }
 refreshWallpaper();
 setInterval(() => {
@@ -510,7 +523,7 @@ wpDel.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 desktop.appendChild(wpDel);
 const WP_HOT = { w: 160, h: 110 }; // 右上角感應範圍
 function wpDeletable() {
-  return wpInfo && wpInfo.url && wpInfo.showing && wpInfo.showing !== "default";
+  return wpInfo && wpInfo.url && !wpInfo.overridden && wpInfo.showing && wpInfo.showing !== "default";
 }
 desktop.addEventListener("pointermove", (e) => {
   const r = desktop.getBoundingClientRect();

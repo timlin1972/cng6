@@ -523,6 +523,7 @@ const SettingsApp = (() => {
       pane.appendChild(s);
       if (window.Desktop?.getSkin) pane.appendChild(skinPicker());
       if (window.DesktopIcons) pane.appendChild(desktopPrefs());
+      if (window.DesktopBeauty) pane.appendChild(DesktopBeauty.settingsSection());
     }
 
     /** 桌面風格(這個瀏覽器): 縮圖畫出各風格的選單列、Dock、視窗按鈕的位置 */

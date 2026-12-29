@@ -628,12 +628,13 @@ const MobileDash = (() => {
         top.append(ic, h("span", "dash-wx-temp", `${Math.round(cur.temp)}°`));
         const desc = typeof WeatherApp !== "undefined" ? WeatherApp.desc(cur.code) : "";
         const lines = h("div", "dash-wx-lines");
-        // 城市一行, 今天的高低溫與降雨機率一行(不換行)
+        // 四行: 天氣、城市、今天的高低溫、降雨機率(放在同一行太長, 窄的手機會被切掉)
         lines.append(
           h("div", "dash-wx-desc", desc),
           h("div", "dash-wx-sub", c.name),
-          h("div", "dash-wx-sub dash-wx-range", day ? `${Math.round(day.min)}–${Math.round(day.max)}°${day.prob >= 30 ? ` ☂${Math.round(day.prob)}%` : ""}` : ""),
+          h("div", "dash-wx-sub dash-wx-range", day ? `${Math.round(day.min)}–${Math.round(day.max)}°` : ""),
         );
+        if (day && day.prob != null) lines.append(h("div", "dash-wx-sub dash-wx-range", `☂ 降雨 ${Math.round(day.prob)}%`));
         const now = h("div", "dash-wx-now");
         now.append(top, lines);
         // 右邊: 明天、後天
